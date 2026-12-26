@@ -79,6 +79,11 @@ int main(void) {
     Check("custom shortcut on Command-Q or active shortcut recording overrides built-in Command-Q",
           !MSBDQuitCmdQMatches(kMSBDQuitHIDQ, "q", kMSBDQuitModCommand, true, false) &&
           !MSBDQuitCmdQMatches(kMSBDQuitHIDQ, "q", kMSBDQuitModCommand, false, true));
+    // (770: which key it is, is the layout's word -- common/CommandKey.h)
+    Check("Cmd-Q by the letter: a French Command-A on that place is none, its q on A's place is; no letter, or another script's: the place",
+          !MSBDQuitCmdQMatches(0x14, "a", kMSBDQuitModCommand, false, false) && MSBDQuitCmdQMatches(0x04, "q", kMSBDQuitModCommand, false, false) &&
+          MSBDQuitCmdQMatches(0x14, "q", kMSBDQuitModCommand, false, false) && MSBDQuitCmdQMatches(0x14, "\xD0\xB9", kMSBDQuitModCommand, false, false) &&
+          MSBDQuitCmdQMatches(0x14, NULL, kMSBDQuitModCommand, false, false) && MSBDQuitCmdQMatches(0x14, "", kMSBDQuitModCommand, false, false) && !MSBDQuitCmdQMatches(0x04, "a", kMSBDQuitModCommand, false, false));
 
     // 7. VM and remote-desktop viewers keep Command-Q for the remote/guest session while normal apps quit
     Check("VM and remote-desktop viewers keep Command-Q for guest session",

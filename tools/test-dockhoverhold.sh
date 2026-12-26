@@ -36,9 +36,40 @@ check "  ... each look: backboardd's place off the main thread, in its shape onl
 check "  ... a hold that ends eases the magnification out as UIKit's end does" \
   "fn 'static void DMDockHoverHoldEnd(UIView *platter, NSString *why) {' $D && has 'gHovering = NO;' && has '[(SBFloatingDockPlatterView *)platter dm_startLink];'"
 check "every cancel is held unless a touch came just before it; either order: the touch first, the cancel finds its time; the cancel first, the touch ends the hold (review 1.8.4.1 L4; the iPad 2's cancel of a resting pointer is held)" \
-  "fn 'static void DMDockHoverTouchBegan(void) {' $D && before 'gDMDockTouchAt = CACurrentMediaTime();' 'if (gHoverHeld) { gHoverEasedByTouch = YES; DMDockHoverHoldEnd(gHoverHoldPlatter, @\"a touch or a click\"); return; }' && before 'if (gHoverHeld) {' 'gHovering = NO;' && has '[(SBFloatingDockPlatterView *)gLinkPlatter dm_startLink];' \
-   && grep -qF 'if (t.phase == UITouchPhaseBegan) { DMDownloadsTouchBegan(t.view); break; }' $D && grep -qF 'if (t.phase == UITouchPhaseBegan && t.type != UITouchTypeIndirect) { DMDockHoverTouchBegan(); break; }' $D && ! grep -q 'gDMDockLayoutChangedAt' $D"
+  "fn 'static void DMDockHoverTouchBegan(BOOL click) {' $D && before 'gDMDockTouchAt = CACurrentMediaTime();' 'if (gHoverHeld) { gHoverEasedByTouch = click; DMDockHoverHoldEnd(gHoverHoldPlatter, @\"a touch or a click\"); return; }' && before 'if (gHoverHeld) {' 'gHovering = NO;' && has '[(SBFloatingDockPlatterView *)gLinkPlatter dm_startLink];' \
+   && grep -qF 'if (t.phase == UITouchPhaseBegan) { DMDownloadsTouchBegan(t.view); break; }' $D && grep -qF 'if (t.phase == UITouchPhaseBegan && t.type != UITouchTypeIndirect) { DMDockHoverMarkEnds(event.buttonMask != 0, t); DMDockHoverTouchBegan(event.buttonMask != 0); break; }' $D && ! grep -q 'gDMDockLayoutChangedAt' $D"
 check "Edit Home Screen: the Launchpad stand-in fitted at rest size by a Dock layout gets the magnification back at once under a resting pointer" \
   "fn 'static void EPFollow(UIView *proxy, UIView *library) {' $E && before 'EPFit(proxy, want, t);' 'DMDockHoverReapply();' \
    && fn 'void DMDockHoverReapply(void) {' $D && has 'if (gHovering && !gLink && pl.window) [(SBFloatingDockPlatterView *)pl dm_startLink];'"
+# (654) the real functions, run: a touch while the hover is held after UIKit's cancel -- Downloads asks DMDockPointerHovering when it closes over a full-screen app
+W2=$(mktemp -d); trap 'rm -rf "${W2:?}"' EXIT
+cat > "$W2/t.m" <<'EOM'
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#define CACurrentMediaTime() 5.0
+#define DMLog(...) (void)(__VA_ARGS__)
+@interface UIWindow : NSObject @property (strong) id screen; @end @implementation UIWindow @end
+@interface UITouch : NSObject @property (strong) UIWindow *window; @property CGPoint at; - (CGPoint)locationInView:(id)v; @end @implementation UITouch - (CGPoint)locationInView:(id)v { return self.at; } @end
+@interface SBFloatingDockPlatterView : NSObject @property (strong) UIWindow *window; @property CGRect bounds; - (void)dm_startLink; @end
+@implementation SBFloatingDockPlatterView - (void)dm_startLink {} @end
+typedef SBFloatingDockPlatterView UIView;
+static BOOL gHovering, gHoverMagOn = YES; static double gDMDockTouchAt; static UIView *gLinkPlatter; static BOOL gHoverHeld; static UIView *gHoverHoldPlatter;
+#include "cut.inc"
+int main(void) { @autoreleasepool {
+    int bad = 0; UIView *p = gLinkPlatter = gHoverHoldPlatter = [UIView new];
+    #define ROW(w, held, click, want) do { gHovering = YES; gHoverHeld = held; gHoverEasedByTouch = NO; DMDockHoverTouchBegan(click); BOOL y = DMDockPointerHovering() == want; if (!y) bad = 1; printf("%s  %s\n", y ? "PASS" : "FAIL", w); } while (0)
+    ROW("held, then a finger on the screen: the pointer is no longer on the Dock (Downloads closes, the Dock goes)", YES, NO, NO);
+    ROW("held, then a click: it is still there, the Dock stays under it", YES, YES, YES);
+    ROW("not held, a click: still there, as before", NO, YES, YES);
+    ROW("not held, a finger: UIKit's own end of the hover is still to come, as before", NO, NO, YES);
+    p.window = [UIWindow new]; p.window.screen = @"iPad"; p.bounds = CGRectMake(0, 0, 600, 80); UITouch *t = [UITouch new]; t.window = [UIWindow new]; t.window.screen = @"iPad";
+    #define AFTER(w, click, x, want) do { gHovering = YES; gHoverHeld = YES; DMDockHoverTouchBegan(YES); t.at = CGPointMake(x, 40); DMDockHoverMarkEnds(click, t); DMDockHoverTouchBegan(click); BOOL y = DMDockPointerHovering() == want; if (!y) bad = 1; printf("%s  %s\n", y ? "PASS" : "FAIL", w); } while (0)
+    AFTER("a click on Downloads, held, then one more on the Dock: still there", YES, 100, YES); AFTER("... then a click beside the Dock closes Downloads: the pointer is not on the Dock, which goes (698)", YES, 900, NO); AFTER("... or a finger does (698)", NO, 900, NO);
+    t.window.screen = @"display"; AFTER("... or a click on another display", YES, 100, NO);
+    (void)p; return bad; } }
+EOM
+{ grep '^static BOOL gHoverEasedByTouch' $D; grep '^BOOL DMDockPointerHovering(void)' $D; awk '/^static void DMDockHoverHoldEnd\(/ {f=1} f {print} f && /^}/ {exit}' $D; awk '/^static void DMDockHoverTouchBegan\(/ {f=1} f {print} f && /^}/ {exit}' $D; awk '/^static void DMDockHoverMarkEnds\(/ {f=1} f {print} f && /^}/ {exit}' $D; } > "$W2/cut.inc"
+clang -fobjc-arc -Wno-everything -framework Foundation -framework CoreGraphics -I"$W2" -o "$W2/t" "$W2/t.m" && "$W2/t" || fails=1
+sed 's/gHoverEasedByTouch = click; DMDockHoverHoldEnd/gHoverEasedByTouch = YES; DMDockHoverHoldEnd/' "$W2/cut.inc" > "$W2/c2"; cmp -s "$W2/c2" "$W2/cut.inc" && { echo "FAIL  the made-to-fail copy did not change"; fails=1; }; mv "$W2/c2" "$W2/cut.inc"
+clang -fobjc-arc -Wno-everything -framework Foundation -framework CoreGraphics -I"$W2" -o "$W2/t" "$W2/t.m" && "$W2/t" | grep -q '^FAIL  held, then a finger' && echo "PASS  made to fail: every touch leaves the mark (up to 1.9.5.2)" || { echo "FAIL  every touch leaves the mark: not noticed"; fails=1; }
 exit $fails

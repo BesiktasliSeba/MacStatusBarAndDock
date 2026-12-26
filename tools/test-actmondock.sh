@@ -94,12 +94,12 @@ check "Command-W / Command-M for every native window without keys of its own (Ac
   "grep -q 'own ? ((BOOL (\*)(id, SEL, id))objc_msgSend)(w, @selector(dm_handleKey:), p.key) : DMNativeWindowKeys(w, p.key);' $N \
    && grep -q 'UIKeyboardHIDUsageKeyboardW) { DM_FEATURE_MARK(\"native-window-keys\"); \[w close\]; return YES; }' $N && grep -q 'UIKeyboardHIDUsageKeyboardM) { \[w minimize\]; return YES; }' $N \
    && [ \$(grep -c 'dm_handleKey' $A) = 1 ] && [ \$(echo \"\$AMKEYS\" | grep -c 'return YES;') = 2 ] \
-   && echo \"\$AMKEYS\" | grep -q 'if (m == UIKeyModifierCommand && (long)key.keyCode == UIKeyboardHIDUsageKeyboardF) { \[self dm_focusSearch\]; return YES; }' \
-   && echo \"\$AMKEYS\" | grep -q 'if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder) { \[_search resignFirstResponder\]; return YES; }' \
+   && echo \"\$AMKEYS\" | grep -q 'if (m == UIKeyModifierCommand && MSBDCommandKeyOf(key, (long)key.keyCode, YES) == UIKeyboardHIDUsageKeyboardF) { \[self dm_focusSearch\]; return YES; }' \
+   && echo \"\$AMKEYS\" | grep -q 'if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder && !MSBDComposing(_search.searchTextField)) { \[_search resignFirstResponder\]; return YES; }' \
    && echo \"\$AMKEYS\" | tail -2 | head -1 | grep -q '^    return DMNativeWindowKeys(self, key);$'"
 # (1.8.9.2: Activity Monitor has keys of its own now -- Command-F to its search, Esc out of it -- and hands every other key to the same
 #  DMNativeWindowKeys, so its Command-W / Command-M (and a sheet's Return / Esc) are the shared ones, as before)
-check "the window keys never swallow the system's Command shortcuts while a sheet is up" "grep -q 'if (m & (UIKeyModifierCommand | UIKeyModifierControl)) return NO;' $N"
+check "the window keys never swallow the system's Command shortcuts while a sheet is up" "grep -q 'if (m & (UIKeyModifierCommand | UIKeyModifierControl) || MSBDComposing(sh.field)) return NO;' $N"
 # 1.7.8 item 10: iPadOS's Command-Tab, while its window exists
 check "Command-Tab: the switcher's view controller gets the recents with ours added -- a copy, where its last use puts it (the shared rule) -- never SpringBoard's recents controller" \
   "grep -q 'at = MSBDActMonCmdTabIndex(DMAMBundlesOf(items), gDMAMCmdTabSnapshot, gDMAMCmdTabUsed, DMAMActiveNow());' $D && grep -q 'id m = \\[items mutableCopy\\];' $D && grep -q '@try { r = o_DMAMCmdTabInit(self, _cmd, with); }' $D \

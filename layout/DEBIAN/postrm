@@ -2,7 +2,7 @@
 # MacStatusBar&Dock postrm: after removal, the helper's markers go (the record of the one-time move from the old packages stays unless purged).
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     S=/var/jb/var/lib/sshtoggled-engines
-    rm -f "$S/msb-off-restored" "$S/msb-off-alert" "$S/msb-config"
+    rm -f "$S/msb-off-restored" "$S/msb-off-alert" "$S/msb-config" "$S/ready-for"
     rm -f /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-RecentlyOn.txt   # (crash guard)
     P=/var/jb/var/mobile/Library/Preferences
     rm -f "$P/MacStatusBarAndDock-CrashRecord.txt" "$P/MacStatusBarAndDock-CrashTweakName.txt" "$P/MacStatusBarAndDock-CrashVerdicts.txt" "$P/MacStatusBarAndDock-CrashStep.txt"   # (its record, the other-tweak note's name, the verdicts, step 1b's skip list)
@@ -44,6 +44,14 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-P.bitmap /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-L.bitmap   # (the Desktop Picture's decoded copies, common/DesktopPictureCache.h)
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-*.tmp   # (a copy being written when the package went)
     rm -f "$P/com.besiktasliseba.macstatusbar.optperf.plist" "$P/MacStatusBarAndDock-CrashReporterState.plist" "$P/com.besiktasliseba.macstatusbar.windowpin.plist" "$P/com.besiktasliseba.macstatusbar.recent"
+    # (708: what stayed behind: the windows' and the desktops' places, the Performance Check's results, the copy of a Desktop Picture out of Photos and the pictures' small ones)
+    for D in "$P" /var/mobile/Library/Preferences; do   # (the ones SpringBoard writes itself lie in the user's own folder)
+        for F in windows stagemanager desktops desktops-kept diag; do rm -f "$D/com.besiktasliseba.macstatusbar.$F.plist"; done
+    done
+    rm -f "$P"/MacStatusBarAndDock-DesktopPicture-*.jpg /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/TweakCost.plist
+    rm -rf /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar.wallpapers
+    rm -rf /var/mobile/Library/Caches/com.besiktasliseba.finder.archive   # (archives in Finder: what was being unpacked, common/ArchiveRule.h kMSBDArchiveFolder)
+    rmdir /var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock 2>/dev/null
     rmdir /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar 2>/dev/null
     # the prewarm quit set (and the debug-only diagnostic domain), its file for dasd (common/PrewarmQuitSet.h), the prewarm block's crash-loop markers
     # (postinst), and the prewarm scheduler restarted so our code leaves it (see postinst). The two domains are cfprefsd's: the prerm's helper has

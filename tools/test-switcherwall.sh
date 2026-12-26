@@ -146,6 +146,7 @@ if [ -z "$SW_MSW_H$SW_WP_H$SW_SM_H" ]; then
   mtf "our view taken before its picture is decoded" d 's/return p\.image\.CGImage && p\.window/return p.window/'
   mtf "our view taken out of its place" d 's/ && p\.superview == gWPHost \? p : nil;/ ? p : nil;/'
   mtf "our picture's copy not let go when it changes" m 's/    gMSWWallContents = nil; gMSWWallKey = nil; gMSWWallOurs = NO;\n/    gMSWWallOurs = NO;\n/'
+  mtf "the other desktops' pictures kept with the wallpaper before (702)" m 's/    DMMSWDeskShotsDrop\(\);[^\n]*\n//'
   mtf "the open switcher's background not taken again" m 's/        \[old.superview insertSubview:wall aboveSubview:old\];\n        \[old removeFromSuperview\];\n/        [wall removeFromSuperview];\n/'
   mtf "a desktop drawn from its parts does not mark ours" m 's/    gMSWWallOurs = wall && wall == DMWPDesktopPictureView\(\);/    gMSWWallOurs = NO;/'
   mtf "iPadOS's picture let go as if ours" m 's/    if \(!wasOurs && !DMWPDesktopPictureView\(\)\) return;[^\n]*\n//'

@@ -541,7 +541,8 @@ static BOOL MABEscEndsTypingNow(void) {   // an Esc key-down just came in (no Cm
     s.typing = r != nil;
     if (!s.typing) return NO;
     s.composing = ((id<UITextInput>)r).markedTextRange != nil;
-    s.webContent = [NSStringFromClass([r class]) hasPrefix:@"WK"];
+    // (our web apps and Reynard: their engine's page view, which takes the keys its own way. Esc never reached the page there, and the page lost the keyboard, 696)
+    s.webContent = [NSStringFromClass([r class]) hasPrefix:@"WK"] || [bundle hasPrefix:@"local.webapp."] || [NSStringFromClass([r class]) isEqualToString:@"ChildView"];
     s.uikitText = [r isKindOfClass:[UITextField class]] || [r isKindOfClass:[UITextView class]];
     s.appReadsKeys = !s.uikitText && !s.composing && !s.webContent && MABAppReadsKeys(r);   // (asked only where it decides: an input of the app's own)
     for (UIResponder *x = r; x && !s.appEscCommand; x = x.nextResponder) {   // (the app's own Esc shortcut wins: cancelling a search, closing a sheet)
@@ -654,9 +655,10 @@ static BOOL MABCSAppHasKeyWindow(void) {
     }
     return NO;
 }
-static void MABCSKeyboardGone(void) { MSBDCSKeyForget(&gMABCSHeld); }
+static void MABCSKeyboardGone(void) { MSBDCSKeyForget(&gMABCSHeld); MSBDMenuKeyForget(&gMABMenuHeld); }
 #include "../common/QuitPurge.h"
 static CFTimeInterval gMABCmdQDownAt = -100.0;
+static int gMABCmdQDownCode = -1;   // (the key whose press was taken: its repeats and its way up are ours too, wherever the layout has q)
 static int gMABCmdQYoursToken = NOTIFY_TOKEN_INVALID;
 static uint64_t MABQuitReadState(int *token, const char *name) {
     if (*token == NOTIFY_TOKEN_INVALID && notify_register_check(name, token) != NOTIFY_STATUS_OK) { *token = NOTIFY_TOKEN_INVALID; return 0; }
@@ -674,19 +676,30 @@ static BOOL MABAppKeepsCmdQ(void) {
     cached = (hiddenApp || MSBDQuitAppKeepsCmdQ(bid.UTF8String)) ? 1 : 0;
     return cached != 0;
 }
-static BOOL MABCmdQTakesKey(int code, BOOL isDown, long long m) {
-    if (code != kMSBDQuitHIDQ) return NO;
+// The letter the key types decides, never its place alone: with that Command-A, Select All, force-quit the app on a French keyboard (770, common/CommandKey.h).
+// A key that is held goes on coming: its repeats quit nothing, or the app that came to the front was quit as well.
+static BOOL MABCmdQTakesKey(int code, BOOL isDown, long long m, id ev) {
     CFTimeInterval now = CACurrentMediaTime();
     if (!isDown) {
-        if (now - gMABCmdQDownAt < 2.5) { gMABCmdQDownAt = -100.0; return YES; }
-        return NO;
+        if (code != gMABCmdQDownCode) return NO;
+        gMABCmdQDownCode = -1;
+        return now - gMABCmdQDownAt < 2.5;
     }
+    if (((unsigned long long)m & kMSBDQuitModMask) != kMSBDQuitModCommand) return NO;   // (nearly every key: nothing asked)
+    static SEL plainSel, againSel;
+    if (!plainSel) { againSel = NSSelectorFromString(@"_isARepeat"); plainSel = NSSelectorFromString(@"_unmodifiedInput"); }
+    id plain = [ev respondsToSelector:plainSel] ? ((id (*)(id, SEL))objc_msgSend)(ev, plainSel) : nil;
+    const char *types = [plain isKindOfClass:[NSString class]] ? [plain UTF8String] : NULL;
+    if (MSBDCommandKey(code, types) != kMSBDQuitHIDQ) return NO;
+    BOOL again = [ev respondsToSelector:againSel] && ((BOOL (*)(id, SEL))objc_msgSend)(ev, againSel);
+    if (again && code == gMABCmdQDownCode) { gMABCmdQDownAt = now; return YES; }
     if (MABAppKeepsCmdQ()) return NO;
     bool isRec = MABCSState(&gMABCSRecToken, kMSBDCSRecordingNote) != 0;
     uint64_t qState = MABQuitReadState(&gMABCmdQYoursToken, kMSBDQuitYoursState);
     bool customOrOff = !MSBDQuitAppBridgeMayForwardCmdQ(qState);
-    if (!MSBDQuitCmdQMatches(code, NULL, (unsigned long long)m, customOrOff, isRec)) return NO;
-    gMABCmdQDownAt = now;
+    if (!MSBDQuitCmdQMatches(code, types, (unsigned long long)m, customOrOff, isRec)) return NO;
+    gMABCmdQDownAt = now; gMABCmdQDownCode = code;
+    if (again) return YES;   // (held since the app before this one, which was quit by it)
     if (MABMenuHasKeys()) notify_post(MSBD_MENU_ESC);
     notify_post(kMSBDQuitFromAppNote);
     return YES;
@@ -730,6 +743,7 @@ static void hMABHandleKeyUIEvent(id self, SEL _cmd, id ev) {
         BOOL isDown = ((BOOL (*)(id, SEL))objc_msgSend)(ev, down);
         long long m = [ev respondsToSelector:mods] ? ((long long (*)(id, SEL))objc_msgSend)(ev, mods) : 0;
         if (MABCSTakesKey(code, isDown, m)) return;   // (Custom Shortcuts first: a global shortcut wins, as on a Mac, a menu open or not)
+        if (MABCmdQTakesKey(code, isDown, m, ev)) return;   // (then Command-Q: it closes an open menu and quits; asked after the menu's keys it was swallowed by the menu, 649)
 #if DEBUG
         BOOL apps = MSBDMenuKeyIsApps(&gMABMenuHeld, code);   // (a key whose press the app got: for the log below)
 #endif
@@ -740,7 +754,6 @@ static void hMABHandleKeyUIEvent(id self, SEL _cmd, id ev) {
         else if (apps && MSTestFlag("/tmp/macstatusbar-debug") && MABMenuHasKeys()) MABLog([NSString stringWithFormat:@"menukeys: key 0x%x %@ left to the app (pressed before the menu opened)", code, isDown ? @"down again (a repeat)" : @"up"]);
 #endif
         if (act != MSBDMenuKeyPass) return;
-        if (MABCmdQTakesKey(code, isDown, m)) return;
         if (isDown && ((m & (UIKeyModifierCommand | UIKeyModifierControl)) || code == 0x28 || code == 0x58)) MABMenusChanged();   // (a new tab, a page loading)
     }
     if ([ev respondsToSelector:kc] && [ev respondsToSelector:down] && ((long long (*)(id, SEL))objc_msgSend)(ev, kc) == 41) {

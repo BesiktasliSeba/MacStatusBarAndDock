@@ -33,6 +33,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 #import "SidebarSearchCheck.h"
+#include "../common/Composing.h"
 
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -131,6 +132,7 @@ static void MSSLayout(UIViewController *list);
 // Esc and the arrows, as Apple's search bar has them (PSKeyboardNavigationSearchBar: priority over the text field's own use of them).
 - (NSArray<UIKeyCommand *> *)keyCommands {
     NSMutableArray *k = [NSMutableArray arrayWithArray:[super keyCommands] ?: @[]];
+    if (MSBDComposing(self)) return k;   // (an input method's word: Esc and the arrows are its own, Composing.h)
     for (NSString *input in @[UIKeyInputEscape, UIKeyInputUpArrow, UIKeyInputDownArrow]) {
         UIKeyCommand *c = [UIKeyCommand keyCommandWithInput:input modifierFlags:0 action:@selector(msbd_key:)];
         if ([c respondsToSelector:@selector(setWantsPriorityOverSystemBehavior:)]) c.wantsPriorityOverSystemBehavior = YES;

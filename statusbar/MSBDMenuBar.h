@@ -195,6 +195,7 @@ MSBD_INTERNAL CGFloat MSBDMenu_DMMenuBarStockHeight(void);
 MSBD_INTERNAL UIColor *MSBDMenu_DMMenuDividerColor(void);
 MSBD_INTERNAL UIView *MSBDMenu_DMMenuHost(void);
 MSBD_INTERNAL CGFloat MSBDMenu_DMMenuHostWidth(UIView *host);
+MSBD_INTERNAL CGFloat MSBDMenu_DMMenuHostHeight(UIView *host);
 MSBD_INTERNAL void MSBDMenu_DMMenuKeyboardOrder(void);
 MSBD_INTERNAL CGFloat MSBDMenu_DMMenuRowH(void);
 MSBD_INTERNAL CGFloat MSBDMenu_DMMenuScreenHeight(void);
@@ -479,6 +480,7 @@ MSBD_INTERNAL const void * (*MSBDMenu_kOverlayEscapeKey_ref(void));
 #define DMMenuDividerColor MSBDMenu_DMMenuDividerColor
 #define DMMenuHost MSBDMenu_DMMenuHost
 #define DMMenuHostWidth MSBDMenu_DMMenuHostWidth
+#define DMMenuHostHeight MSBDMenu_DMMenuHostHeight
 #define DMMenuKeyboardOrder MSBDMenu_DMMenuKeyboardOrder
 #define DMMenuRowH MSBDMenu_DMMenuRowH
 #define DMMenuScreenHeight MSBDMenu_DMMenuScreenHeight

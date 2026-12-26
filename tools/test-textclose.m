@@ -4,6 +4,8 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include <signal.h>
 #include <execinfo.h>
@@ -52,8 +54,8 @@ static void Lock(NSString *file, BOOL on) {   // (the folder takes nothing: an a
 }
 // A write that does not come back until it is let go: a save that hangs.
 static dispatch_semaphore_t gHang;
-static BOOL (*gOrigWrite)(id, SEL, NSString *, BOOL);
-static BOOL HangWrite(id self, SEL _cmd, NSString *p, BOOL atomically) { dispatch_semaphore_t h = gHang; if (h) dispatch_semaphore_wait(h, DISPATCH_TIME_FOREVER); return gOrigWrite(self, _cmd, p, atomically); }
+dispatch_queue_t MSBDTestTextQueue(void);
+static void HangWrite(void) { dispatch_semaphore_t h = gHang; if (h) dispatch_semaphore_wait(h, DISPATCH_TIME_FOREVER); }   // (the new text is written beside the file, not yet in its place)
 static BOOL NoKeyboard(id self, SEL _cmd) { return NO; }   // (in a program without an application AppKit's keyboard helpers end it; the rows type through -dm_debugType:)
 
 // (a crash says where: this Mac writes no report for every one)
@@ -71,8 +73,7 @@ int main(int argc, const char **argv) {
         gNativeRotator = [[UIView alloc] initWithFrame:gNativeLayer.bounds];
         [gNativeLayer addSubview:gNativeRotator];
         *MSBDFinderOnPtr() = YES;
-        Method m = class_getInstanceMethod([NSData class], @selector(writeToFile:atomically:));
-        gOrigWrite = (void *)method_setImplementation(m, (IMP)HangWrite);
+        gMSBDTestCopiedFn = HangWrite;
         class_replaceMethod([UITextView class], @selector(becomeFirstResponder), (IMP)NoKeyboard, method_getTypeEncoding(class_getInstanceMethod([UITextView class], @selector(becomeFirstResponder))));
 
         NSString *p = File([root stringByAppendingPathComponent:@"a"], @"a.txt");
@@ -84,6 +85,44 @@ int main(int argc, const char **argv) {
         BOOL gone = PumpUntil(5, ^BOOL { return !Shown(); });
         Check(gone && [Text(p) isEqualToString:@"new old"], [NSString stringWithFormat:@"closed right after the last key: it goes, and the file has it (\"%@\")", Text(p)]);
 
+        // (what belongs to the file stays with it, and nothing of the saving is left beside it)
+        chmod(p.fileSystemRepresentation, 0640); setxattr(p.fileSystemRepresentation, "x.tag", "1", 1, 0, 0); struct stat st0, st1; struct timeval old[2] = { { 1000000000, 0 }, { 1000000000, 0 } }; utimes(p.fileSystemRepresentation, old); stat(p.fileSystemRepresentation, &st0);
+        w = Open(p); [w dm_debugType:@"tagged "]; [w close]; PumpUntil(5, ^BOOL { return !Shown(); }); stat(p.fileSystemRepresentation, &st1); char v[4] = "";
+        Check([Text(p) hasPrefix:@"tagged "] && (st1.st_mode & 0777) == 0640 && getxattr(p.fileSystemRepresentation, "x.tag", v, 3, 0, 0) == 1 && st1.st_mtimespec.tv_sec > st0.st_mtimespec.tv_sec && [[NSFileManager defaultManager] contentsOfDirectoryAtPath:p.stringByDeletingLastPathComponent error:nil].count == 1,
+              @"saved: the file keeps its permissions and its tags, has a new time, and stands alone in its folder");
+        // the folder swapped for a link, as whoever owns it can: before the save, in the middle of it, and with the file itself gone
+        {
+            NSString *there = [root stringByAppendingPathComponent:@"theirs"]; void (^swap)(NSString *) = ^(NSString *dir) { rename(dir.fileSystemRepresentation, [dir stringByAppendingString:@".away"].fileSystemRepresentation); symlink(there.fileSystemRepresentation, dir.fileSystemRepresentation); };
+            for (int k = 0; k < 3; k++) {
+                NSString *dir = [root stringByAppendingPathComponent:[NSString stringWithFormat:@"s%d", k]], *away = [dir stringByAppendingString:@".away/s.txt"]; p = File(dir, @"s.txt"); NSString *other = File(there, @"s.txt");
+                w = Open(p); [w dm_debugType:@"mine "];
+                if (k == 1) { dispatch_semaphore_t h = dispatch_semaphore_create(0); gHang = h; [w dm_save]; Pump(0.2); swap(dir); gHang = nil; dispatch_semaphore_signal(h); PumpUntil(5, ^BOOL { return [Text(away) isEqualToString:@"mine old"]; }); }
+                else { if (k == 2) unlink(p.fileSystemRepresentation); swap(dir); [w dm_save]; PumpUntil(2, ^BOOL { return [Text(away) isEqualToString:@"mine old"]; }); }
+                Check([Text(other) isEqualToString:@"old"] && [[NSFileManager defaultManager] contentsOfDirectoryAtPath:there error:nil].count == 1 && (k == 2 || [Text(away) isEqualToString:@"mine old"]),
+                      [NSString stringWithFormat:@"the folder swapped for a link %s: the file of that name where it leads is as it was", k == 0 ? "before a save" : k == 1 ? "in the middle of a save" : "and the file itself deleted"]);
+                if (k == 2) { [w close]; Pump(0.6); Check(Shown() == w && [Asks(w) containsString:@"no longer there"], @"  ... and the window stays and asks"); Press(w, @"dm_ok"); } else [w close];
+                PumpUntil(5, ^BOOL { return !Shown(); });
+            }
+        }
+        // another file takes the name (700): while an earlier save is written, and while this one is
+        for (int k = 0; k < 2; k++) {
+            NSString *dir = [root stringByAppendingPathComponent:[NSString stringWithFormat:@"t%d", k]], *moved = [dir stringByAppendingPathComponent:@"moved.txt"]; p = File(dir, @"s.txt"); void (^taken)(void) = ^{ rename(p.fileSystemRepresentation, moved.fileSystemRepresentation); [@"another file" writeToFile:p atomically:NO encoding:NSUTF8StringEncoding error:nil]; };
+            w = Open(p); [w dm_debugType:@"mine "]; dispatch_semaphore_t h = dispatch_semaphore_create(0); __block int n = 0;
+            if (k == 0) { dispatch_suspend(MSBDTestTextQueue()); [w dm_save]; taken(); dispatch_resume(MSBDTestTextQueue()); } else { gHang = h; [w dm_save]; Pump(0.2); taken(); gHang = nil; dispatch_semaphore_signal(h); } (void)n;
+            PumpUntil(5, ^BOOL { return Sheet(w) != nil; });
+            Check([Text(p) isEqualToString:@"another file"] && [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil].count == 2, [NSString stringWithFormat:@"another file takes its name %s: that one is as it was", k ? "while it is saved" : "before the save's turn"]);
+            Check([Asks(w) containsString:@"couldn't be saved"] && [w.dm_debugState containsString:@"edited 1"], [NSString stringWithFormat:@"  ... and it is said (%@)", Asks(w)]); Press(w, @"dm_ok"); Pump(0.4);
+            [w dm_save]; PumpUntil(5, ^BOOL { return [Text(moved) isEqualToString:@"mine old"]; }); Check([Text(moved) isEqualToString:@"mine old"] && [Text(p) isEqualToString:@"another file"], @"  ... the next save finds its own file under its new name");
+            [w close]; PumpUntil(5, ^BOOL { return !Shown(); });
+        }
+        // a folder above it renamed: the file opened again is the same window
+        {
+            NSString *top = [root stringByAppendingPathComponent:@"up"], *top2 = [root stringByAppendingPathComponent:@"up2"]; p = File([top stringByAppendingPathComponent:@"in"], @"u.txt");
+            w = Open(p); [w dm_debugType:@"mine "]; rename(top.fileSystemRepresentation, top2.fileSystemRepresentation); NSString *now = [top2 stringByAppendingPathComponent:@"in/u.txt"];
+            MSBDFinderTextWindowOpen(now, nil); Pump(0.5); int windows = 0; for (DMNativeWindow *x in gNativeWindows) windows += [x isKindOfClass:[DMTextWindow class]];
+            [w close]; PumpUntil(5, ^BOOL { return !Shown(); });
+            Check(windows == 1 && [Text(now) isEqualToString:@"mine old"], [NSString stringWithFormat:@"a folder above it renamed: opened again it is the same window (%d), and its text is saved there", windows]);
+        }
         // the disk full, a drive read only, a folder that takes nothing
         p = File([root stringByAppendingPathComponent:@"b"], @"b.txt");
         w = Open(p); [w dm_debugType:@"mine "]; Lock(p, YES); [w close]; Pump(0.6);
@@ -140,8 +179,8 @@ int main(int argc, const char **argv) {
         Check(gone && gNativeLayer.hidden, @"  ... Close Without Saving: it goes, nothing of it is left on the screen");
         Finder(YES);
         // (a window of ours that is not Finder's stays; behind the apps, it does not come forward)
-        DMNativeWindow *am = [[DMNativeWindow alloc] initWithTitle:@"Activity Monitor" frame:CGRectMake(50, 50, 400, 300)]; [am show]; MSBDNativeStepBack(@"the test");
-        w = Open(p = File([root stringByAppendingPathComponent:@"f3"], @"f3.txt")); MSBDNativeStepBack(@"the test"); Finder(NO); Pump(0.3);
+        DMNativeWindow *am = [[DMNativeWindow alloc] initWithTitle:@"Activity Monitor" frame:CGRectMake(50, 50, 400, 300)]; am.appName = @"Activity Monitor"; [am show]; MSBDNativeStepBack(@"the test");   // (a plain window that calls itself Finder is one of Finder's questions)
+        w = Open(p = File([root stringByAppendingPathComponent:@"f3"], @"f3.txt")); MSBDNativeStepBack(@"the test"); Finder(NO); PumpUntil(5, ^BOOL { return !Shown(); }); Pump(0.3);
         Check(!Shown() && [gNativeWindows containsObject:am] && !gNativeActive, @"Finder switched off with Activity Monitor behind the apps: Activity Monitor stays, and stays behind them, as before");
         [am close]; Finder(YES); Pump(0.3);
 

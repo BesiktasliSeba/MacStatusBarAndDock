@@ -353,6 +353,17 @@ static void MSCSSetRecording(BOOL on) {
     [self becomeFirstResponder];
     [self reloadSpecifiers];
 }
+// (another field of Settings has the typing now, Search in the sidebar: the page gets no key any more, and every shortcut waited for one until Settings
+//  was left, 696)
+- (BOOL)resignFirstResponder {
+    BOOL gone = [super resignFirstResponder];
+    if (gone && _recording) {
+        [self msStopRecording];
+        __weak __typeof(self) me = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [me reloadSpecifiers]; });
+    }
+    return gone;
+}
 - (void)msStopRecording {
     if (!_recording) return;
     _recording = NO;

@@ -3,6 +3,7 @@
 #ifndef MSBD_QUIT_PURGE_H
 #define MSBD_QUIT_PURGE_H
 
+#include "CommandKey.h"   // (which key a Command letter means in the layout in use, 770)
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -33,9 +34,9 @@ static inline MSBDQuitPurgeDecision MSBDQuitPurgePlan(bool isUserQuit,
     return d;
 }
 
-// Without a window engine Split View and Slide Over put several apps on the screen. SpringBoard's front app is always the first half, whichever one is
-// used: Command-Q quits the app that has the keyboard, as on a Mac. Nothing else changes: with a window engine, with one app on the screen, or when
-// the keyboard is with none of them (SpringBoard, a panel), it is the front app.
+// Split View and Slide Over put several apps on the screen, also under the windows of Aerial, Zetsu and MilkyWay4. SpringBoard's front app is always the
+// first half, whichever one is used: Command-Q quits the app that has the keyboard, as on a Mac. Nothing else changes: with a window of the engine in front,
+// with one app on the screen, or when the keyboard is with none of them (SpringBoard, a panel), it is the front app.
 static inline bool MSBDQuitKeysAppFirst(bool windowEngine, int appsOnScreen, bool keysAppOnScreen) {
     return !windowEngine && appsOnScreen > 1 && keysAppOnScreen;
 }
@@ -70,7 +71,7 @@ static inline bool MSBDQuitSlideOverParked(long long floatingConfiguration) {
     return floatingConfiguration == 3 || floatingConfiguration == 4;
 }
 
-// Command-Q (HID usage 0x14 = Q) with Command alone: never matches Control-Command-Q (Lock Screen), Shift-Command-Q, Option-Command-Q, or Globe-Command-Q.
+// Command-Q (the key that types q; HID usage 0x14 where no letter of ours is on that key, CommandKey.h) with Command alone: never matches Control-Command-Q (Lock Screen), Shift-Command-Q, Option-Command-Q, or Globe-Command-Q.
 #define kMSBDQuitFromAppNote "com.besiktasliseba.macstatusbar.cmdquit"
 #define kMSBDQuitYoursState  "com.besiktasliseba.macstatusbar.cmdquit.yours"
 #define kMSBDQuitHIDQ 0x14
@@ -84,9 +85,7 @@ static inline bool MSBDQuitSlideOverParked(long long floatingConfiguration) {
 static inline bool MSBDQuitCmdQMatches(long keyCode, const char *charsIgnoreMods, unsigned long long modifierFlags, bool customTakesCmdQ, bool isRecording) {
     if (customTakesCmdQ || isRecording) return false;
     if ((modifierFlags & kMSBDQuitModMask) != kMSBDQuitModCommand) return false;
-    if (keyCode == kMSBDQuitHIDQ) return true;
-    if (keyCode <= 0 && charsIgnoreMods && (charsIgnoreMods[0] == 'q' || charsIgnoreMods[0] == 'Q') && charsIgnoreMods[1] == '\0') return true;
-    return false;
+    return MSBDCommandKey(keyCode, charsIgnoreMods) == kMSBDQuitHIDQ;
 }
 
 // Post-transition re-insertion check: when SpringBoard finishes a layout transition within the active quit window and the closed app is not part of the

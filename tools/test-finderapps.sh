@@ -30,13 +30,13 @@ check "the drop copies what the row is (its path): Finder's drag carries the ite
 check "  ... copied, never moved, out of a place Finder doesn't change (the installed app stays where it is)" \
   "fn 'static BOOL DMFDCopies(DMFDrag *d, NSString *dest) {' | grep -q 'for (DMFinderItem \*it in d.items) if (!DMFinderCanChange(it.path)) return YES;'"
 check "  ... the copy keeps the .app's name (a free name in the folder: Tips 2.app beside a Tips.app)" \
-  "fn '- (void)dm_run:(NSString *)kind what:(NSString *)what paths:(NSArray<NSString *> *)paths into:(NSString *)dir undoable:(BOOL)undoable {' | grep -q 'NSString \*dst = nil, \*name = src.lastPathComponent;'"
+  "fn '- (void)dm_run:(NSString *)kind what:(NSString *)what paths:(NSArray<NSString *> *)paths into:(NSString *)dir undoable:(BOOL)undoable {' | grep -q 'NSString \*dst = nil, \*name = src.lastPathComponent'"
 check "the row still opens the app and shows its icon (it.app), Show Package Contents still opens the .app" \
   "fn '- (void)open:(DMFinderItem *)it {' | grep -q 'if (it.app) {' && grep -q 'if (it.app) { UIImage \*ai = DMFinderAppIcon(it, side); if (ai) return ai; }' $F && grep -q 'Show Package Contents\", @\"shippingbox\", ^{ \[w go:it.app ?: it.path\]; }' $F"
 check "the desktop: an .app item is the app -- its icon, opened as the app, never a folder to open or to drop into" \
   "grep -q 'if (it.dir && !it.package && !\[it.name hasSuffix:@\".app\"\]) return \[self dm_folderImage\];' $D && grep -q 'if (it.dir && !it.package && !\[it.name hasSuffix:@\".app\"\]) DMFinderOpen(it.path' $D && grep -q 'v.item.dir && !v.item.locked && !v.item.package && !\[v.item.name hasSuffix:@\".app\"\]) { if (icon) \*icon = v; return v.item.path; }' $D"
 check "  ... an .app is opened by its Info.plist's bundle id (DMOpenApp), its icon by the same id" \
-  "fn '- (void)open:(DMFinderItem *)it {' | grep -qF 'stringByAppendingPathComponent:@\"Info.plist\"]][@\"CFBundleIdentifier\"];' && grep -qF 'NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[it.path stringByAppendingPathComponent:@\"Info.plist\"]];' $F"
+  "fn '- (void)open:(DMFinderItem *)it {' | grep -qF 'stringByAppendingPathComponent:@\"Info.plist\"]][@\"CFBundleIdentifier\"];' && grep -qF 'NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[own stringByAppendingPathComponent:@\"Info.plist\"]];' $F"
 check "a crash in FinderApps is Finder's (MSBDNativeWindowFinder.m file rule + DMFinder symbol rule)" \
   "grep -qF 'sym MacStatusBarCore ^_?DM(Finder|Native|OpenFinder|OpenNativeWindow)[A-Z] finder' crashmap-rules.txt && grep -q '^static NSString \*DMFinderBundleApp(' $F"
 check "the debug drag (fdragto_<name>|<x>,<y>): debug builds only" \

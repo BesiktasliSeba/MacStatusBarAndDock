@@ -290,6 +290,7 @@ static int gStillFailures;   // (failed answers in a row: three = this iPadOS gi
 static NSMutableSet *gEmptyKeys;   // (keys whose still had no picture in it: not read again until the source changes; the black backdrop, option b)
 static MLFloatState gFloat;               // (17/18) our hold on the depth-effect floating layer and SpringBoard's wish under it
 static BOOL gDismissing;                  // (from the dismissal's start: the depth effect stays given back)
+static BOOL gDismissCut;                  // (the screen went off in the middle of one: the Lock Screen is there again at the wake, 677)
 typedef struct { void *data; size_t height, width, rowBytes; } MLBuf;
 static void MLBoxLine(uint8_t *p, size_t n, size_t step, int r, uint8_t *tmp) {   // (Lock9's box blur: our own, no Accelerate in SpringBoard)
     for (size_t i = 0; i < n; i++) memcpy(tmp + i * 4, p + i * step, 4);
@@ -2534,6 +2535,16 @@ static BOOL MLFaceTry(CSCoverSheetViewController *cs, const char *where) {
     MLStatusSoon();
     return YES;
 }
+// Woken with the face up: the appearance (dark at sunset), the contrast or the picture may be another one than when the iPad was locked. The blurred picture and
+// the cards kept the old one until the next unlock and lock (702). Asked by its key; nothing is made while it is the same.
+static void MLBackdropWake(UIView *cv) {
+    if (!gFaceUp || !cv || !MLPart(kMLPartBackground)) return;
+    NSString *key = MLBackdropKey(MLBackdropSource(), MLLandscape(cv), cv.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, UIAccessibilityDarkerSystemColorsEnabled());
+    if (!key || [gBackdropKeyShown isEqualToString:key] || [gEmptyKeys containsObject:key]) return;
+    MLLog(@"the wake: another look than at the lock, its backdrop is taken");
+    MLBackdropPrepare(cv);
+    MLRelayoutAll();
+}
 static void MLGone(void) {
     gDismissing = NO; gAppearing = NO;
     MLOnGone(&gM);
@@ -2545,7 +2556,14 @@ static void MLGone(void) {
 
 // A wake: iPadOS's read again; a poster switcher still up starts its state again (the face never forms over it); the face if not up; a changed
 // pair decision laid out at once (review finding 6).
+// (locked again in the middle of the swipe up, with no -viewDidDisappear: or -viewWillAppear: after it: the way out counted as still going on, and the Lock
+//  Screen had iPadOS's own bar, its depth effect and no hint line at every wake until the next unlock, 677)
+static void MLDismissCut(void) { if (gDismissing) { gDismissing = NO; gDismissCut = YES; } }
 static void MLWake(CSCoverSheetViewController *cs) {
+    if (gDismissCut) {   // (the way out let go of iPadOS's hint: picked again first, else ours is missing, or stands beside iPadOS's; its place at the layout, 681)
+        gDismissCut = NO; CGRect slot;
+        if (gFaceUp && gUser) { gHintLabel = MLHintPicked(MLCoverView(), &slot); MLFieldMirror(); [(UIView *)MLIvar(MLCoverView(), "_mainPageView") setNeedsLayout]; }
+    }
     BOOL was = gM.lockFace; MLOnScreenOn(&gM, MLDismissedRead());
     if (gOS >= 17 && MLBoolCall(cs, @selector(_isPresentingPosterSwitcher), NO)) { MLSwitcherBegin(&gSw); MLSwitcherRead(&gSw, YES); }
     if (!gFaceUp) { MLFaceTry(cs, "the wake"); return; }
@@ -2556,6 +2574,7 @@ static void MLWake(CSCoverSheetViewController *cs) {
     MLNotifSyncSLVC("wake");
     if (gM.lockFace != was) MLRelayoutAll();
     else if (pairWas != gPairShows) [MLCoverView() setNeedsLayout];
+    MLBackdropWake(cs.view);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- hooks
@@ -2621,13 +2640,13 @@ static const MSBDHookSig kHookSigs_MLCore[] = {
 - (void)setInScreenOffMode:(BOOL)off {
     %orig;
     if (off) MLNotifOnScreenOff();
-    if (off) { MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
+    if (off) { MLDismissCut(); MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
     MLWake(self);
 }
 - (void)setInScreenOffMode:(BOOL)off forAutoUnlock:(BOOL)autoUnlock fromUnlockSource:(int)source {
     %orig;
     if (off) MLNotifOnScreenOff();
-    if (off) { MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
+    if (off) { MLDismissCut(); MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
     MLWake(self);
 }
 %end
@@ -2943,11 +2962,15 @@ static const MSBDHookSig kHookSigs_MLGroupNotifs[] = {
         %orig;
         return;
     }
-    MLNotifIngestRequest(req, [gNotifShownInSLVC containsObject:reqID]);
+    BOOL shown = [gNotifShownInSLVC containsObject:reqID], held = !shown && gNotifHeldReqs[reqID] != nil;   // (held: kept out of iPadOS's list when it came)
+    MLNotifIngestRequest(req, shown);
     MLNotifRefreshStrip(NO);
-    if ([gNotifShownInSLVC containsObject:reqID] || !MLNotifCanOwnListForSection(secID)) {
+    if (shown || !MLNotifCanOwnListForSection(secID)) {
         [gNotifShownInSLVC addObject:reqID];
-        %orig;
+        // (one that was held is not in iPadOS's list, so it is put in, not changed there: only noted as shown, it was in no list from then on -- not under
+        //  its app's icon, and not when the strip gave the list back -- 655)
+        if (held) { gNotifInOwnSync = YES; MLNotifCallSLVCRequest((UIViewController *)self, @selector(insertNotificationRequest:), req); gNotifInOwnSync = NO; }
+        else %orig;
     }
 }
 - (void)revealNotificationHistory:(BOOL)reveal animated:(BOOL)animated {

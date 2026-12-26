@@ -19,7 +19,7 @@ echo "== the users"
 check "MacPointer: MPState answers from the three words (no notify_get_state of its own)" \
   "grep -qF 'for (int i = 0; i < 3; i++) if (token && gMPWords[i].token == token) return MSBDNotifyWordLive(&gMPWords[i]);' $M && ! grep -q 'static uint64_t MPState(int token) { uint64_t v = 0; if (token) notify_get_state' $M"
 check "MacPointer: the words read again first thing at SpringBoard's \"changed\" note, and once it is watched" \
-  "grep -qF '^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;' $M && grep -qF 'for (int i = 0; i < 3; i++) gMPWords[i].watched = watched;' $M && grep -qF '    MPReadWords();    // (1.8.9.3' $M"
+  "grep -qF '^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPHostWatch(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;' $M && grep -qF 'for (int i = 0; i < 3; i++) gMPWords[i].watched = watched;' $M && grep -qF '    MPReadWords();    // (1.8.9.3' $M"
 check "SpringBoard: the three states set, then \"changed\" posted (what the words wait for)" \
   "grep -qF 'if (changed) notify_post(\"com.besiktasliseba.macpointer.changed\");' $S && [ \$(grep -c 'notify_set_state(t\(Config\|Orient\|Hide\), ' $S) = 3 ]"
 check "TabMute: its switch read from the word; SpringBoard posts it after setting it" \

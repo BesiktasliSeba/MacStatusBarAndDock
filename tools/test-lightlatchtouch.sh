@@ -18,7 +18,7 @@ def cut(head, need=True):
         return ''
     line = t[i + 1:t.find('\n', i + 1)]
     return line + '\n' if line.count('{') == line.count('}') else t[i + 1:t.find('\n}', i) + 2] + '\n'   # (a one-line one, or to its closing brace)
-m = ['- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {', '- (BOOL)latchShouldReceive:(UIGestureRecognizer *)g touch:(UITouch *)touch {',
+m = ['- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {', '- (BOOL)latchShouldReceive:(UIGestureRecognizer *)g touch:(UITouch *)touch {', '- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {',
      '- (BOOL)latchOnPill:(UITouch *)touch {', '- (void)latchHighlight:(CGPoint)p {', '- (void)latchTapped:(UILongPressGestureRecognizer *)g {', '- (void)latchTouch:(UITouch *)t {']
 g = ''.join(cut(h) for h in m)
 g += cut('- (void)latchTakeDown {') + (cut('- (void)dealloc {', False) if '\n- (void)dealloc {' in t else '')   # (dealloc: not there before the fix, then P11 and P12 fail)
@@ -40,6 +40,7 @@ run "$C" "$W/a"; s=$?
 [ "$s" -lt 90 ] || head -30 "$W/a/cc.txt"
 cat "$W/a/out.txt" 2>/dev/null
 [ "$s" -eq 0 ] || { echo "FAIL  the touch run ($s)"; rc=1; }
+if [ "$(grep -cE '^ +(press|hold|tap)\.allowedTouchTypes = @\[@\(UITouchTypeDirect\), @\(UITouchTypePencil\)' "$C")" = 3 ]; then echo "PASS  P20 the lights' three presses take the Pencil (693)"; else echo "FAIL  P20 a press of the lights does not take the Pencil: on the big ones it does nothing at all"; rc=1; fi
 [ -n "${MSBD_TEST_WINDOWCHROME:-}" ] && exit "$rc"
 echo "== made to fail: one piece taken back, each must fail"
 k=0
@@ -65,5 +66,8 @@ mtf "Mut8 the big lights' press stays on the window when they go" '    [self lat
 mtf "Mut9 the big lights stay drawn when their view goes" '    [_outer removeFromSuperview]; [_space removeFromSuperview];' '    '
 mtf "Mut10 a click of the display's cursor makes the lights big first" 'why = @"the display'"'"'s cursor: the light'"'"'s own click";' '{}'
 mtf "Mut11 ... and holds them with Magnify off" 'if (DMLightsOnTV(self.container)) return NO;' ''
+mtf "Mut12 a finger opens a second pill beside the pointer's (up to 1.9.5.2)" 'else if (self.outer && !MSBDLightLatchIsOut(&_ll)) why = @"a pill is out";' ''
+mtf "Mut13 the pointer's hold opens a second pill beside a finger's (up to 1.9.5.2)" 'if (g == self.latchPress && self.outer) return NO;' ''
+mtf "Mut14 the Pencil gets no big lights" 'touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil' 'touch.type != UITouchTypeDirect'
 [ "$rc" -eq 0 ] && echo "PASS: test-lightlatchtouch" || echo "FAILED: test-lightlatchtouch"
 exit "$rc"

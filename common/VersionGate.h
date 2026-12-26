@@ -90,14 +90,17 @@ static inline int MSBDSafeMode(void) { return MSBDGatePrefOn(MSBD_SAFE_KEY); }
 // The switch that decides: untested version -> "Enable Anyway" on; 15/16 -> not in the crash guard's safe mode.
 static inline int MSBDGateWanted(void) { return MSBDVersionTested() ? !MSBDSafeMode() : MSBDUntestedOptIn(); }
 
+// SpringBoard says whether the parts run in it.
+static inline int MSBDGateSay(int on) {
+    uint64_t was = MSBDGateReadState(MSBD_GATE_STATE);
+    MSBDGatePublish(MSBD_GATE_STATE, on ? 2 : 1);
+    if (was != (uint64_t)(on ? 2 : 1)) notify_post(MSBD_GATE_STATE);   // (who waits for it, the charge limit's helper, hears it now and not at its next look, 692)
+    return on;
+}
 // May the parts run in this process? SpringBoard reads the switch and publishes its decision; every other process follows SpringBoard (so a switch
 // changed without a respring never splits them), or reads the switch itself when SpringBoard has not decided yet.
 static inline int MSBDVersionAllowed(int springboard) {
-    if (springboard) {
-        int on = MSBDGateWanted();
-        MSBDGatePublish(MSBD_GATE_STATE, on ? 2 : 1);
-        return on;
-    }
+    if (springboard) return MSBDGateSay(MSBDGateWanted());
     uint64_t s = MSBDGateReadState(MSBD_GATE_STATE);
     return s ? s == 2 : MSBDGateWanted();
 }

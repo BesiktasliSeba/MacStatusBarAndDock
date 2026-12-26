@@ -251,9 +251,7 @@ MSBD_INTERNAL CGFloat MSBDCCCore_DMEffectiveAlpha(UIView *v);
 MSBD_INTERNAL void MSBDCCCore_DMForceLeftToRight(UIView *v, int depth);
 MSBD_INTERNAL SBApplication * MSBDCCCore_DMFrontApp(void);
 MSBD_INTERNAL BOOL MSBDCCCore_DMGARefuses(NSString *what);
-#if DEBUG
 MSBD_INTERNAL BOOL MSBDCCCore_DMHardwareKeyboardAttached(void);
-#endif
 MSBD_INTERNAL UIView * MSBDCCCore_DMHostFor(UIView *fg);
 MSBD_INTERNAL BOOL MSBDCCCore_DMIsExtMenuHost(UIView *host);
 #if DEBUG
@@ -533,9 +531,7 @@ MSBD_INTERNAL const void * MSBDCCCore_kLogoKey(void);
 #define DMForceLeftToRight MSBDCCCore_DMForceLeftToRight
 #define DMFrontApp MSBDCCCore_DMFrontApp
 #define DMGARefuses MSBDCCCore_DMGARefuses
-#if DEBUG
 #define DMHardwareKeyboardAttached MSBDCCCore_DMHardwareKeyboardAttached
-#endif
 #define DMHostFor MSBDCCCore_DMHostFor
 #define DMIsExtMenuHost MSBDCCCore_DMIsExtMenuHost
 #if DEBUG

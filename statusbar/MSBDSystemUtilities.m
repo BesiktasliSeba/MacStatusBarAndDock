@@ -29,7 +29,10 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 
 // DMLog / DMTestFlag: MSBDCoreInternal.h's, as StatusBar.x (debug: the debug log and the /tmp test flags; release: never evaluated / 0)
 
+#include "../common/GuidedAccess.h"
 #include "../common/PixelGrid.h"
+#include "../common/Composing.h"   // (an input method's own keys)
+#include "../common/CommandKey.h"   // (which key a Command letter means in the layout in use, 770)
 #include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include "../common/MenuBarHeight.h"
 #include "../common/MenuBarSize.h"
@@ -68,6 +71,7 @@ enum { DMEngineNone = 0, DMEngineMilkyWay, DMEngineAerial, DMEngineZetsu };   //
 #define DMSBManager MSBDSBManager
 #define DMFrontApp MSBDFrontApp
 #define DMStageForBundle MSBDStageForBundle
+MSBD_INTERNAL int MSBDWindowAppPlacement(NSString *bundle);   // (MSBDWindowState.x: 2 = it has windows and none is on screen)
 #define DMOpenApp MSBDOpenApp
 #define DMOpenStatusBarSettings MSBDOpenStatusBarSettings
 #define DMGateTimer MSBDCoreGateTimer
@@ -672,8 +676,8 @@ static dispatch_queue_t DMAMSampleQueue(void) {
 }
 - (BOOL)dm_handleKey:(UIKey *)key {
     UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
-    if (m == UIKeyModifierCommand && (long)key.keyCode == UIKeyboardHIDUsageKeyboardF) { [self dm_focusSearch]; return YES; }
-    if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder) { [_search resignFirstResponder]; return YES; }
+    if (m == UIKeyModifierCommand && MSBDCommandKeyOf(key, (long)key.keyCode, YES) == UIKeyboardHIDUsageKeyboardF) { [self dm_focusSearch]; return YES; }
+    if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder && !MSBDComposing(_search.searchTextField)) { [_search resignFirstResponder]; return YES; }
     return DMNativeWindowKeys(self, key);
 }
 - (void)searchBar:(UISearchBar *)sb textDidChange:(NSString *)t { _query = t ?: @""; [self dm_rebuildRows]; [self dm_updateSummary]; }
@@ -759,6 +763,7 @@ static dispatch_source_t gMemPressureSource = nil;
 static NSTimer *gMemSampleTimer = nil;
 static NSTimeInterval gMemSampleInterval = 0.0;
 static BOOL gMemSampling = NO;
+static BOOL gMemSampleAgain = NO;   // (memory got shorter while a sample was under way: one more right after it)
 static BOOL gMemIPCReady = NO;
 
 static MSBDMemDetailed gMemLastDetailed;
@@ -832,6 +837,7 @@ static void DMMemHostForgetGone(NSSet<NSNumber *> *asked) {   // (after a sweep:
 }
 
 // ---- Running SBApplication lookup (main thread) ----
+MSBD_INTERNAL NSArray<NSString *> *MSBDAudioPlayingBundleIDsGet(void);   // (MSBDSystemMenus.m: nil until the system has answered once)
 static NSDictionary<NSNumber *, NSDictionary *> *DMMemRunningAppsByPid(NSSet<NSString *> **outVisible, NSSet<NSString *> **outAudioBids, NSSet<NSString *> **outDebugBids, BOOL *outInCall) {
     NSMutableDictionary<NSNumber *, NSDictionary *> *byPid = [NSMutableDictionary dictionary];
     NSMutableSet<NSString *> *vis = [NSMutableSet set];
@@ -839,8 +845,13 @@ static NSDictionary<NSNumber *, NSDictionary *> *DMMemRunningAppsByPid(NSSet<NSS
     NSMutableSet<NSString *> *dbg = [NSMutableSet set];
     NSString *frontBid = [DMFrontApp() bundleIdentifier];
     if (frontBid.length) [vis addObject:frontBid];
+    // (every window of it minimized or on another desktop: not on screen, though Aerial keeps such an app in the foreground -- Auto-Quit never took one, 695.
+    //  Asked only without another display: there an app may be shown with its iPad window away)
+    NSMutableSet<NSString *> *away = [NSMutableSet set];
+    BOOL alone = [UIScreen screens].count == 1;
     for (NSString *wBid in DMLiveRunningBundleIDs()) {
-        if (DMStageForBundle(wBid) != nil) [vis addObject:wBid];
+        if (alone && MSBDWindowAppPlacement(wBid) == 2) [away addObject:wBid];
+        else if (DMStageForBundle(wBid) != nil) [vis addObject:wBid];
     }
     for (UIWindow *zw in DMZetsuAllWindows()) {
         NSString *zb = DMZetsuWindowBundle(zw);
@@ -861,7 +872,7 @@ static NSDictionary<NSNumber *, NSDictionary *> *DMMemRunningAppsByPid(NSSet<NSS
         int pid = [ps respondsToSelector:@selector(pid)] ? ((int (*)(id, SEL))objc_msgSend)(ps, @selector(pid)) : 0;
         if (pid <= 0) continue;
         NSString *disp = [DMCall(app, @"displayName") isKindOfClass:[NSString class]] ? DMCall(app, @"displayName") : bid;
-        if ([ps respondsToSelector:fgSel] && ((BOOL (*)(id, SEL))objc_msgSend)(ps, fgSel)) [vis addObject:bid];
+        if (![away containsObject:bid] && [ps respondsToSelector:fgSel] && ((BOOL (*)(id, SEL))objc_msgSend)(ps, fgSel)) [vis addObject:bid];
         if ([app respondsToSelector:recSel] && ((BOOL (*)(id, SEL))objc_msgSend)(app, recSel)) [audio addObject:bid];
         if ([ps respondsToSelector:dbgSel] && ((BOOL (*)(id, SEL))objc_msgSend)(ps, dbgSel)) [dbg addObject:bid];
         byPid[@(pid)] = @{ @"bundleID": bid, @"displayName": disp };
@@ -873,6 +884,9 @@ static NSDictionary<NSNumber *, NSDictionary *> *DMMemRunningAppsByPid(NSSet<NSS
         id npApp = DMCall(media, @"nowPlayingApplication");
         NSString *ab = [DMCall(npApp, @"bundleIdentifier") isKindOfClass:[NSString class]] ? DMCall(npApp, @"bundleIdentifier") : nil;
         if (ab.length) [audio addObject:ab];
+        // (that is one app: with Let Apps Play Together the others play too, and Settings promises that none of them is closed. The system's own list
+        //  of what plays now, as the Audio menu shows it, 653)
+        [audio addObjectsFromArray:MSBDAudioPlayingBundleIDsGet() ?: @[]];
         *outAudioBids = audio;
     }
     if (outDebugBids) *outDebugBids = dbg;
@@ -915,6 +929,7 @@ static void DMMemMonEvaluateAlertsOnMain(MSBDMemDetailed det, NSArray<MSBDMemApp
             DMLog([NSString stringWithFormat:@"[memmon] auto-quit background allowed app %@ (%@) on Critical pressure", picked.bundleID, DMMemFmtBytes(picked.totalBytes)]);
             DMCrashNoteUserQuit(picked.bundleID, picked.rootPid);
             DMForceQuitBundle(picked.bundleID);
+            return;   // (no banner with the numbers of before it, and no Quit for the app that is ending: the next look tells, 695)
         }
     }
 
@@ -923,7 +938,7 @@ static void DMMemMonEvaluateAlertsOnMain(MSBDMemDetailed det, NSArray<MSBDMemApp
         if (!MSBDAlertLockedOrCovered() && !MSBDAlertBusy(gMemWarnWindow)) {
             gMemLastWarnAt = now;
             MSBDMemAppGroup *top = nil;
-            for (MSBDMemAppGroup *g in groups) { if (g.canQuit) { top = g; break; } }
+            for (MSBDMemAppGroup *g in groups) { if (g.canQuit && ![visibleBids containsObject:g.bundleID]) { top = g; break; } }   // (never the app in use: one tap ended it with its unsaved work, 695)
             NSString *msg = top
                 ? [NSString stringWithFormat:@"Only %@ of %@ RAM is available. %@ is using %@.",
                    DMMemFmtBytes(det.available), DMMemFmtBytes(det.total), top.displayName, DMMemFmtBytes(top.totalBytes)]
@@ -1228,6 +1243,7 @@ static void DMMemMonTriggerSample(BOOL forceWriteSnapshot) {
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 gMemSampling = NO;
+                if (gMemSampleAgain) { gMemSampleAgain = NO; dispatch_async(dispatch_get_main_queue(), ^{ DMMemMonTriggerSample(NO); }); }
                 if (!gMemHistorySamples) gMemHistorySamples = [NSMutableDictionary dictionary];
                 if (!gMemPeakByBundle) gMemPeakByBundle = [NSMutableDictionary dictionary];
 
@@ -1313,7 +1329,9 @@ static void DMMemMonScheduleFollow(void) {
                                                        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
                                                        dispatch_get_main_queue());
         if (src) {
-            dispatch_source_set_event_handler(src, ^{ DMMemMonTriggerSample(NO); });
+            // (iPadOS says each step once. From "short" to "critical" within the tenths of a second a sample takes, the second word fell on the running sample,
+            //  which had read "short": neither Auto-Quit nor the banner came, and nothing asked again, 695)
+            dispatch_source_set_event_handler(src, ^{ if (gMemSampling) gMemSampleAgain = YES; else DMMemMonTriggerSample(NO); });
             dispatch_resume(src);
             gMemPressureSource = src;
         }
@@ -2522,10 +2540,12 @@ static BOOL DMAMCanAccept(id self, SEL _cmd, id session, id listView) {
     return list && dock && (list == dock || ([did isKindOfClass:[NSString class]] && [did isEqual:DMCall(list, @"uniqueIdentifier")]));
 }
 // A drag of it out of the Dock, let go where nothing took it (the drop cancelled, outside the Dock): it leaves the Dock, as a Mac's Dock does.
+MSBD_INTERNAL UIScreen *MSBDDisp_DMExternalScreenOf(UIView *v);   // (MSBDDisplayRegistry.m: the display a view is on, nil: the iPad)
+#define DMExternalScreenOf MSBDDisp_DMExternalScreenOf
 static UIView *DMAMDockPlatter(void) {
     Class platter = objc_getClass("SBFloatingDockPlatterView");
     for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (w.hidden || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || DMExternalScreenOf(w)) continue;   // (measured against a display's Dock, a drag inside the iPad's ended outside it)
         NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
         while (todo.count) { UIView *v = todo.lastObject; [todo removeLastObject]; if (platter && [v isKindOfClass:platter]) return v; [todo addObjectsFromArray:v.subviews]; }
     }
@@ -3673,6 +3693,7 @@ static void DMSpotRunAfterSpotlight(dispatch_block_t run, BOOL clear, int tries)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.04 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSpotRunAfterSpotlight(run, clear, tries + 1); });
         return;
     }
+    if (DMSpotLocked() || MSBDGuidedAccessActive()) { DMLog(@"[spotlight] locked, or a Guided Access session began, since the pick: nothing run"); return; }   // (up to 1.5 s later, 701)
     DMLog([NSString stringWithFormat:@"[spotlight] the action runs %.0f ms after the pick (Spotlight %@)", (CACurrentMediaTime() - t0) * 1000.0, DMSpotlightShown() ? @"still going" : @"gone"]);
     run();
 }
@@ -4270,6 +4291,8 @@ MSBD_INTERNAL void MSBDMemoryMonitorNoteAppExit(SBApplication *app, NSString *bi
 }
 MSBD_INTERNAL void MSBDMemoryRelaunchTick(void) { DMMemRelaunchTick(); }
 MSBD_INTERNAL const void *MSBDMemoryMenuTextKey(void) { return kMemMenuTextKey; }
+MSBD_INTERNAL const void *MSBDMemoryMenuIconKey(void) { return kMemMenuIconKey; }
+MSBD_INTERNAL const void *MSBDMemoryMenuButtonKey(void) { return kMemMenuButtonKey; }
 MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg) {
     id lbl = fg ? objc_getAssociatedObject(fg, kMemMenuTextKey) : nil;
     return [lbl isKindOfClass:[UILabel class]] ? (UILabel *)lbl : nil;

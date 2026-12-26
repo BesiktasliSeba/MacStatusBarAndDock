@@ -19,7 +19,8 @@ run() {   # $1 the tree, $2 work dir, $3 quiet
            'static void DMSMKeepMinPicture(NSString *key, UIView *card, UIView *bar, CGRect cardR, CGRect barR, CGRect full, UIView *root) {' \
            'static void DMSMGrowFromDockSince(NSString *key, int tries, CFTimeInterval askedAt) {' 'static void DMSMGrowFromDock(NSString *key, int tries) {' 'static void DMSMGrowFromDockAtTap(NSString *key) {'; do
     cutfn "$S" "$h" > "$d/one"; need "$h" || return 99; done
-  for h in 'static void DMMSWDropProtectedPictures(void) {' 'static BOOL DMRStripPicAllowed(NSString *k) {' 'static void DMRStripPicForget(NSString *k) {' \
+  for h in 'static NSArray *DMMSWWindowSet(NSInteger did) {' 'static BOOL DMWinCardPicture(UIView *stage, NSString *b, NSString *why) {' 'static void DMWinCardAdopt(NSString *b, id handle) {' \
+           'static void DMMSWDropProtectedPictures(void) {' 'static BOOL DMRStripPicAllowed(NSString *k) {' 'static void DMRStripPicForget(NSString *k) {' \
            'static void DMRStripPicture(UIView *stage, NSString *k, NSString *why) {' 'static void DMRStripCardPicture(DMRStripCard *c) {' \
            'static void DMRStripCardRefresh(NSString *k) {' 'static void DMRStripDropProtected(void) {'; do
     cutfn "$M" "$h" > "$d/one"
@@ -37,6 +38,8 @@ run "$T" "$W/real" || rc=1
 M="$T/statusbar/MSBDMacSwitcher.m"; S="$T/statusbar/MSBDStageModel.x"
 site() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
 site "the Mac Switcher's row of desktops is built without a locked app's pictures, each time" "cutfn '$M' 'static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {' | sed -n 2p | grep -qF 'DMMSWDropProtectedPictures();'"
+site "an app hidden with Face ID gets no App Switcher card for its window" \
+  "cutfn '$M' 'static void DMWinCardsTick(void) {' | awk '/\[MSBDSystemHiddenApps\(\) containsObject:b\]\) continue;/ {a=NR} /DMWinCardAsk\(sw, st, b, sid/ {b=NR} END {exit !(a && b && a < b)}'"
 site "the strip on screen looks for an app locked since, before it rests" \
   "cutfn '$M' '__attribute__((noinline)) static void DMRStripTick(void) {' | awk '/MSBDHACanLock\(\)\) \{ lockedAt = now; DMRStripDropProtected\(\); \}/ {a=NR} /MSBDRStripTickWorks\(sig/ {b=NR} END {exit !(a && b && a < b)}'"
 site "only these places keep a picture of a minimized Stage Manager window, and only one takes it out to draw it" \
@@ -57,6 +60,11 @@ if [ -z "${LP_TREE:-}" ]; then
   mtf 4 "the Mac Switcher keeps them" $B 's/if \(!MSBDAppPictureAllowed\(DMSMKeyBundle\(k\) \?: k\)\) return YES; return NO; \};/if (0) return YES; return NO; };/' &
   mtf 5 "the strip draws a kept picture" $B 's/(if \(!members && gRStripPics\[c\.key\] && )!DMRStripPicAllowed\(c\.key\)/${1}0/' &
   mtf 6 "the strip keeps a picture that comes late" $B 's/if \(!DMRStripOn\(\) \|\| !DMRStripPicAllowed\(k2\)\) return;/if (!DMRStripOn()) return;/' &
+  wait
+  mtf 9 "a desktop's full-screen app not counted (up to 1.9.5.2)" $B 's/    if \(fs && !\[a containsObject:fs\]\) \[a addObject:fs\];\n//' &
+  mtf 10 "a locked app's window pictured for its card" $B 's/    if \(!MSBDAppPictureAllowed\(b\)\) return NO;[^\n]*\n//' &
+  mtf 11 "iPadOS's picture of a locked app kept for its card" $B 's/    if \(!MSBDAppPictureAllowed\(b\)\) return;[^\n]*\n//' &
+  wait
   mtf 7 "iPadOS 15 to 17 without pictures" $C 's/    if \(!MSBDHACanLock\(\)\) return YES;/    if (0) return YES;/' &
   mtf 8 "two pictures of one window cross at the Dock" $A 's/    if \(goingIn\.superview\) \{[^\n]*\n//' &
   wait; [ ! -e "$W/bad" ] || rc=1

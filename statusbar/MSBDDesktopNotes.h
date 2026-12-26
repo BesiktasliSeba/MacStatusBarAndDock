@@ -334,6 +334,7 @@ MSBD_INTERNAL void MSBDCoreDeskFinderLooseSheet(NSString *title, NSString *messa
 MSBD_INTERNAL void MSBDCoreDeskFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag);
 MSBD_INTERNAL UIAction *MSBDCoreDeskFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
 MSBD_INTERNAL UIMenu *MSBDCoreDeskFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
+MSBD_INTERNAL NSArray<UIMenuElement *> *MSBDCoreDeskFinderCompressRows(NSArray<DMFinderItem *> *items, DMFinderWindow *w);
 MSBD_INTERNAL DMFinderWindow *MSBDCoreDeskFinderOps(void);
 MSBD_INTERNAL NSString *MSBDCoreDeskFinderOrigin(NSString *p);
 MSBD_INTERNAL NSError *MSBDCoreDeskFinderPrepareTrash(NSString *t);

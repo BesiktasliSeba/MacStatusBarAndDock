@@ -11,11 +11,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <os/lock.h>
+#include "ChoicyLets.h"
 
 typedef NS_ENUM(int, MSBDDuplicate) { kMSBDDupIconLabels, kMSBDDupPageDots, kMSBDDupCCGrabber, kMSBDDupLockStatusBar, kMSBDDupEthernetSection, kMSBDDupMuteIcon, kMSBDDupDockIndicators };
 
-static BOOL gMSBDOtherInSettings = NO;   // (set while asking about an effect that happens in Settings itself: SpringBoard's own Choicy list does not apply)
-static inline BOOL MSBDTweakPresent(const char *lib, BOOL inProcess) {   // lib: "Lynx" -> Lynx.dylib
+// (where: the program the effect is in, when it is not SpringBoard -- Settings draws Lynx's Ethernet section)
+static inline BOOL MSBDTweakPresentIn(const char *lib, BOOL inProcess, NSString *where) {   // lib: "Lynx" -> Lynx.dylib
     char suffix[64]; snprintf(suffix, sizeof(suffix), "/%s.dylib", lib);
     if (inProcess) {
         for (uint32_t i = 0; i < _dyld_image_count(); i++) { const char *n = _dyld_get_image_name(i); if (n && strstr(n, suffix)) return YES; }
@@ -23,22 +24,10 @@ static inline BOOL MSBDTweakPresent(const char *lib, BOOL inProcess) {   // lib:
     }
     char path[256]; snprintf(path, sizeof(path), "/var/jb/usr/lib/TweakInject%s", suffix);
     struct stat st; if (stat(path, &st) != 0) return NO;   // (iCleaner Pro's switch-off renames it: gone here too)
-    // Installed but kept out of SpringBoard by Choicy (its global deny list, or SpringBoard's own configuration when in force): it does not run
-    // where the effect is, so it is not "doing it" (the same reading as LineSwitch.h's MSBDLineEnabled).
-    NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:@"/var/jb/var/mobile/Library/Preferences/com.opa334.choicyprefs.plist"];
-    if (![c isKindOfClass:[NSDictionary class]]) return YES;
-    NSString *name = @(lib);
-    if ([c[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] && [c[@"globalDeniedTweaks"] containsObject:name]) return NO;
-    NSDictionary *sb = [c[@"appSettings"] isKindOfClass:[NSDictionary class]] ? c[@"appSettings"][@"com.apple.springboard"] : nil;
-    if (!gMSBDOtherInSettings && [sb isKindOfClass:[NSDictionary class]] && [sb[@"customTweakConfigurationEnabled"] boolValue]) {
-        if ([sb[@"tweakInjectionDisabled"] boolValue]) return NO;
-        NSInteger mode = [sb[@"allowDenyMode"] isKindOfClass:[NSNumber class]] ? [sb[@"allowDenyMode"] integerValue] : 1;
-        NSArray *list = mode == 2 ? sb[@"deniedTweaks"] : sb[@"allowedTweaks"];
-        BOOL listed = [list isKindOfClass:[NSArray class]] && [list containsObject:name];
-        if ((mode == 2 && listed) || (mode == 1 && !listed)) return NO;
-    }
-    return YES;
+    // (installed but kept out of that program by Choicy: it does not run where the effect is, so it is not "doing it")
+    return MSBDChoicyLetsIn([NSDictionary dictionaryWithContentsOfFile:@kMSBDChoicyLetsFile], @(lib), where);
 }
+static inline BOOL MSBDTweakPresent(const char *lib, BOOL inProcess) { return MSBDTweakPresentIn(lib, inProcess, kMSBDChoicySpringBoard); }
 static inline BOOL MSBDOtherPref(CFStringRef domain, CFStringRef key, BOOL missing) {
     CFPropertyListRef v = CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     BOOL on = missing;
@@ -58,8 +47,7 @@ static inline NSString *MSBDOtherTweakDoing(MSBDDuplicate what, BOOL inProcess) 
     if (fresh) return hit;
     NSString *who = nil;
     CFStringRef lynx = CFSTR("com.mtac.lynxtwo");
-    gMSBDOtherInSettings = what == kMSBDDupEthernetSection;   // (Lynx's Ethernet section is drawn by Settings; everything else by SpringBoard)
-    BOOL hasLynx = MSBDTweakPresent("Lynx", inProcess);
+    BOOL hasLynx = MSBDTweakPresentIn("Lynx", inProcess, what == kMSBDDupEthernetSection ? @"com.apple.Preferences" : kMSBDChoicySpringBoard);   // (Lynx's Ethernet section is drawn by Settings; everything else by SpringBoard)
     if (hasLynx) CFPreferencesAppSynchronize(lynx);
     switch (what) {
         case kMSBDDupIconLabels:

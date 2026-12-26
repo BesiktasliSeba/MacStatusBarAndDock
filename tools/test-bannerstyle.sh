@@ -56,7 +56,7 @@ check "Settings: the row shows the rule's style (the debug pretend only on the p
 check "  ... the exclusivity from the real files, never in safe mode or on an untested iPadOS; the respring only when what loads changes" \
   "awk '/^- \\(void\\)msb_bannerStyleChanged:/,/^}/' $P > \$W/chg && grep -q 'if (!MSBDGateWanted()) return;' \$W/chg && grep -q 'if (!MSBDDestraInstalled(NO)) return;' \$W/chg \
    && [ \$(grep -c 'if (want != loaded) {' \$W/chg) = 2 ] && grep -q 'MSBChoicyApplyChoice(@kMSBDBannerStyleKey, @(MSBDBannerStyleValue(style)))' \$W/chg \
-   && grep -q 'notify_post(\"com.besiktasliseba.msb.engines.apply\")' \$W/chg && grep -q 'BOOL want = MSBDBannerLoadsDestra(style), destraOn = MSBDDestraOwnOn();' \$W/chg"
+   && grep -q 'MSBAskEngines();' \$W/chg && grep -q 'BOOL want = MSBDBannerLoadsDestra(style), destraOn = MSBDDestraOwnOn();' \$W/chg"
 check "  ... the page: Destra's row (always there, greyed while not installed: ChoicePage.h), the Third-Party footer when Destra is off in its own settings; the group's footer (Choicy needed where nothing can keep Destra out)" \
   "awk '/^- \\(NSDictionary \\*\\)msb_rowFor:/,/^}/' $P | grep -q 'return MSBDChoiceBannerRow(value, MSBDDestraInstalled(YES));' \
    && grep -q 'return MSBDChoiceBannerThirdPartyFooter(installed, installed && MSBDDestraOwnOn());' $P \

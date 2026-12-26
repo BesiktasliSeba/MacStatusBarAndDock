@@ -68,7 +68,7 @@ int main(int argc, const char **argv) {
             });
             Settle();
             Check(OpenUnderDir() == 3, [NSString stringWithFormat:@"round %d: a download of 3 files under way: 3 file watches open (%d)", round, OpenUnderDir()]);
-            int before = gEvaluations; Grow(names[0]); Settle();
+            int before = gEvaluations; Grow(names[0]); for (int i = 0; i < 15 && gEvaluations == before; i++) Settle();   // (the file system says it when it gets to it: 3 s at most)
             Check(gEvaluations > before, [NSString stringWithFormat:@"round %d: a file growing wakes the engine (the watch is live)", round]);
 
             // Show Downloads in Dock switched off during the download

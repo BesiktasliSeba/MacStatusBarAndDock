@@ -93,7 +93,7 @@ check "modern release code names only the kept state words ($ALLOWED)" \
 check "no action name is observed or posted in app release code or modern SpringBoard code" \
   "! grep -qwE 'resign|share|print|updates|undo|redo|cut|copy|paste|selectall|find|editask|editstate|editready|menus|menusready|menuact|tvtap|tvscroll|report|%s' <(awk '{print \$1}' '$W/names-modern.txt')"
 check "app release code and modern SpringBoard code never read or write msb-drop.plist / msb-menus.plist / msb-paste.plist (only unlink/remove leftovers)" \
-  "! grep -hE 'msb-(drop|menus|paste)\\.plist' '$A' '$AM' '$S_MOD' '$SM' '$F' | grep -v '^ *//' | grep -vE 'unlink\\(|removeItemAtPath:' | grep -q . \
+  "! grep -hE 'msb-(drop|menus|paste)\\.plist' '$A' '$AM' '$S_MOD' '$SM' '$F' | grep -v '^ *//' | grep -vE 'unlink(at)?\\(|removeItemAtPath:' | grep -q . \
    && ! grep -qE 'dictionaryWithContentsOfFile:[^;]*(msb-drop|msb-menus|msb-paste|NSTemporaryDirectory)' '$A' '$AM' '$S_MOD' '$SM' \
    && ! grep -qE 'writeToFile:[^;]*msb-(drop|menus|paste)' '$A' '$AM' '$S_MOD' '$F' \
    && ! awk '/^static BOOL DMFDDescribe\\(/{f=1} f{print} f && /^}/{exit}' '$F' | grep -qE 'writeToFile:|createFileAtPath:' \

@@ -547,6 +547,7 @@ static void DMAutoHideTVStrip(BOOL on) {
     if (!strip) {
         strip = [[UIView alloc] initWithFrame:CGRectZero];
         strip.tag = kDMTVStripTag;
+        strip.autoresizingMask = UIViewAutoresizingFlexibleWidth;   // (the display made wider while the bar is away: the right part of its top edge brought nothing, 691)
         strip.backgroundColor = [UIColor colorWithWhite:0 alpha:0.011];   // (not quite clear: the render server then counts it as there)
         SEL opaque = NSSelectorFromString(@"setHitTestsAsOpaque:");
         if ([strip.layer respondsToSelector:opaque]) ((void (*)(id, SEL, BOOL))objc_msgSend)(strip.layer, opaque, YES);
@@ -716,8 +717,9 @@ static CGFloat DMAutoHidePointerY(CGPoint n) {   // native portrait point -> y i
         default: return n.y;
     }
 }
+static uint64_t DMAutoHideZoneAt(CGFloat y) { return y <= 6.0 ? 1 : (y <= DMMenuBarHeight() + 2.0 ? 2 : 3); }   // (the edge, the bar in its size, below it)
 static void DMAutoHidePollPointer(void) {
-    if (gSBFakePointer.y >= 0) { CGFloat y = gSBFakePointer.y; DMAutoHideSetZone(y <= 6.0 ? 1 : (y <= 26.0 ? 2 : 3)); return; }
+    if (gSBFakePointer.y >= 0) { DMAutoHideSetZone(DMAutoHideZoneAt(gSBFakePointer.y)); return; }
     static dispatch_queue_t q; static BOOL busy;
     if (busy) return;
     if (!q) q = dispatch_queue_create("com.besiktasliseba.macstatusbar.pointerpos", DISPATCH_QUEUE_SERIAL);
@@ -737,7 +739,7 @@ static void DMAutoHidePollPointer(void) {
             if (on < 0) return;
             if (!on) { DMAutoHideSetZone(0); return; }
             CGFloat y = DMAutoHidePointerY(n);
-            DMAutoHideSetZone(y <= 6.0 ? 1 : (y <= 26.0 ? 2 : 3));
+            DMAutoHideSetZone(DMAutoHideZoneAt(y));
         });
     });
 }
@@ -749,7 +751,7 @@ static void DMAutoHideIPadHover(CGPoint n, BOOL inside) {
     if (gDMPtrRegion.known || !DMAutoHideActive()) return;
     if (!inside) { DMAutoHideSetZone(0); return; }
     CGFloat y = DMAutoHidePointerY(n);
-    DMAutoHideSetZone(y <= 6.0 ? 1 : (y <= 26.0 ? 2 : 3));
+    DMAutoHideSetZone(DMAutoHideZoneAt(y));
 }
 // Windows at the top that Fit is not tiling: up to the edge when auto-hide gives the 24 pt, back under the bar when it takes them back; a full-height
 // one also grows / shrinks by that much (its bottom stays). Checked every second while auto-hide is on (a window restored after a respring, or put back
@@ -790,6 +792,7 @@ static void DMAutoHideRetopAll(BOOL layout, BOOL tiled, BOOL modeChanged) {
 // 1.8.8.4 (engine parity, item 5): our Stage Manager engine's windows at the top, as DMAutoHideRetopAll's (after DMSMRefitOldTopTick: DMAutoHideSMRetop)
 MSBD_MENU_BAR_SHARED NSMutableDictionary<NSString *, NSNumber *> *gSMRetopTries;   // (window key -> its moves in this mode: at most 4, as kSBRetopKey)
 static int gSMRetopPending = -1;   // (a switch not done yet: 1 the bar's room given, 0 taken back -- the tick runs on while one waits)
+static NSString *gBarRevealApp;   // (below: the bar shows over a full-screen app that hides it)
 static void DMAutoHideTick(void) {   // every 0.1 s
     static BOOL wasActive = NO, wasLayout = NO;
     BOOL modeChanged = NO;
@@ -855,7 +858,7 @@ static void DMAutoHideTick(void) {   // every 0.1 s
     CFTimeInterval now = CACurrentMediaTime();
     BOOL pointerAtBar = gSBZone == 1 || gSBZone == 2 || gSBPointerInBar;
     CFTimeInterval leftAt = MAX(gSBLastExit, gSBZone == 3 || gSBZone == 0 ? gSBZoneAt : 0);
-    if (!gSBHidden && !pointerAtBar && (!gOverlay || DMMenuOpenOnTV()) && now - leftAt > 0.7 && now - gSBRevealedAt > 1.0 && !DMAutoHidePressHolds()) DMStatusBarSetHidden(YES, @"the pointer left the bar");   // (1.8.7: a menu on a TV holds only the TV's)
+    if (!gSBHidden && !gBarRevealApp && !pointerAtBar && (!gOverlay || DMMenuOpenOnTV()) && now - leftAt > 0.7 && now - gSBRevealedAt > 1.0 && !DMAutoHidePressHolds()) DMStatusBarSetHidden(YES, @"the pointer left the bar");   // (1.8.7: a menu on a TV holds only the TV's)
 }
 // The 0.1 s tick only runs while the setting is on (off by default: then nothing of this runs at all) and, since 1.9.3, a trackpad or mouse is
 // attached (common/BarAutoHide.h MSBDBarAHTickWanted). Switched off or the pointer taken away, it runs on for 1.5 s so the bar, the windows and the
@@ -955,6 +958,7 @@ static void DMBarRevealShow(NSString *bundle, int by, NSString *why) {
     gBarRevealAt = CACurrentMediaTime(); gBarRevealLastUse = 0; gBarRevealLeftAt = 0; gBarRevealTouchedBelow = NO;
     DM_FEATURE_MARK("bar-reveal-over-full-screen");
     DMLog([NSString stringWithFormat:@"[barreveal] %@: the menu bar shows over it (%@)", bundle, why]);
+    if (gSBHidden) DMStatusBarSetHidden(NO, @"asked for over a full-screen app");   // (Automatically Hide had it above the edge and without touches: with a mouse connected a finger's swipe showed nothing, 652)
     DMBarOverHidingApply();   // (at once, not at the next tick)
 }
 static void DMBarRevealEnd(NSString *why) {
@@ -1032,7 +1036,7 @@ static CGPoint DMBarRevealScreenPoint(UITouch *touch) {
 static void DMBarRevealSeeTouches(UIEvent *event) {
     if (!gBarRevealCandidate && !gBarRevealApp) { gBarRevealFinger.live = NO; return; }   // (nothing to watch: no such app in front; a finger being watched is let go, review 1.8.4.3 M1)
     for (UITouch *t in event.allTouches) {
-        if (t.type != UITouchTypeDirect && t.type != UITouchTypeIndirectPointer) continue;
+        if (t.type != UITouchTypeDirect && t.type != UITouchTypePencil && t.type != UITouchTypeIndirectPointer) continue;   // (the Pencil's tap below sends the bar away as a finger's; it draws from the top edge, so it does not pull it out)
         if (t.window.screen && t.window.screen != [UIScreen mainScreen]) continue;
         CGPoint p = DMBarRevealScreenPoint(t);
         if (p.y < 0) continue;

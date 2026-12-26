@@ -31,7 +31,10 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 
 // DMLog / DMTestFlag: MSBDCoreInternal.h's, as StatusBar.x (debug: the debug log and the /tmp test flags; release: never evaluated / 0) (87: one definition for every module)
 
+#include "../common/OneHand.h"
 #include "../common/AXText.h"
+#include "../common/Composing.h"   // (an input method's own keys)
+#include "../common/CommandKey.h"   // (which key a Command letter means in the layout in use, 770)
 #include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include "../common/BarBackground.h"
 #include "../common/CrashGuard.h"
@@ -202,6 +205,7 @@ MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void);   //
 #define DMFinderMenuPanel MSBDCoreDeskFinderMenuPanel
 #define DMFinderInstallAction MSBDCoreDeskFinderInstallAction
 #define DMFinderOpenWithMenu MSBDCoreDeskFinderOpenWithMenu
+#define DMFinderCompressRows MSBDCoreDeskFinderCompressRows
 #define DMFinderOps MSBDCoreDeskFinderOps
 #define DMFinderOrigin MSBDCoreDeskFinderOrigin
 #define DMFinderPrepareTrash MSBDCoreDeskFinderPrepareTrash
@@ -1262,7 +1266,7 @@ static void DMDesktopDockUnder(NSString *reason, BOOL on, CGFloat low) {
             if (fabs(gDockLevelLow - want) > 0.01 && fabs(gDockLowered.windowLevel - gDockLevelLow) < 0.01) { gDockLevelLow = want; gDockLowered.windowLevel = want; }
             return;
         }
-        for (UIWindow *w in DMAllWindows()) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] && !w.hidden && w.windowLevel > want) {
+        for (UIWindow *w in DMAllWindows()) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] && !w.hidden && w.windowLevel > want && (w.screen ?: [UIScreen mainScreen]) == [UIScreen mainScreen]) {   // (the iPad's: a display's Dock went down instead, and the iPad's stayed over our keyboard, 646)
             gDockLowered = w; gDockLevelWas = w.windowLevel; gDockLevelLow = want; w.windowLevel = want;
             DMLog([NSString stringWithFormat:@"[desktop] %@: the Dock's window from level %.1f to %.1f", reason, gDockLevelWas, want]);
             break;
@@ -1302,7 +1306,8 @@ static BOOL DMDesktopMenuShown(UIWindow *w) {
 // own fields get their keyboard from the remote keyboard window, and the Dock stayed over its bottom row (iPadOS 18.5, 1.6.0). So the keyboard is
 // also looked for where it is drawn: a host view in SpringBoard's keyboard windows across the whole width, down to the bottom edge, taller than
 // 150 pt (DMDockedKeyboardShown) -- after every notification, again while the keyboard settles, and every 0.5 s while the Dock is under it.
-static BOOL DMDesktopOwnKeyboard(void) { return gNativeFocusLock != nil || gDesktopFocusLock != nil; }
+MSBD_INTERNAL BOOL MSBDCC_DMBannerTyping(void);   // (MSBDControlCenterToday.x: a reply typed in a Mac banner)
+static BOOL DMDesktopOwnKeyboard(void) { return gNativeFocusLock != nil || gDesktopFocusLock != nil || MSBDCC_DMBannerTyping(); }
 static NSString *DMDesktopPlaceFor(NSString *path);
 static void DMDesktopFoldersChanged(NSSet<NSString *> *folders);
 static void DMDesktopKeyboardMoved(void);  // (a name being edited stays above it: -dm_fitRenameField)
@@ -1313,7 +1318,7 @@ static CGRect DMDockedKeyboardShown(BOOL *sawHost) {   // (screen points; empty 
     if (sawHost) *sawHost = NO;
     if (!host) return best;
     for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || w.alpha < 0.01) continue;
+        if (w.hidden || w.alpha < 0.01 || (w.screen ?: screen) != screen) continue;   // (a display's keyboard is not the iPad's)
         NSString *c = NSStringFromClass([w class]);
         if (![c containsString:@"RemoteKeyboard"] && ![c containsString:@"TextEffects"]) continue;
         id<UICoordinateSpace> scr = (w.screen ?: screen).coordinateSpace;
@@ -1340,7 +1345,7 @@ static NSTimer *gKeyboardDockTimer;
 // keyboard is the Dock's, put above that window, so the Dock does not go under it -- it did (our keyboard rule, with SpringBoard holding the keys
 // for an active Finder window), and the panel with its results dropped under the windows while its search typed (iPadOS 16.7.7, 1.8.8.2).
 static BOOL DMKeyboardForTheDock(void) {
-    for (UIWindow *w in DMAllWindows()) if (w.isKeyWindow && !w.hidden && [NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) return YES;
+    for (UIWindow *w in DMAllWindows()) if (w.isKeyWindow && !w.hidden && (w.screen ?: [UIScreen mainScreen]) == [UIScreen mainScreen] && [NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) return YES;   // (the iPad's Dock: each display has its own key window)
     return NO;
 }
 static void DMKeyboardDockDecide(NSString *what) {
@@ -2229,7 +2234,7 @@ static void DMDesktopEditHomeScreen(void) {
             [_views removeObjectForKey:n];
         }
     }
-    for (NSString *p in [_sel array]) {
+    for (NSString *p in [[_sel array] copy]) {   // (a copy: an ordered set's array is the set itself)
         if (![volPaths containsObject:p] && ![filePaths containsObject:p]) [_sel removeObject:p];
     }
     [self dm_measure];
@@ -2299,7 +2304,7 @@ static void DMDesktopEditHomeScreen(void) {
     for (NSString *n in [_views allKeys]) if (!MSBDVolIsNonFileKey(n.UTF8String) && ![names containsObject:n]) { [_views[n] removeFromSuperview]; [_views removeObjectForKey:n]; }
     NSSet *paths = [NSSet setWithArray:[items valueForKey:@"path"]];
     NSSet *volPaths = [NSSet setWithArray:[_volItems valueForKey:@"path"] ?: @[]];
-    for (NSString *p in [_sel array]) if (![paths containsObject:p] && ![volPaths containsObject:p]) [_sel removeObject:p];
+    for (NSString *p in [[_sel array] copy]) if (![paths containsObject:p] && ![volPaths containsObject:p]) [_sel removeObject:p];
     if (_selectWhenListed.count) {   // (after a drop, New Folder, Undo: what was made is the selection, as on a Mac)
         NSMutableArray *got = [NSMutableArray array]; for (NSString *p in _selectWhenListed) if ([paths containsObject:p]) [got addObject:p];
         if (got.count) { _selectWhenListed = nil; [_sel removeAllObjects]; [_sel addObjectsFromArray:got]; }
@@ -2935,6 +2940,7 @@ static void DMDesktopEditHomeScreen(void) {
                 [top addObject:hn];
             }
             UIAction *du = A(@"Duplicate", @"plus.square.on.square", ^{ [ws dm_duplicate:fileSel]; }); if (!fileSel.count || !DMFinderCanWriteInto(folder)) du.attributes = UIMenuElementAttributesDisabled; [top addObject:du];
+            if (fileSel.count) [top addObjectsFromArray:DMFinderCompressRows(fileSel, ops)];   // (FinderArchive.h)
             NSMutableArray *targets = [NSMutableArray array];   // (Finder's Share: handed to the app the way a drop on its window is -- a folder as a zip)
             if (fileSel.count) for (NSString *b in DMFinderShareApps()) [targets addObject:[UIAction actionWithTitle:DMCall(DMProxyForBundle(b), @"localizedName") ?: b image:nil identifier:nil handler:^(UIAction *x) { DMFinderShareTo(fileSel, b, DMFinderOps()); }]];
             UIMenu *share = [UIMenu menuWithTitle:@"Share…" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil options:0 children:targets];
@@ -3171,10 +3177,10 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
     UITouch *copy = nil;
     if ((_track || _trackMode) && _trackFinger >= 0 && (!_track || _track.timestamp <= _trackStamp)) {   // (_track is weak: UIKit may have let it go)
         for (UITouch *o in e.allTouches)
-            if (o != _track && o.type == UITouchTypeDirect && o.phase != UITouchPhaseBegan && o.timestamp > _trackStamp && DMDesktopTouchFinger(o) == _trackFinger) { copy = o; break; }   // (never a new finger: its Began is its own)
+            if (o != _track && (o.type == UITouchTypeDirect || o.type == UITouchTypePencil) && o.phase != UITouchPhaseBegan && o.timestamp > _trackStamp && DMDesktopTouchFinger(o) == _trackFinger) { copy = o; break; }   // (never a new finger: its Began is its own)
     }
     for (UITouch *t in e.allTouches) {
-        if (t.type != UITouchTypeDirect && t.type != UITouchTypeIndirectPointer) continue;   // (a finger, or a pointer's click)
+        if (t.type != UITouchTypeDirect && t.type != UITouchTypePencil && t.type != UITouchTypeIndirectPointer) continue;   // (a finger, the Pencil, 693, or a pointer's click)
         if (t.phase == UITouchPhaseBegan) {
             _touchBeganAt = CACurrentMediaTime();
             BOOL pointer = DMDesktopPointerTouch(t, e);
@@ -3198,7 +3204,7 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
                 BOOL silent = !_track && t.window == self.window && t.timestamp - _trackStamp > 0.5;
                 if (reused || silent) {
                     int mode = _trackMode; _trackMode = 0; _trackView = nil; _track = nil;
-                    if (mode == 1) { _armed = nil; DMFinderDragEnd(_trackLast, NO, NO); [self dm_dragEnded]; } else if (mode == 2) [self dm_bandEnd];
+                    if (mode == 1) { _armed = nil; if (_drag && _drag == gFD) DMFinderDragEnd(_trackLast, NO, NO); [self dm_dragEnded]; } else if (mode == 2) [self dm_bandEnd];
                     else if (mode == 3) [self dm_noteDropAt:_trackLast];   // (a sticky note: let go where it was last seen)
                 }
             }
@@ -3280,9 +3286,9 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
             if (_trackMode == 1) {
                 [self dm_smoothSyncGrabAt:sp ended:NO];
 #if DEBUG
-                CFTimeInterval t0 = CACurrentMediaTime(); DMFinderDragMove(sp, option); DMFDRecMove(CACurrentMediaTime() - t0);   // (/tmp/msb-dragrec: each move's time)
+                CFTimeInterval t0 = CACurrentMediaTime(); if (_drag && _drag == gFD) DMFinderDragMove(sp, option); DMFDRecMove(CACurrentMediaTime() - t0);   // (/tmp/msb-dragrec: each move's time)
 #else
-                DMFinderDragMove(sp, option);
+                if (_drag && _drag == gFD) DMFinderDragMove(sp, option);   // (still its own, not one another finger began since: NativeWindowFinder.m DMFDIs)
 #endif
             }
             else if (_trackMode == 2) [self dm_bandTo:[self convertPoint:sp fromCoordinateSpace:(self.window.screen ?: [UIScreen mainScreen]).coordinateSpace]];
@@ -3294,7 +3300,7 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
                 _armed = nil;
                 BOOL drop = (t.phase == UITouchPhaseEnded);
                 if (drop) [self dm_smoothSyncGrabAt:sp ended:YES];
-                DMFinderDragEnd(sp, drop, option);
+                if (_drag && _drag == gFD) DMFinderDragEnd(sp, drop, option);
                 [self dm_dragEnded];
             }
             else if (mode == 2) [self dm_bandEnd];
@@ -3489,9 +3495,10 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
 - (BOOL)dm_handleKey:(UIKey *)key {
     UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
     BOOL cmd = m == UIKeyModifierCommand, cmdShift = m == (UIKeyModifierCommand | UIKeyModifierShift), none = m == 0;
-    long c = (long)key.keyCode;
+    long c = MSBDCommandKeyOf(key, (long)key.keyCode, (m & UIKeyModifierCommand) != 0);
     if ([self dm_noteActive]) return [self dm_noteKey:key];   // (a sticky note being typed in: Esc, its Command editing keys; the rest is typed)
     if (_renameField) {
+        if (MSBDComposing(_renameField)) return NO;   // (an input method's word: its own keys, Composing.h)
         if (c == UIKeyboardHIDUsageKeyboardEscape && none) { [self dm_endRename:NO]; return YES; }
         if (c == UIKeyboardHIDUsageKeyboardReturnOrEnter && none) { [self dm_endRename:YES]; return YES; }
         return NO;
@@ -4119,6 +4126,7 @@ static NSArray *gNotesKept;                              // (stored past the cap
 static MSBDStickyStatus gNotesStatus = MSBDStickyUnread;
 static BOOL gNotesRead, gNotesReading;
 static CFTimeInterval gNotesTriedAt;
+static BOOL gNotesUnsaved;                              // (the last write failed, a full disk: what the desktop shows is not in the file. Written again every 20 s, and at our Respring)
 static NSUInteger gNotesGen, gNotesWrittenGen;          // (every change: a save waits for its own generation to be the last, DMStickyChanged; the last one written)
 static NSMutableArray<void (^)(void)> *gNotesWaiting;   // (asked while a read is on its way)
 __attribute__((noinline)) static dispatch_queue_t DMStickyQueue(void) {
@@ -4211,10 +4219,12 @@ __attribute__((noinline)) static void DMStickyWriteNow(void (^then)(BOOL ok)) {
     if (!gNotesRead || !MSBDStickyWritable(gNotesStatus)) { if (then) then(NO); return; }   // (never before a read worked, never over an unread or newer store)
     NSData *data = MSBDStickyStoreBuild(gNotes, gNotesKept);   // (a copy made here, on the main thread: the queue never sees the notes change under it)
     gNotesWrittenGen = gNotesGen;
-    NSUInteger n = gNotes.count;
+    NSUInteger n = gNotes.count, gen = gNotesGen;
     dispatch_async(DMStickyQueue(), ^{
         BOOL ok = DMStickyWriteFile(data);
         dispatch_async(dispatch_get_main_queue(), ^{
+            gNotesUnsaved = !ok;   // (it counted as written: nothing tried again when there was room, not even our Respring, and the notes were gone after it)
+            if (!ok) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gNotesUnsaved && gen == gNotesGen) DMStickyWriteNow(nil); });
             if (ok && gNotesStatus != MSBDStickyOK) gNotesStatus = MSBDStickyOK;
             DMLog([NSString stringWithFormat:@"[notes] the store written: %@ (%lu note(s), %lu bytes)", ok ? @"yes" : @"FAILED", (unsigned long)n, (unsigned long)data.length]);
             if (then) then(ok);
@@ -5039,10 +5049,11 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
 //  left side grew the note to the right)
 // (and it stops where the note would meet the page's app icons, widgets or page dots, DMStickyResizeClear: the layout keeps every note clear of
 //  them, so a note grown over them was moved at the let go, carrying its size -- its other side moved, or it jumped up off the page dots)
+static __weak UIGestureRecognizer *gNoteHand;   // (the pull that has the note being typed in: OneHand.h; one note is, at a time)
 - (void)dm_noteResize:(UIPanGestureRecognizer *)g {
     DMNoteEditor *ed = _notes.editor;
     UIView *host = ed.superview;
-    if (!ed || !host || g.view.superview != ed) return;
+    if (!ed || !host || g.view.superview != ed || !MSBDOneHand(g, &gNoteHand)) return;
     id<UICoordinateSpace> scr = (host.window.screen ?: [UIScreen mainScreen]).coordinateSpace;
     if (g.state == UIGestureRecognizerStateBegan) { _notes.resizeStart = ed.frame; _notes.resizing = YES; DM_FEATURE_MARK("sticky-note-resize"); }
     UIView *lay = [self dm_noteLayerOfEditor];   // (its page's layer, 1.8.8.2 F36)
@@ -5068,7 +5079,7 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
 - (void)dm_noteMove:(UIPanGestureRecognizer *)g {
     DMNoteEditor *ed = _notes.editor;
     UIView *host = ed.superview;
-    if (!ed || !host || g.view.superview != ed) return;
+    if (!ed || !host || g.view.superview != ed || !MSBDOneHand(g, &gNoteHand)) return;
     id<UICoordinateSpace> scr = (host.window.screen ?: [UIScreen mainScreen]).coordinateSpace;
     if (g.state == UIGestureRecognizerStateBegan) { _notes.resizeStart = ed.frame; _notes.resizing = YES; DM_FEATURE_MARK("sticky-note-move-typing"); }
     UIView *lay = [self dm_noteLayerOfEditor];   // (its page's layer, 1.8.8.2 F36)
@@ -5117,11 +5128,11 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
 - (BOOL)dm_noteKey:(UIKey *)key {
     UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
     if (_notes.nameField) {   // (its name being edited, 1.8.8.2 F37: Esc keeps the old one, back to the text; Return and the rest are the field's)
-        if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0) { [self dm_noteRenameEnd:NO refocus:YES]; return YES; }
+        if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0 && !MSBDComposing(_notes.nameField)) { [self dm_noteRenameEnd:NO refocus:YES]; return YES; }
         return NO;
     }
-    if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0) { [self dm_noteEnd:@"Esc"]; return YES; }
     DMNoteTextView *tv = _notes.editor.textView;
+    if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0 && !MSBDComposing(tv)) { [self dm_noteEnd:@"Esc"]; return YES; }
     return tv.isFirstResponder && DMTextViewEditKey(tv, key, YES);
 }
 // A touch that begins anywhere but on the note being typed in (its window's views, the edit menu, our keyboard), our menu or a context menu ends it.
@@ -5618,7 +5629,7 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
         if (n) { DMStickyChanged(0); [self dm_noteStoreChanged]; }
         dispatch_async(DMFinderFileQueue(), ^{
             NSUInteger k = 0;
-            for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:kFinderTrash error:nil]) {
+            for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:kFinderTrash error:nil]) @autoreleasepool {
                 if (![f hasSuffix:@".txt"]) continue;
                 NSString *p = [kFinderTrash stringByAppendingPathComponent:f];
                 if (![DMFinderOrigin(p) isEqualToString:MSBD_NOTE_TRASH_ORIGIN]) continue;   // (a sticky note's file only: named after the note since 1.8.8.2)
@@ -5734,7 +5745,7 @@ __attribute__((noinline)) static void DMStickyUndoTrash(NSArray<NSArray<NSString
 __attribute__((noinline)) static void DMStickyFlush(void) {
     if (gDesktop) [gDesktop dm_noteEnd:@"our Respring"];
     if (!gNotesRead) return;   // (never read: nothing of ours to write, and no file made for someone who never used a note)
-    if (gNotesGen != gNotesWrittenGen && MSBDStickyWritable(gNotesStatus)) { gNotesGen++; DMStickyWriteNow(nil); }   // (a change not written yet: now -- a save waiting is this one)
+    if ((gNotesGen != gNotesWrittenGen || gNotesUnsaved) && MSBDStickyWritable(gNotesStatus)) { gNotesGen++; DMStickyWriteNow(nil); }   // (a change not written yet: now -- a save waiting is this one)
     dispatch_sync(DMStickyQueue(), ^{});   // (and every write on its way finished)
 }
 // The screen going off, a lock, the Cover Sheet coming down (StatusBar.x): the typing ends, saved.

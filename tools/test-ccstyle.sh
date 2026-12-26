@@ -38,7 +38,7 @@ check "Settings: the row shows the rule's style (the debug pretend only on the p
    && grep -q 'if (!style || style == before) return;   // (the style in force tapped again: nothing stored' $P && grep -q 'BOOL want = MSBDCCStyleLoadsBigSurCenter(style);' $P"
 check "  ... the exclusivity from the real files, never in safe mode or on an untested iPadOS; the respring only when what loads changes" \
   "awk '/^- \\(void\\)msb_ccStyleChanged:/,/^}/' $P > \$W/chg && grep -q 'if (!MSBDGateWanted()) return;' \$W/chg && grep -q 'if (!MSBDCCBigSurCenterInstalled(NO)) return;' \$W/chg \
-   && [ \$(grep -c 'if (want != loaded) {' \$W/chg) = 2 ] && grep -q 'MSBChoicyApplyChoice(@kMSBDCCStyleKey, @(MSBDCCStyleValue(style)))' \$W/chg && grep -q 'notify_post(\"com.besiktasliseba.msb.engines.apply\")' \$W/chg"
+   && [ \$(grep -c 'if (want != loaded) {' \$W/chg) = 2 ] && grep -q 'MSBChoicyApplyChoice(@kMSBDCCStyleKey, @(MSBDCCStyleValue(style)))' \$W/chg && grep -q 'MSBAskEngines();' \$W/chg"
 check "  ... the group: the size slider with BigSurCenter (our status bar) and Mac (KT 3 Nov; greyed on 18, its footer says so; never set it shows each one's own size), Hide Grabber with iPadOS, the footer \"Only the chosen Control Center is loaded.\"" \
   "grep -q 'BOOL sizeSlider = MSBDCCSizeRowShown(ccStyle, MSBStockBarStored()), grabber = ccStyle == kMSBDCCStyleStock;' $P \
    && grep -q 'BOOL sizeGreyed = sizeSlider && MSBDCCSizeRowGreyed(ccStyle, \[NSProcessInfo processInfo\].operatingSystemVersion.majorVersion);' $P && grep -q 'isEqual:kMSBDCCScaleKey\] && sizeGreyed) \[spec setProperty:@NO forKey:@\"enabled\"\];' $P \

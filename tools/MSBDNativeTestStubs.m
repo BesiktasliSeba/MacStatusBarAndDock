@@ -163,9 +163,11 @@ MSBD_INTERNAL MSBDHomeFolderState *MSBDCoreHomeFolderStatePtr(void) { return &gS
 MSBD_INTERNAL BOOL MSBDCoreWindowsHiddenForLibrary(void) { return NO; }
 MSBD_INTERNAL UIView *MSBDCoreDesktopView(void) { return nil; }
 MSBD_INTERNAL void MSBDIdleWakeAll(void) {}   // (nothing rests here)
+MSBD_INTERNAL UIScreen *MSBDDisp_DMExternalScreenOf(UIView *v) { (void)v; return nil; }   // (every view is the iPad's)
 
 MSBD_INTERNAL void MSBDCoreAXScreenChanged(id element) { (void)element; }
-MSBD_INTERNAL SBApplication *MSBDCoreActiveApp(void) { return nil; }
+id gMSBDStubActiveApp;
+MSBD_INTERNAL SBApplication *MSBDCoreActiveApp(void) { return gMSBDStubActiveApp; }
 MSBD_INTERNAL NSArray<UIView *> *MSBDCoreAerialStages(void) { return @[]; }
 MSBD_INTERNAL NSArray<UIWindow *> *MSBDCoreAllWindows(void) { return gMSBDStubAllWindowsHook ? gMSBDStubAllWindowsHook() : @[]; }
 MSBD_INTERNAL BOOL MSBDCoreAppInstalled(NSString *bundleID) { (void)bundleID; return NO; }
@@ -220,7 +222,9 @@ MSBD_INTERNAL UIView *MSBDCoreMakeLightDot(NSInteger i, BOOL inward, UIImageView
     if (glyphOut) *glyphOut = [UIImageView new];
     return [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 12)];
 }
+int gMSBDStubOverlays;
 MSBD_INTERNAL UIControl *MSBDCoreMakeOverlay(UIView *host, CGFloat dimAlpha) {
+    gMSBDStubOverlays++;
     (void)dimAlpha;
     UIControl *c = [[UIControl alloc] initWithFrame:host ? host.bounds : CGRectMake(0, 0, 1366, 1024)];
     if (host) [host addSubview:c];
@@ -358,6 +362,7 @@ MSBD_INTERNAL const void *MSBDCoreMuteIconKey(void) { return &kStubMuteIconKey; 
 
 MSBD_INTERNAL void MSBDCoreAbout(void) {}
 MSBD_INTERNAL UIImage *MSBDCoreAppIcon(NSString *bundleID) { (void)bundleID; return nil; }
+MSBD_INTERNAL unsigned MSBDAppsGen(void) { return 0; }   // (no app comes or goes here)
 MSBD_INTERNAL void MSBDCoreAttachMenuHover(UIControl *overlay, UIView *fg, UIView *host, UIButton *currentButton) { (void)overlay; (void)fg; (void)host; (void)currentButton; }
 MSBD_INTERNAL CGFloat MSBDCoreBarCopyHeight(UIView *fg) { return fg ? fg.bounds.size.height : 24.0; }
 MSBD_INTERNAL CGFloat MSBDCoreBarItemScale(UIView *fg) { (void)fg; return 1.0; }
@@ -425,6 +430,7 @@ MSBD_INTERNAL UIView *MSBDCoreMakePanelLike(NSArray *items, UIView *old) { (void
 MSBD_INTERNAL CGFloat MSBDCoreMenuBarHeightHere(void) { return gMSBDStubMenuBarHeight; }
 MSBD_INTERNAL UIColor *MSBDCoreMenuDividerColor(void) { return [UIColor separatorColor]; }
 MSBD_INTERNAL CGFloat MSBDCoreMenuHostWidth(UIView *host) { return host ? host.bounds.size.width : 1366.0; }
+MSBD_INTERNAL CGFloat MSBDCoreMenuHostHeight(UIView *host) { return host ? host.bounds.size.height : 1024.0; }
 MSBD_INTERNAL CGFloat MSBDCoreMenuRowH(void) { return 24.0; }
 MSBD_INTERNAL CGFloat MSBDCoreMenuScreenHeight(void) { return 1024.0; }
 MSBD_INTERNAL CGFloat MSBDCoreMenuSepH(void) { return 9.0; }
@@ -473,6 +479,7 @@ int gMSBDStubNativeActivations = 0;
     return self;
 }
 - (BOOL)dm_takesPoint:(CGPoint)q { return CGRectContainsPoint(self.frame, q); }
+- (BOOL)dm_comesLast { return NO; }
 - (void)show {
     self.hidden = NO;
     if (gMSBDStubNativeHost && self.superview != gMSBDStubNativeHost) [gMSBDStubNativeHost addSubview:self];

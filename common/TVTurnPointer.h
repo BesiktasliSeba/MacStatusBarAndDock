@@ -122,7 +122,15 @@ static inline MSBDCrossPoint MSBDTurnStep(const MSBDTurn *s, MSBDCrossPoint at, 
 }
 static inline void MSBDTurnForget(MSBDTurn *s) { s->known = s->going = 0; s->count = 0; }
 // Another plan: the display turned, another size, the iPad held another way. Where the pointer is then, the next event says.
-static inline void MSBDTurnSetPlan(MSBDTurn *s, MSBDTurnPlan p) { s->plan = p; MSBDTurnForget(s); MSBDTurnReachAll(s); }
+// Only the iPad turned with the pointer at rest or moving on the display: nothing changed for it there (678: forgotten, the motion was no longer turned until
+// the pointer's next word, and the arrow shot off sideways).
+static inline void MSBDTurnSetPlan(MSBDTurn *s, MSBDTurnPlan p) {
+    int stays = s->known && !s->going && s->at.on == MSBDCrossTV && s->plan.on && p.on && p.turn == s->plan.turn
+        && p.cross.tvW == s->plan.cross.tvW && p.cross.tvH == s->plan.cross.tvH;
+    s->plan = p;
+    if (stays) return;   // (a plan comes with way 0; which way it goes is said after it, MSBDTurnSetWay)
+    MSBDTurnForget(s); MSBDTurnReachAll(s);
+}
 // Way 1's program came or went, in the middle of a drag too: the pointer goes on from where it is.
 static inline void MSBDTurnSetWay(MSBDTurn *s, int way) {
     if (s->plan.way == way) return;

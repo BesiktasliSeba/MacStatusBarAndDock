@@ -1,5 +1,5 @@
 // Asked.h -- how Settings, Finder, the menus and the Dock ask the root helper (macsettings/sshtoggled) for something (1.9.5.1): SSH on or off, a drive
-// ejected, Install Anyway, a clean of iCleaner's, a web app's change. The question is one small file per kind (a property list, a dictionary) in a folder
+// ejected, Install Anyway, a clean of iCleaner's, a web app's change, an archive. The question is one small file per kind (a property list, a dictionary) in a folder
 // of the user's own that is there for this alone. The notification that follows only says "look". The helper takes the file away before it acts, so a
 // question is acted on once; it reads it as the user, the helper's own way: a plain file, small, the user's.
 // Up to 1.9.5 the questions stood in our settings: what still stands there is answered (MSBDAskedOldLine), never acted on.
@@ -18,12 +18,13 @@
 #define kMSBDAskedMax    16384
 #define kMSBDAskedTaking kMSBDAskedDir "/.taking"
 #define kMSBDAskSSH      "ssh"              // @{on: true or false, at: when}
-#define kMSBDAskEject    "eject"            // (the other four: as their own headers say)
+#define kMSBDAskEject    "eject"            // (the others: as their own headers say)
 #define kMSBDAskInstall  "install-anyway"
 #define kMSBDAskIClean   "iclean"
 #define kMSBDAskWebApp   "webapp"
 #define kMSBDAskLines    "lines"            // @{MacStatusBar: true or false, MacDock: the same (one of them, or both), at: when}: the page's own switch, iCleaner Pro's way (LineSwitch.h)
 #define kMSBDAskLinesMaxAge 900.0        // (a package run may keep the helper from it, and restart it, for this long)
+#define kMSBDAskArchive  "archive"          // (1.9.5.3: ArchiveRule.h)
 #define kMSBDAskSSHMaxAge 60.0              // (a wish the helper finds later than this is not acted on: its switch has stopped waiting long ago)
 #define MSBDAskedOldLine "MacStatusBar&Dock was updated. Respring, then try again."   // (asked by the version before, still running)
 #define MSBDAskedNotPut  "error: MacStatusBar&Dock couldn’t save its request. The iPad’s storage may be full."   // (MSBDAskedPut gave 0: said at once, nobody is asked)

@@ -46,6 +46,8 @@ static UIView *DMMSWWallpaperView(void) { return gTWall; }
 static NSInteger gTTurn = 1;
 static UIView *gMSWRoot;   // (MacSwitcher.h: the open switcher's content, nil while closed)
 static BOOL DMMSWIsMain(void) { return YES; }
+static int gTDropped;      // (how the other desktops looked when they were left is let go: asked for so many times)
+static void DMMSWDeskShotsDrop(void) { gTDropped++; }
 #include "sw-compat.inc"      // (the code before the fix: what it does not have)
 #include "sw-real.inc"        // (MacSwitcher.h: the wallpaper's state, DMMSWApplyWall, DMMSWWallView, DMMSWWallpaperImageView, DMMSWWallImage, DMMSWWallpaperBackground, DMMSWWallLazy)
 #include "sw-compat2.inc"     // (the code before SWTHUMBS: DMMSWWallView as its places made the view, nothing remembered)
@@ -235,6 +237,7 @@ static void SNotOurs(void) {   // iPadOS's wallpaper taken (no Desktop Picture):
     TBackground(w, &why);
     DMMSWOurWallChanged();
     check(gMSWWallContents == (__bridge id)w.apple, @"iPadOS's wallpaper taken: kept");
+    check(!gTDropped, @"... and so are the pictures of the other desktops as they were left");
 }
 
 // ---- 1.8.7.5 SWTHUMBS (the iPad 2's check of a01, 16.7.7, and the M1): the other desktops' thumbnails and None -> a picture while open ----
@@ -300,7 +303,9 @@ static void SOpenFromNone(void) {   // no Desktop Picture, the switcher open (iP
     gWPPlane.contentMode = UIViewContentModeScaleAspectFill;
     [w.host addSubview:gWPPlane];
     gWPPlane.image = [UIImage imageWithCGImage:w.ours];
+    int dropped = gTDropped;
     DMMSWOurWallChanged();
+    check(gTDropped == dropped + 1, @"a picture chosen: the pictures of the other desktops as they were left, with the wallpaper before, are let go (702)");
     id c = back.subviews.firstObject.layer.contents;
     check(c == (__bridge id)w.ours, [NSString stringWithFormat:@"a picture chosen from None while open: the background is ours at once (is %@)", c == (__bridge id)w.apple ? @"iPadOS's, as on the iPad 2 and the M1" : TWhich(w, c)]);
     check(d1.layer.contents == (__bridge id)w.ours && d3.layer.contents == (__bridge id)w.ours, [NSString stringWithFormat:@"... and the other desktops' thumbnails (Desktop 1 %@, Desktop 3 %@)", TWhich(w, d1.layer.contents), TWhich(w, d3.layer.contents)]);

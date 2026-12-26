@@ -13,6 +13,7 @@ include $(THEOS)/makefiles/common.mk
 TOOL_NAME = msbdeject
 msbdeject_FILES = main.m
 msbdeject_CFLAGS = -Wall -fobjc-arc
+msbdeject_LDFLAGS = -Wl,-exported_symbol,__mh_execute_header   # (its functions' names stay out of the package)
 msbdeject_FRAMEWORKS = Foundation CoreFoundation
 msbdeject_CODESIGN_FLAGS = -f -s - --entitlements entitlements.plist --generate-entitlement-der
 msbdeject_INSTALL_PATH = /usr/libexec

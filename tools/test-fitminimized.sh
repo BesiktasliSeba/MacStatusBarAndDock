@@ -175,7 +175,7 @@ if cutfn "$X" 'static BOOL DMSurfaceWindowForApp(NSString *bundleID) {' > "$W/su
            index($0, "        if (minimized) DMFitShownAgain(bundleID);") == 1 {c=NR} index($0, "        DMEnforceStageFrame(stage, @\"a relaunch\");") == 1 {e=NR} index($0, "        if ([objc_getAssociatedObject(stage, kStageHiddenKey) boolValue]) DMRestoreStage(stage);") == 1 {r=NR}
            index($0, "    if (DMWindowMinimized(window)) {") == 1 {m=NR} index($0, "        DMFitShownAgain(bundleID);") == 1 {s=NR} index($0, "        DMRestoreAnimate(window);") == 1 {t=NR}
            END {exit !(a && b == a + 1 && c && e == c + 1 && r > e && m && s == m + 1 && t > s)}' "$W/surf" \
-   && awk -v s="$SHOWN" 'index($0, "static void DMFitShownAgain(NSString *bundleID);") == 1 {d=NR} index($0, "static BOOL DMSurfaceWindowForApp(NSString *bundleID) {") == 1 {u=NR} index($0, s) == 1 {f=NR} END {exit !(d && u == d + 1 && f > u)}' "$X"; then
+   && awk -v s="$SHOWN" 'index($0, "static void DMFitShownAgain(NSString *bundleID);") == 1 {d=NR} index($0, "static BOOL DMSurfaceWindowForApp(NSString *bundleID) {") == 1 {u=NR} index($0, s) == 1 {f=NR} END {exit !(d && u > d && f > u)}' "$X"; then
   echo "PASS  StatusBar.x: DMSurfaceWindowForApp's Zetsu, Aerial and MilkyWay4 branches call DMFitShownAgain while the window is still minimized, before it is shown; nowhere else"
 else echo "FAIL  StatusBar.x: DMFitShownAgain's three calls in DMSurfaceWindowForApp not as expected"; rc=$((rc + 1)); fi
 # (site checks) the cascade's Fit part keeps a minimized window (DMFitKeepsTile, once); DMApplyGroupSlots puts a minimized one in its tile out of

@@ -29,7 +29,7 @@ if [ -z "${MKA_X:-}" ] && [ $fails = 0 ]; then
   mtf 2 "settings without the question count as away" 'return MSBDFocusHas(settings, fg, @"B@:") && !' 'return !MSBDFocusHas(settings, fg, @"B@:") || !' &
   wait
   mtf 3 "no look again while the menu is open" '    if (app) { gMenuKeysApp = app; DMMenuKeysPublish(' '    if (1) { DMMenuKeysPublish(' &
-  mtf 4 "the lease ends and nobody takes the keys" '    DMOverlayFocus(YES, gMenuWindow);
+  mtf 4 "the lease ends and nobody takes the keys" '    DMOverlayFocus(YES, DMOverlayKeysWindow());
 }
 // A menu of the bar opens' '}
 // A menu of the bar opens' &

@@ -51,9 +51,12 @@
 #include "../../common/WelcomeRule.h"     // (MSBDWelcomeAtInstall: the welcome's install-time decision, Mac-tested)
 #include "../../common/DefaultsRule.h"    // (which defaults entries an install writes: a reinstall after a removal is an update, Mac-tested)
 #include "../../common/DpkgState.h"
+static NSDictionary *MobilePlist(NSString *path);   // (the user's files read as the user, below)
+#define MSBD_CHOICY_READ(path) MobilePlist(path)
 #include "../../common/StageManagerAvailable.h"
 #include "../../common/PointerAnim.h"       // (DMPtrAnimDecide: Pointer Animations given back as SpringBoard does it, Mac-tested)
 #include "../../common/OptPerfGuard.h"      // (MSBDOptPerfTakeRestores: Reduce Transparency & Reduce Motion given back on removal)
+#include "../../common/KeysLetGo.h"          // (switched off, and SpringBoard came up without us: the apps have their keys again)
 #include "../../common/PrewarmQuitSet.h"    // (MSBDPrewarmQuitSetKept: whether SpringBoard keeps a prewarm quit set, Mac-tested)
 #include "../../common/PrewarmDefault.h"    // (MSBDPrewarmAppsOn: Prewarm Apps' stored value or RAM default, Mac-tested)
 #include "../../common/PrewarmPartID.h"     // (MSBDPrewarmPartCurrent: whether the running dasd has the prewarm block just installed, Mac-tested)
@@ -66,6 +69,7 @@
 #include "../../common/InstallAnyway.h"    // (Install Anyway in Finder, 1.9.4: the request, the part's files, the permit; Mac-tested)
 #include <pwd.h>
 #include "../../common/DriveEject.h"       // (a drive ejected for Finder: the request, its checks, msbdeject's run and the answer, Mac-tested)
+#include "../../common/ArchiveFrames.h"    // (an archive for Finder: the request's check, section 5a)
 #include "../../common/MacPointerStatus.h"   // (1.8.8.2: Settings > Pointer's Restart Pointer: which process, how often; Mac-tested)
 #include "../../common/ICleaner.h"         // (iCleaner in Finder, 1.8.5: the request, iCleaner's run and the answer, Mac-tested)
 #include "../../common/WebAppRecord.h"     // (1.9.0 Web Apps, section 8: the request Settings makes and the record; hold switch MSBD_WEBAPPS_SHIPPED; Mac-tested)
@@ -75,6 +79,7 @@
 #include "../../common/SSHSwitch.h"        // (the SSH state every switch reads, and its notification, 1.7.6; Mac-tested)
 #include "../../common/CCModuleList.h"     // (our Control Center controls' identifiers: taken out of the user's lists on removal)
 #include "../../common/CCAutoAdd.h"        // (RAM & CPU's once-only marker: forgotten on removal where the removal takes the control out, Mac-tested)
+#include "../../common/EnginesApply.h"    // (... and its word to Settings that they load as picked)
 #include "../../common/CCStyleNow.h"       // (Control Center Style, 1.8.0: the style and whether BigSurCenter may load; the choices' table, ExclusiveChoice.h)
 #include "../../common/BannerStyleNow.h"   // (Banner Style, 1.8.0: the style and whether Destra may load)
 #include <dlfcn.h>
@@ -230,6 +235,7 @@ static char gSelfPath[PATH_MAX] = "/var/jb/usr/libexec/sshtoggled";
 // after starting over too, whoever notices the restart first (the 10 s check included).
 enum { kWorkEngines = 1, kWorkLines = 2, kWorkSSH = 4, kWorkEject = 8, kWorkIClean = 16, kWorkWebApp = 32, kWorkInstall = 64 };
 static unsigned gPendingWork = 0;
+static volatile int gArchiveBusy = 0; // (requests of Finder's whose msbdarchive is being started, section 5a: a moment, the same)
 static volatile int gInstallBusy = 0; // (Install Anyway is made ready on its own queue, section 5b: the same)
 static volatile int gEjectBusy = 0;   // (an eject is under way on its own queue, section 5: never started over meanwhile -- the eject and its answer would be lost)
 // (an iCleaner clean is under way, section 6: it runs in a process of its own, which answers by itself, so it never holds a start-over back -- it has
@@ -252,6 +258,7 @@ static void StartOverIfPrefsDaemonRestarted(unsigned work) {
     if (!now.length || [now isEqualToString:gPrefsDaemons]) return;
     // (an eject is under way: started over once it is done -- its end asks again, and so do the next request and the 10 s check)
     if (gEjectBusy || gInstallBusy) { gWorkWhileBusy |= work; return; }
+    if (gArchiveBusy) { gWorkWhileBusy |= work; return; }
     work |= gPendingWork | gWorkWhileBusy;
     gWorkWhileBusy = 0;
     NSMutableArray *kinds = [NSMutableArray array];
@@ -428,7 +435,10 @@ static void SaveRecord(NSOrderedSet<NSString *> *set) {
     rename(tmp.fileSystemRepresentation, ESTATEFILE);
 }
 static BOOL gStageManagerChosen = NO;   // (set by ChosenEngine: Stage Manager is the engine -- no third-party engine loads, as with windowing off)
-static NSString *OffWhy(void) { return gStageManagerChosen ? @"Stage Manager is the engine" : @"windowing off"; }   // (the log's words for "no engine loads")
+static BOOL gEngineUnknown = NO;        // (set by ChosenEngine: an engine is picked that this version does not know)
+static NSString *OffWhy(void) { return gEngineUnknown ? @"the picked engine is not one of this version's" : gStageManagerChosen ? @"Stage Manager is the engine" : @"windowing off"; }   // (the log's words for "no engine loads")
+// The iPadOS versions Stage Manager was tried on as the window engine (DefaultsV's first install, and a check that is still to come).
+static BOOL StageManagerTested(void) { NSOperatingSystemVersion v = [NSProcessInfo processInfo].operatingSystemVersion; return (v.majorVersion == 16 && v.minorVersion >= 1) || v.majorVersion == 17 || v.majorVersion == 18; }
 static NSString *ChosenEngine(BOOL *windowing) {   // read from Mac Status Bar's own preferences, never from the request
     CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), CFSTR("mobile"), kCFPreferencesAnyHost);
     CFPropertyListRef e = CFPreferencesCopyValue(CFSTR("windowEngine"), CFSTR("com.besiktasliseba.macstatusbar"), CFSTR("mobile"), kCFPreferencesAnyHost);
@@ -436,6 +446,10 @@ static NSString *ChosenEngine(BOOL *windowing) {   // read from Mac Status Bar's
     NSString *engine = (e && CFGetTypeID(e) == CFStringGetTypeID()) ? [(__bridge NSString *)e copy] : nil;
     *windowing = !(w && CFGetTypeID(w) == CFBooleanGetTypeID() && !CFBooleanGetValue(w));
     if (!w && [engine isEqualToString:@"off"]) *windowing = NO;   // (the old picker's "Off", before the switch existed: SpringBoard honours it too)
+    // (a name this version does not know -- a newer version's engine, this one put back over it --: none of the others loads in its place, which nobody
+    //  picked; as with windowing off, until one is picked in Settings. It counted as no pick, and Aerial loaded; 1.9.5.3)
+    gEngineUnknown = !MSBDExEngineKnown(engine);
+    if (gEngineUnknown) { ELog(@"engines: the picked engine is not one this version knows -- no engine loads until one is picked"); engine = nil; *windowing = NO; }
     // Stage Manager as the engine (iPadOS 16+): Apple's own windowing, so none of the third-party engines may load -- the same as windowing off here
     // (SpringBoard keeps Stage Manager on itself: StatusBar.x DMSMEngine). On iPadOS 15 it is not offered; a stored pick there counts as none.
     // (logic test F6: Stage Manager picked where it can't run -- TrollPad removed -- counts as not picked: the default engine, not "no windows")
@@ -444,7 +458,10 @@ static NSString *ChosenEngine(BOOL *windowing) {   // read from Mac Status Bar's
     //  by, common/StageManagerAvailable.h: SpringBoard keeps the engine off, so the default engine must load, as if Stage Manager were not there)
     NSString *why = nil;
     int smVerdict = [engine isEqualToString:@"stagemanager"] ? MSBDStageManagerVerdict(&why, NULL) : 1;
-    if (smVerdict == -1) why = @"not checked on this iPadOS build yet";   // (SpringBoard checks at its next start; until then the default engine)
+    // (not checked yet: SpringBoard checks at its next start. On a version it was tried on it is counted on -- after a first install another engine loaded beside
+    //  it for that one start, and a second respring was asked for, 708. Should the check fail, SpringBoard says so and the default engine is switched on then)
+    if (smVerdict == -1 && StageManagerTested()) smVerdict = 1;
+    if (smVerdict == -1) why = @"not checked on this iPadOS build yet";   // (until then the default engine)
     if ([engine isEqualToString:@"stagemanager"] && smVerdict != 1) { ELog(@"engines: Stage Manager is picked but not supported on this iPadOS version (%@) -- the default engine instead", why ?: @"self-check failed"); engine = nil; }
     BOOL stageManager = [engine isEqualToString:@"stagemanager"] && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16;
     gStageManagerChosen = stageManager;
@@ -453,7 +470,7 @@ static NSString *ChosenEngine(BOOL *windowing) {   // read from Mac Status Bar's
     // there), so a windowing switch left off from Mac mode does not stop it. Back in Mac mode the switch counts again.
     CFPropertyListRef st = CFPreferencesCopyValue(CFSTR("stockStatusBar"), CFSTR("com.besiktasliseba.macstatusbar"), CFSTR("mobile"), kCFPreferencesAnyHost);
     // (not with Stage Manager as the engine, logic test F3: in stock mode this undid the rule above and Aerial loaded next to Stage Manager)
-    if (!stageManager && st && CFGetTypeID(st) == CFBooleanGetTypeID() && CFBooleanGetValue(st)) *windowing = YES;
+    if (!stageManager && !gEngineUnknown && st && CFGetTypeID(st) == CFBooleanGetTypeID() && CFBooleanGetValue(st)) *windowing = YES;
     if (st) CFRelease(st);
     if (e) CFRelease(e);
     if (w) CFRelease(w);
@@ -536,7 +553,7 @@ static void EnableOurs(NSString *name, NSMutableOrderedSet *record, NSString *wh
 }
 static void GiveBackAll(NSString *why) {
     NSMutableOrderedSet *record = LoadRecord();
-    for (NSString *n in [record array]) EnableOurs(n, record, why);
+    for (NSString *n in [[record array] copy]) EnableOurs(n, record, why);   // (a copy: it takes each out of the record)
     SaveRecord(record);
 }
 // A library of `pkg` renamed to .disabled, as iCleaner Pro does, and recorded as ours (the checks below; anything unexpected is left alone, said
@@ -561,9 +578,12 @@ static void GiveBackChoicyEntriesOf(NSArray<NSString *> *libs, NSString *why);  
 // decided (the daemon's start at boot), the switches are read -- as mobile, since this helper runs as root (VersionGate's own reader reads the
 // current user's preferences).
 static void ApplyEngineRenames(NSString *reason, NSString *status);
+static BOOL TweakSwitchedOn(void);   // (what the switches say: the next SpringBoard's answer)
 static BOOL TweakMeantToRun(void) {
     uint64_t sb = MSBDGateReadState(MSBD_GATE_STATE);
-    if (sb) return sb == 2;
+    return sb ? sb == 2 : TweakSwitchedOn();
+}
+static BOOL TweakSwitchedOn(void) {
     CFStringRef domain = CFSTR(MSBD_GATE_DOMAIN);
     CFPreferencesSynchronize(domain, CFSTR("mobile"), kCFPreferencesAnyHost);
     CFStringRef key = MSBDVersionTested() ? CFSTR(MSBD_SAFE_KEY) : CFSTR(MSBD_GATE_KEY);
@@ -624,6 +644,20 @@ static BOOL DasdPartCurrent(void) {
     if (!part || !MSBDPrewarmPartIDIn(part.bytes, part.length, iid, sizeof iid)) return NO;
     return MSBDPrewarmPartCurrent(stamp, run, iid) != 0;
 }
+// Turned on again in Settings while this SpringBoard runs without us: the others stay out from then on, as long as this SpringBoard runs (its pid and start) and the
+// switch stays on. The helper's own looks gave them all back (25 s after SpringBoard's start; a start of its own, cfprefsd having restarted), and the next start ran
+// with all of them after all (761). The switch alone does not say it: at a start that could not tell, on a full disk, it is on too. In a file of root's, as this
+// process starts over; and in memory, should that file not get written.
+#define READYFOR ESTATEDIR "/ready-for"
+static NSString *gReadyFor;
+static BOOL ReadyForNextStart(BOOL asked) {
+    time_t started = 0; int pid = SpringBoardPid(&started);
+    if (!TweakSwitchedOn()) { gReadyFor = nil; unlink(READYFOR); return NO; }
+    if (!pid) return asked;
+    NSString *now = [NSString stringWithFormat:@"%d %ld", pid, (long)started];
+    if (asked) { gReadyFor = now; mkdir(ESTATEDIR, 0755); [now writeToFile:@READYFOR atomically:YES encoding:NSUTF8StringEncoding error:nil]; return YES; }
+    return [gReadyFor isEqualToString:now] || [[NSString stringWithContentsOfFile:@READYFOR encoding:NSUTF8StringEncoding error:nil] isEqualToString:now];
+}
 static void ApplyEngines(NSString *reason) {
     static BOOL retryPending = NO, logged = NO;
     BOOL asked = [reason isEqualToString:@"request"] || [reason isEqualToString:@"manual"];
@@ -634,7 +668,7 @@ static void ApplyEngines(NSString *reason) {
         logged = YES;
         if (!retryPending) {
             retryPending = YES;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ retryPending = NO; ApplyEngines(reason); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ retryPending = NO; uint64_t began = MSBDEnginesNow(); ApplyEngines(reason); if (asked && !(gPendingWork & kWorkEngines)) MSBDEnginesSayDone(began); });
         }
         return;
     }
@@ -642,7 +676,9 @@ static void ApplyEngines(NSString *reason) {
     if (asked) gPendingWork &= ~kWorkEngines;
     NSString *status = DpkgStatus();
     if (!MSBDPackageInstalled(status, @"com.besiktasliseba.macstatusbaranddock")) { GiveBackAll(@"Mac Status Bar is not installed"); ELog(@"%@: Mac Status Bar not installed -- nothing to do", reason); return; }
-    if (!TweakMeantToRun()) {   // (nothing of the table kept from loading while ours does not run: the renames, and our Choicy entries -- every library's,
+    // (asked from Settings with the switch on again, Turn Back On or Enable Anyway: for the next SpringBoard, though this one runs without us. Let go at its start,
+    //  every installed engine loaded beside the picked one after the respring, and with Stage Manager as the pick that one went off, SG-2)
+    if (!TweakMeantToRun() && !ReadyForNextStart(asked)) {   // (nothing of the table kept from loading while ours does not run: the renames, and our Choicy entries -- every library's,
                                 //  the engines' too, the record kept for the next start's apply; 1.8.0 review 7: Choicy's stayed, BigSurCenter and Destra denied)
         NSString *off = @"MacStatusBar&Dock is off (untested iPadOS or safe mode)";
         GiveBackAll(off);
@@ -753,7 +789,7 @@ static BOOL MacStatusBarSwitchedOff(NSString *status, NSString **how) {
     if (!Exists(dylib) && IsRegular(disabled)) { *how = @"iCleaner Pro"; return YES; }
     if (!MSBDPackageOnDisk(status, @"com.opa334.choicy")) return NO;
     NSDictionary *c = MobilePlist(@PREFSDIR "/com.opa334.choicyprefs.plist");
-    if ([c[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] && [c[@"globalDeniedTweaks"] containsObject:@"MacStatusBar"]) { *how = @"Choicy (all processes)"; return YES; }
+    if ([c[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] && [c[@"globalDeniedTweaks"] containsObject:@"MacStatusBar"] && MSBDChoicyGlobalCounts(c, kMSBDChoicySpringBoard)) { *how = @"Choicy (all processes)"; return YES; }
     NSDictionary *sb = [c[@"appSettings"] isKindOfClass:[NSDictionary class]] ? c[@"appSettings"][@"com.apple.springboard"] : nil;
     if ([sb isKindOfClass:[NSDictionary class]] && MSBDExChoicyBool(sb[@"customTweakConfigurationEnabled"])) {   // (ExclusiveChoice.h: a value that is no switch is off, never an exception)
         if (MSBDExChoicyBool(sb[@"tweakInjectionDisabled"])) return NO;   // (all tweaks off in SpringBoard: not a Mac Status Bar switch-off)
@@ -859,7 +895,7 @@ static int CopyQuitSetForDasd(void) {
     if (!d) return 1;
     return AsMobile(^BOOL{ return [d writeToFile:@kMSBDPrewarmQuitSetFile atomically:YES] && chmod(kMSBDPrewarmQuitSetFile, 0644) == 0; }) ? 0 : 2;
 }
-static void SetMobilePrefs(NSString *domain, NSDictionary *user) {   // the domain exactly as `user`, through cfprefsd (as mobile) and on disk
+static BOOL SetMobilePrefs(NSString *domain, NSDictionary *user) {   // the domain exactly as `user`, through cfprefsd (as mobile) and on disk; NO: not written (a full disk)
     CFStringRef d = (__bridge CFStringRef)domain;
     CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesAnyHost);
     CFArrayRef keys = CFPreferencesCopyKeyList(d, CFSTR("mobile"), kCFPreferencesAnyHost);
@@ -868,37 +904,41 @@ static void SetMobilePrefs(NSString *domain, NSDictionary *user) {   // the doma
     for (NSString *k in user) CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)user[k], d, CFSTR("mobile"), kCFPreferencesAnyHost);
     CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesAnyHost);
     NSString *path = [NSString stringWithFormat:@PREFSDIR "/%@.plist", domain];
-    AsMobile(^BOOL{ return [user writeToFile:path atomically:YES]; });
+    return AsMobile(^BOOL{ return [user writeToFile:path atomically:YES]; });
 }
-static BOOL GiveBackDomain(NSString *dir, NSString *domain, NSString *notifyName) {
+// 1: given back; 0: there is no copy to give; -1: there is one and it could not be written back. The copies are the only place that has the user's own settings: they go
+// only when all of them stand where they belong (681; as in SpringBoard, 647). On a full disk they went all the same; now they wait for the next time.
+static int GiveBackDomain(NSString *dir, NSString *domain, NSString *notifyName) {
     NSString *backup = [dir stringByAppendingPathComponent:[domain stringByAppendingPathExtension:@"plist"]];
-    if (!IsRegular(backup)) return NO;
+    if (!IsRegular(backup)) return 0;
     NSDictionary *user = MobilePlist(backup);
-    if (!user) { ELog(@"MSB off: the copy of %@ is unreadable -- left as it is", domain); return NO; }
-    SetMobilePrefs(domain, user);
+    if (!user) { ELog(@"MSB off: the copy of %@ is unreadable -- left as it is", domain); return 0; }
+    if (!SetMobilePrefs(domain, user)) { ELog(@"MSB off: %@ could not be written (a full disk?): the copy stays", domain); return -1; }
     if (notifyName) notify_post(notifyName.UTF8String);
+    if (![domain isEqualToString:@"jp.uzra.aerial"]) AsMobile(^BOOL{ return unlink(backup.fileSystemRepresentation) == 0; });   // (each copy goes once it stands: kept beside one that could not be written, it came back over what was chosen since, 705. Aerial's goes with its lists)
     ELog(@"MSB off: %@ is the user's own again (%lu keys)", domain, (unsigned long)user.count);
-    return YES;
+    return 1;
 }
-static void CopyAsMobile(NSString *from, NSString *to) {
+static BOOL CopyAsMobile(NSString *from, NSString *to) {
     NSData *d = MobileFileData(from);
-    if (d) AsMobile(^BOOL{ return [d writeToFile:to atomically:YES]; });
+    return !d || AsMobile(^BOOL{ return [d writeToFile:to atomically:YES]; });   // (an unreadable one is not waited for)
 }
 static void GiveBackEngineSettings(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *a = @PREFSDIR "/MacStatusBar-AerialUserSettings";   // Aerial 5.0: its settings and its two per-app lists
-    if (GiveBackDomain(a, @"jp.uzra.aerial", @"jp.uzra.aerial/ReloadPrefs")) {
+    if (GiveBackDomain(a, @"jp.uzra.aerial", @"jp.uzra.aerial/ReloadPrefs") > 0) {
+        BOOL all = YES;
         for (NSString *f in @[@"FlexResizeBlacklist.plist", @"KeyboardAvoidanceWhitelist.plist"]) {
             NSString *saved = [a stringByAppendingPathComponent:f], *live = [@"/var/jb/var/mobile/Library/Aerial" stringByAppendingPathComponent:f];
-            if (IsRegular(saved)) CopyAsMobile(saved, live); else if (IsRegular(live)) AsMobile(^BOOL{ return unlink(live.fileSystemRepresentation) == 0; });
+            if (IsRegular(saved)) all &= CopyAsMobile(saved, live); else if (IsRegular(live)) AsMobile(^BOOL{ return unlink(live.fileSystemRepresentation) == 0; });
         }
-        AsMobile(^BOOL{ return [fm removeItemAtPath:a error:nil]; });
+        if (all) AsMobile(^BOOL{ return [fm removeItemAtPath:a error:nil]; });
     }
     NSString *m = @PREFSDIR "/MacStatusBar-MilkyWayUserSettings";
-    if (GiveBackDomain(m, @"jp.akusio.milkyway4.scalemode", nil)) AsMobile(^BOOL{ return [fm removeItemAtPath:m error:nil]; });
+    if (GiveBackDomain(m, @"jp.akusio.milkyway4.scalemode", nil) > 0) AsMobile(^BOOL{ return [fm removeItemAtPath:m error:nil]; });
     NSString *z = @PREFSDIR "/MacStatusBar-ZetsuUserSettings";
-    BOOL z1 = GiveBackDomain(z, @"jp.dcsyhi.zetsu", @"jp.dcsyhi.zetsuprefs/prefsupdated"), z2 = GiveBackDomain(z, @"jp.dcsyhi.zetsuothers", @"jp.dcsyhi.zetsuprefs/prefsupdated");
-    if (z1 || z2) AsMobile(^BOOL{ return [fm removeItemAtPath:z error:nil]; });
+    int z1 = GiveBackDomain(z, @"jp.dcsyhi.zetsu", @"jp.dcsyhi.zetsuprefs/prefsupdated"), z2 = GiveBackDomain(z, @"jp.dcsyhi.zetsuothers", @"jp.dcsyhi.zetsuprefs/prefsupdated");
+    if (z1 + z2 > 0 && z1 >= 0 && z2 >= 0) AsMobile(^BOOL{ return [fm removeItemAtPath:z error:nil]; });
 }
 // Choicy: our own changes only. Mac Status Bar's Settings records every change it makes to Choicy's lists (MacStatusBar-ChoicyChanges.plist:
 // list -> entry -> "added"/"removed", the net effect). Each is undone only if the entry is still as we left it; nothing else in Choicy is touched
@@ -917,7 +957,7 @@ static void GiveBackChoicyEngines(void) {
     NSArray *log = UndoOurChoicyChanges(cur, record);
     ELog(@"MSB off: Choicy: %@", log.count ? [log componentsJoinedByString:@"; "] : @"nothing recorded");
     if (![cur isEqualToDictionary:before]) {
-        AsMobile(^BOOL{ return [cur writeToFile:@CHOICYPREFS atomically:YES]; });
+        if (!AsMobile(^BOOL{ return [cur writeToFile:@CHOICYPREFS atomically:YES]; })) { ELog(@"MSB off: Choicy's settings could not be written (a full disk?): the record stays"); return; }
         notify_post("com.opa334.choicyprefs/ReloadPrefs");
     }
     AsMobile(^BOOL{ return unlink(CHOICYRECORD) == 0; });   // (Mac Status Bar makes a new record when it is on again and an engine is applied)
@@ -935,8 +975,8 @@ static void GiveBackChoicyEntriesOf(NSArray<NSString *> *libs, NSString *why) {
     NSArray *log = MSBDExChoicyUndoOnly(cur, record, libs);
     if ([record isEqualToDictionary:recordBefore]) return;   // (no entry of ours for them)
     ELog(@"%@: Choicy: %@", why, [log componentsJoinedByString:@"; "]);
-    if (![cur isEqualToDictionary:before]) {
-        AsMobile(^BOOL{ return [cur writeToFile:@CHOICYPREFS atomically:YES]; });
+    if (![cur isEqualToDictionary:before]) {   // (as GiveBackChoicyEngines: the record goes only when Choicy's list stands. Emptied on a full disk, nobody knew any more that the entries were ours, 705)
+        if (!AsMobile(^BOOL{ return [cur writeToFile:@CHOICYPREFS atomically:YES]; })) { ELog(@"%@: Choicy's settings could not be written (a full disk?): the record stays", why); return; }
         notify_post("com.opa334.choicyprefs/ReloadPrefs");
     }
     AsMobile(^BOOL{ return [record writeToFile:@CHOICYRECORD atomically:YES]; });
@@ -1041,7 +1081,7 @@ static void OfferRespring(NSString *how) {
 static void GiveBackStageManager(NSString *why) {
     CFStringRef ours = CFSTR("com.besiktasliseba.macstatusbar"), sb = CFSTR("com.apple.springboard");
     CFPreferencesSynchronize(ours, CFSTR("mobile"), kCFPreferencesAnyHost);
-    BOOL trollPad = Exists(@TWEAKDIR "/TrollPadSB.dylib");
+    BOOL trollPad = MSBDStageManagerTrollPad();   // (there, and let into SpringBoard)
     // (on only because Stage Manager was OUR engine: given back OFF -- logic test F5; this could only ever write "on")
     CFPropertyListRef mine = CFPreferencesCopyValue(CFSTR("stageManagerOnForEngine"), ours, CFSTR("mobile"), kCFPreferencesAnyHost);
     if (mine) {
@@ -1199,6 +1239,7 @@ static int ForgetPrewarmPrefsAsMobile(const char *testDomain) {
 }
 static void ChargeJobKick(NSString *why);
 static void RestoreForOff(NSString *how, NSString *why) {
+    uint64_t began = MSBDEnginesNow();
     NSString *status = DpkgStatus();
     ELog(@"MSB off (%@): switched off in %@ -- giving the engines back now, so the next respring comes up without Mac Status Bar's changes", why, how);
     // the marker FIRST, before every give-back below (as Uninstall): Mac Status Bar, still running until the respring, sees it and stops holding the
@@ -1212,8 +1253,10 @@ static void RestoreForOff(NSString *how, NSString *why) {
     GiveBackAll(@"Mac Status Bar is switched off");
     GiveBackStageManager(@"MSB off");
     GiveBackPointerAnimations(@"MSB off");
+    MSBDEnginesSayDone(began);   // (Settings' Respring Now waits for it: EnginesApply.h)
 }
 static void PrepareForOn(NSString *why) {
+    uint64_t began = MSBDEnginesNow();
     NSString *status = DpkgStatus();
     unlink(OFFMARKER);
     unlink(ESTATEDIR "/msb-off-alert");   // (plan 3d-7: switched on again, so no "Mac Status Bar Is Off" alert may be shown any more)
@@ -1222,6 +1265,7 @@ static void PrepareForOn(NSString *why) {
     if (!TweakMeantToRun()) { ELog(@"%@: MacStatusBar&Dock is off (untested iPadOS or safe mode) -- no engine choice applied", why); return; }
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) ChoicyApplyChoices(why);
     else ApplyEngines(why);   // (iCleaner Pro setups: the other engines renamed again)
+    MSBDEnginesSayDone(began);
     ChargeJobKick(@"switched on again");
 }
 // The slow fallback (a switch-off the watcher missed, e.g. a respring before Choicy's change reached the disk): 95 s after SpringBoard starts, if Mac
@@ -1238,7 +1282,8 @@ static void CheckMacStatusBarOff(NSString *reason) {
     NSString *how = nil;
     BOOL off = MacStatusBarSwitchedOff(status, &how);
     if (alive == (uint64_t)sbpid || !off) return;   // running, or not switched off: nothing to do
-    if (Exists(@OFFMARKER)) return;   // already given back for this switch-off (by the watcher)
+    MSBDKeysLetGo();
+    if (Exists(@OFFMARKER)) { GiveBackEngineSettings(); return; }   // already given back for this switch-off (by the watcher); what a full disk refused then, now
     RestoreForOff(how, [NSString stringWithFormat:@"%@, fallback: not loaded in SpringBoard %d, heartbeat %llu", reason, sbpid, alive]);
     OfferRespring(how);
 }
@@ -1379,7 +1424,12 @@ static void SpringBoardLook(void) { @autoreleasepool {
     }
     long age = (long)(time(NULL) - started);
     if (pid != checkedPid) {
-        if (age >= 25 && !DpkgBusy()) { checkedPid = pid; CheckMacStatusBarOff(@"SpringBoard started"); }
+        if (age >= 25 && !DpkgBusy()) {
+            checkedPid = pid; CheckMacStatusBarOff(@"SpringBoard started");
+            // (not switched off, but this SpringBoard runs without us: the crash guard's stop, or an untested iPadOS. The other engines, BigSurCenter and
+            //  Destra stayed kept from loading until the iPad was restarted, 692)
+            if (MSBDGateReadState(MSBD_GATE_STATE) == 1 && !TweakMeantToRun()) ApplyEngines(@"SpringBoard started without MacStatusBar&Dock");
+        }
         else SpringBoardLookIn(age < 25 ? 26 - age : 10);   // (too young yet, or a package transaction: looked at again)
     } else if (!exitWatch) SpringBoardLookIn(10);   // (no watch could be made: as before)
 } }
@@ -1934,8 +1984,7 @@ static void FreezeOldDefaults(void) {
         // no pick keeps the old default (Aerial, then MilkyWay4 on 15, then Zetsu: EngineBuilds.h). The update notice about Stage Manager is never
         // shown after a first install.
         NSOperatingSystemVersion ov = [NSProcessInfo processInfo].operatingSystemVersion;
-        BOOL tested = (ov.majorVersion == 16 && ov.minorVersion >= 1) || ov.majorVersion == 17 || ov.majorVersion == 18;
-        if (tested && MSBDStageManagerAvailable() && WriteMobilePrefsKey(@"com.besiktasliseba.macstatusbar", @"windowEngine", @"stagemanager", YES))
+        if (StageManagerTested() && MSBDStageManagerAvailable() && WriteMobilePrefsKey(@"com.besiktasliseba.macstatusbar", @"windowEngine", @"stagemanager", YES))
             ELog(@"defaults: first install on iPadOS %ld.%ld with Stage Manager -- Stage Manager is the window engine", (long)ov.majorVersion, (long)ov.minorVersion);
         WriteMobilePrefsKey(@"com.besiktasliseba.macstatusbaranddock", @"stageManagerEngineNoticeShown", @YES, YES);
     }
@@ -1945,7 +1994,7 @@ static void FreezeOldDefaults(void) {
 // The stored Auto-Lock, as ManagedConfiguration's own file says it (read-only, for the log: changed only through SpringBoard, AutoLockGiveBack.h).
 static double AutoLockStored(void) {
     for (NSString *p in @[@"/var/mobile/Library/UserConfigurationProfiles/EffectiveUserSettings.plist", @"/var/mobile/Library/ConfigurationProfiles/EffectiveUserSettings.plist"]) {
-        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:p];
+        NSDictionary *d = MobilePlist(p);   // (in the user's folders: read as the user, a plain file only)
         NSDictionary *rv = [d isKindOfClass:[NSDictionary class]] && [d[@"restrictedValue"] isKindOfClass:[NSDictionary class]] ? d[@"restrictedValue"] : nil;
         NSDictionary *mi = [rv[@"maxInactivity"] isKindOfClass:[NSDictionary class]] ? rv[@"maxInactivity"] : nil;
         if ([mi[@"value"] isKindOfClass:[NSNumber class]]) return [mi[@"value"] doubleValue];
@@ -2021,6 +2070,7 @@ static void Uninstall(void) {
     // common/TweakSpotlight.h kMTSRemoveAllNote); a moment for it before the files go.
     notify_post("com.besiktasliseba.msbd.spotlight.removeall");
     notify_post("com.besiktasliseba.graveescapetweak/removing");   // the running SpringBoard takes the HID "Top-Left Key as Escape" key mapping off every keyboard before our code is gone
+    notify_post("com.besiktasliseba.brightnesskeytweak/removing");   // ... and gives the Magic Keyboard its automatic brightness back, if our keys switched it off (708)
     notify_post("com.besiktasliseba.macpointer.removing");   // ... and gives Pointer Animations (Accessibility) back, if the Mac pointer turned them off (StatusBar.x DMPointerAnimSync)
     ForgetCCAutoAddWhereShown();   // (before the note: from the lists as they are)
     notify_post(kMSBDCCRemovingNote);   // ... and takes our Control Center controls out of the list it keeps (15-17; TakeOurControlsOut below does the files)
@@ -2035,13 +2085,14 @@ static void Uninstall(void) {
     GiveBackOptPerf(@"removal");
     ForgetPrewarmPrefs(@"removal");
     InstallPartOut(@"removal");
-    AsMobile(^BOOL{ for (NSString *k in @[@kMSBDAskSSH, @kMSBDAskEject, @kMSBDAskInstall, @kMSBDAskIClean, @kMSBDAskWebApp, @kMSBDAskLines]) unlink([@kMSBDAskedDir "/" stringByAppendingString:k].fileSystemRepresentation); unlink(kMSBDAskedTaking); return rmdir(kMSBDAskedDir) == 0; });   // (questions nobody will answer)
+    AsMobile(^BOOL{ for (NSString *k in @[@kMSBDAskSSH, @kMSBDAskEject, @kMSBDAskInstall, @kMSBDAskIClean, @kMSBDAskWebApp, @kMSBDAskLines, @kMSBDAskArchive]) unlink([@kMSBDAskedDir "/" stringByAppendingString:k].fileSystemRepresentation); unlink(kMSBDAskedTaking); return rmdir(kMSBDAskedDir) == 0; });   // (questions nobody will answer)
     TGGiveBack(@"removal");   // (Keep Tailspin Off: our false in com.apple.da taken away, TailspinDaemon.h)
     NSString *status = DpkgStatus();
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) {
         GiveBackChoicyEngines();
         NSDictionary *record = MobilePlist(@LINERECORD);
         NSMutableDictionary *prefs = [MobilePlist(@CHOICYPREFS) mutableCopy];
+        BOOL stands = YES;
         if (record && prefs) {
             BOOL changed = NO;
             for (NSString *listKey in record) {
@@ -2064,11 +2115,19 @@ static void Uninstall(void) {
                 for (NSString *e in entries) if ([entries[e] isEqual:@"added"] && [OurLines() containsObject:e] && [list containsObject:e]) { [list removeObject:e]; changed = YES; }
                 prefs[listKey] = list;
             }
-            if (changed) { AsMobile(^BOOL{ return [prefs writeToFile:@CHOICYPREFS atomically:YES]; }); notify_post("com.opa334.choicyprefs/ReloadPrefs"); ELog(@"removal: our Choicy entries for the lines taken out"); }
+            if (changed) { stands = AsMobile(^BOOL{ return [prefs writeToFile:@CHOICYPREFS atomically:YES]; }); notify_post("com.opa334.choicyprefs/ReloadPrefs"); ELog(@"removal: our Choicy entries for the lines taken out"); }
         }
-        AsMobile(^BOOL{ return unlink(LINERECORD) == 0; });
+        if (stands) AsMobile(^BOOL{ return unlink(LINERECORD) == 0; });   // (not written, a full disk: the next version still knows them as ours)
     }
     GiveBackAll(@"MacStatusBar&Dock removed");
+    {   // (the postrm takes the copy of a Desktop Picture out of Photos along; the setting that names it stayed, and after a new install the desktop was empty and
+        //  nothing was ticked in Settings, rest-2. A picture of iPadOS's own or of the user's folder stays chosen)
+        NSString *own = @"com.besiktasliseba.macstatusbar";
+        CFPreferencesSynchronize((__bridge CFStringRef)own, CFSTR("mobile"), kCFPreferencesAnyHost);
+        NSString *path = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("desktopWallpaperPath"), (__bridge CFStringRef)own, CFSTR("mobile"), kCFPreferencesAnyHost));
+        if ([path isKindOfClass:[NSString class]] && [path.lastPathComponent hasPrefix:@"MacStatusBarAndDock-DesktopPicture-"])
+            for (NSString *k in @[@"desktopWallpaper", @"desktopWallpaperPath", @"desktopWallpaperDarkPath"]) WriteMobilePrefsKey(own, k, nil, NO);
+    }
     {   // (2 hours lowered at a switch-off before: not given back after a removal -- nothing of ours keeps it any more)
         CFPreferencesSynchronize(CFSTR(MS_AUTOLOCK_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
         CFPropertyListRef r = CFPreferencesCopyValue(CFSTR(MS_AUTOLOCK_RECORD), CFSTR(MS_AUTOLOCK_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
@@ -2138,6 +2197,7 @@ static void EjectRequest(NSString *why) {
     BOOL dry = EjectDryRun();
     if (!good && !dry) { ELog(@"eject (%@): refused -- %@", why, bad); EjectWriteAnswer(rid, [@"refused: " stringByAppendingString:bad]); return; }
     gEjectBusy = 1;
+    SIDSEjectBegins();
     dispatch_async(gEjectQueue, ^{
         @autoreleasepool {
             NSString *from = nil, *no = bad, *line = nil;
@@ -2148,6 +2208,7 @@ static void EjectRequest(NSString *why) {
                 const char *arg = mp ? mp.fileSystemRepresentation : "/var/mobile";
                 char *args[] = { "msbdeject", dry ? "--check" : (char *)arg, dry ? (char *)arg : NULL, NULL };
                 NSData *out = nil; int status = -1; BOOL late = NO;
+                SIDSEjectWait();
                 int rc = MSBDRunHelperTimed(kMSBDEjectHelperPath, args, kMSBDEjectHelperTimeout, &out, &status, &late);
                 line = MSBDEjectHelperAnswer(rc, out, late);
                 if (dry) line = [NSString stringWithFormat:@"error: test run, nothing was ejected -- %@%@", mp ? @"" : [NSString stringWithFormat:@"%@; msbdeject ran: ", no ?: @"not a drive"], line];
@@ -2156,8 +2217,35 @@ static void EjectRequest(NSString *why) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 ELog(@"eject (%@): %@ (%@) -> %@", why, mp ?: vol, from ?: @"-", line);
                 gEjectBusy = 0;
+                SIDSEjectEnded();
                 if (gEjectAgain) { gEjectAgain = NO; EjectRequest(@"a request that came meanwhile"); }   // (it starts over first itself where one waited)
                 else StartOverIfPrefsDaemonRestarted(0);   // (a start-over that waited for the eject: now, with what was asked meanwhile)
+            });
+        }
+    });
+}
+
+// ---- 5a. an archive for Finder (common/ArchiveRule.h, archivehelper/) -------------------------------------------------------------------------
+// Unpacking and making archives is done by msbdarchive, a process of its own that SpringBoard can't start (section 5 says why). Finder puts an id into
+// the request's place (Asked.h) and posts; here it is taken and, when it is an id and not old, handed to msbdarchive as its one argument. msbdarchive
+// starts itself once more and returns at once; the second one gives up root before it does anything, and gets its work from Finder over a socket.
+static void ArchiveRequest(NSString *why) {
+    BOOL old = NO; NSDictionary *v = Asked(kMSBDAskArchive, NULL, &old);   // (never asked through the settings: there is no version before)
+    if (!v) return;
+    NSString *rid = MSBDArchRequestFrom(v, [[NSDate date] timeIntervalSince1970]);
+    if (!rid) { ELog(@"archive (%@): a request that isn't one of Finder's, or too old -- ignored", why); return; }
+    if (gArchiveBusy >= 8) { ELog(@"archive (%@): 8 starts are waiting -- this one is not taken", why); return; }   // (Finder asks one at a time)
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("msbd.archive", DISPATCH_QUEUE_SERIAL); });
+    gArchiveBusy++;
+    dispatch_async(q, ^{
+        @autoreleasepool {
+            char *args[] = { "msbdarchive", (char *)rid.UTF8String, NULL };
+            NSData *out = nil; int status = -1; BOOL late = NO;
+            int rc = MSBDRunHelperTimed(kMSBDArchiveHelperPath, args, 10.0, &out, &status, &late);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (rc || status || late) ELog(@"archive (%@): msbdarchive did not start (%d, %d%@)", why, rc, status, late ? @", too late" : @"");
+                if (--gArchiveBusy == 0) StartOverIfPrefsDaemonRestarted(0);   // (one that waited for this)
             });
         }
     });
@@ -2760,6 +2848,8 @@ int main(int argc, char **argv) {
         int t3, t4, t5, t6, alive;
         gEjectQueue = dispatch_queue_create("msbd.eject", DISPATCH_QUEUE_SERIAL);
         notify_register_dispatch(kMSBDEjectRequestName, &t6, dispatch_get_main_queue(), ^(int t) { EjectRequest(@"Finder"); });   // (section 5)
+        int t16;
+        notify_register_dispatch(kMSBDArchiveRequestName, &t16, dispatch_get_main_queue(), ^(int t) { ArchiveRequest(@"Finder"); });   // (section 5a)
         int t14, t15;
         gInstallQueue = dispatch_queue_create("msbd.installanyway", DISPATCH_QUEUE_SERIAL);
         notify_register_dispatch(kMSBDInstallRequestName, &t14, dispatch_get_main_queue(), ^(int t) { InstallAnywayRequest(@"Finder"); });   // (section 5b)
@@ -2780,14 +2870,16 @@ int main(int argc, char **argv) {
         notify_register_dispatch("com.besiktasliseba.msb.engines.apply", &t3, dispatch_get_main_queue(), ^(int t) {
             static double last = 0; static BOOL pending = NO;
             gPendingWork |= kWorkEngines;
-            Debounced(&last, &pending, ^{ @autoreleasepool { ApplyEngines(@"request"); } });
+            Debounced(&last, &pending, ^{ @autoreleasepool { uint64_t began = MSBDEnginesNow(); ApplyEngines(@"request"); if (!(gPendingWork & kWorkEngines)) MSBDEnginesSayDone(began); } });   // (Settings' Respring Now waits for it: EnginesApply.h)
         });
         notify_register_dispatch("com.besiktasliseba.lines.apply", &t5, dispatch_get_main_queue(), ^(int t) {
             static double last = 0; static BOOL pending = NO;
             gPendingWork |= kWorkLines;
             Debounced(&last, &pending, ^{ @autoreleasepool { ApplyLines(@"Settings"); } });
         });
-        ApplyEngines(resume && strstr(resume, "engines") ? @"request" : @"daemon start");   // (waits by itself while a package transaction is running)
+        BOOL enginesAsked = resume && strstr(resume, "engines"); uint64_t enginesBegan = MSBDEnginesNow();
+        ApplyEngines(enginesAsked ? @"request" : @"daemon start");   // (waits by itself while a package transaction is running)
+        if (enginesAsked && !(gPendingWork & kWorkEngines)) MSBDEnginesSayDone(enginesBegan);   // (Settings' Respring Now waited its 4 s out, 761)
         LinesAtStart(resume && strstr(resume, "lines"));
         if (resume && strstr(resume, "ssh")) SSHRequest();
         if (resume && strstr(resume, "eject")) EjectRequest(@"Finder (after starting over)");
@@ -2811,6 +2903,7 @@ int main(int argc, char **argv) {
         ChargeJobKick(@"daemon start");   // (a job that ended while this helper was away, a setting made then: started)
         if (MSBDAskedWaiting(kMSBDAskSSH)) SSHRequest();   // (SSH asked while the helper was not running, as at an update: done now, or too old)
         ICleanRequest(@"daemon start");   // (a request left while the helper was not running: answered, or refused as too old)
+        ArchiveRequest(@"daemon start");   // (Finder still waits, or it is too old; also one that came while this helper started over)
         EjectRequest(@"daemon start");   // (a request left while the helper was not running -- an install's restart: answered now, Finder may still wait)
 #if MSBD_WEBAPPS_SHIPPED
         WebAppRequest(@"daemon start");   // (the same for a web app request; then the record's check, after it in the tool's lock)

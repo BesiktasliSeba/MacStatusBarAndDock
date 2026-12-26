@@ -82,6 +82,7 @@ MSBD_INTERNAL BOOL MSBDInputCore_DMAppNeedsFullScreen(NSString *bundleID);
 MSBD_INTERNAL id MSBDInputCore_DMSwitcherController(void);
 MSBD_INTERNAL bool MSBDInputCore_MSBDQuitCmdQMatches(long keyCode, const char *charsIgnoreMods, unsigned long long modifierFlags, bool customTakesCmdQ, bool isRecording);
 MSBD_INTERNAL bool MSBDInputCore_MSBDQuitAppKeepsCmdQ(const char *bundleID);
+MSBD_INTERNAL BOOL MSBDWin_DMWindowingIsOff(void);   // (MSBDWindowCore.x)
 MSBD_INTERNAL uint64_t MSBDInputCore_MSBDQuitStateWord(bool macBarListening, bool customTakesCmdQ);
 MSBD_INTERNAL void MSBDInputCore_DMForceQuit(SBApplication *app);
 MSBD_INTERNAL SBApplication *MSBDQuitAppInUse(SBApplication *front);   // (MSBDForceQuit.x: in Split View the app with the keyboard)

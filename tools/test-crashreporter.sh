@@ -61,15 +61,14 @@ build_and_run_module() { # $1 MSBDCrashReporter.m path, $2 workdir, $3 quiet
         -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
         "$d/MSBDCrashReporter.o" "$W/unit.o" -o "$d/t_unit" 2>"$d/cc-link.txt" \
         || { [ -n "$q" ] || cat "$d/cc-link.txt"; return 99; }
-    local out
-    out=$("$d/t_unit" "$FIXTURES" "$d")
-    local st=$?
-    [ -n "$q" ] || echo "$out"
-    [ "$st" = 0 ] || return "$st"
-    out=$("$d/t_unit" "$FIXTURES" "$d" ahead)   # (a run of its own: the kept state is read once)
-    st=$?
-    [ -n "$q" ] || echo "$out"
-    return "$st"
+    local out st=0 part
+    for part in ${PART:-all ahead front}; do   # (each a run of its own: the kept state is read once. PART: only this one, for a broken copy)
+        if [ "$part" = all ]; then out=$("$d/t_unit" "$FIXTURES" "$d"); else out=$("$d/t_unit" "$FIXTURES" "$d" "$part"); fi
+        st=$?
+        [ -n "$q" ] || echo "$out"
+        [ "$st" = 0 ] || return "$st"
+    done
+    return 0
 }
 
 echo "-- 1. Full suite + strip -x local ObjC IMP recovery (-O2)"
@@ -94,6 +93,11 @@ check_site "postrm: removes MacStatusBarAndDock-CrashReporterState.plist" \
     "grep -q 'MacStatusBarAndDock-CrashReporterState.plist' ../layout/DEBIAN/postrm"
 check_site "CrashReporterRule.h & MSBDCrashReporter.m: avoid raw __objc_classlist pointer deref, cache UUIDs/symtabs, always return on MSBDRateCoalesceUpdate, and avoid per-file dispatch_sync(main)" \
     "! grep -q '__objc_classlist' ../common/CrashReporterRule.h && grep -q 'objc_copyClassNamesForImage' ../common/CrashReporterRule.h && grep -q 'DMCrashBuildLoadedUUIDMap' ../statusbar/MSBDCrashReporter.m && grep -q 'MSBDCrashSummaryAllowedForUserPopup' ../statusbar/MSBDCrashReporter.m && ! grep -q 'dispatch_sync(dispatch_get_main_queue()' ../statusbar/MSBDCrashReporter.m"
+
+check_site "MSBDCrashReporter.m: the card in place of the Report window is held (nothing else keeps a window: it was gone as soon as it was made), and let go" \
+    "awk '/^static void DMCrashReportOpen\\(/{f=1} f&&/gCrashAlertWindow == ww\\) gCrashAlertWindow = nil;/{a=1} f&&a&&/^                gCrashAlertWindow = cw;/{b=1} f&&b&&/MSBDAlertCloseOnLock\\(cw, \\^\\{ if \\(gCrashAlertWindow == cw\\) gCrashAlertWindow = nil; \\}\\);/{c=1} f&&/^}/{exit} END{exit !(a&&b&&c)}' ../statusbar/MSBDCrashReporter.m"
+check_site "MSBDCoreInit.x: every change of the app in front has the reporter look at the running apps" \
+    "grep -A1 '^    if (realChanged || frontChanged) MSBDCrashReporterNoteFront();' ../statusbar/MSBDCoreInit.x | grep -q '^    else MSBDCrashReporterLookAgain();'"
 
 echo "-- 3b. Fixture privacy: an app's report names no build of the app (its own images' UUIDs made up by trim-crash-report.py)"
 fix_uuids() {   # $1 a trimmed app report: 0 when every App / AppPart image has a made-up UUID (...-8000-00000000a0a<n>) and nothing else has one
@@ -194,8 +198,18 @@ mtf_mod "an old report's card with the next report of any app (1.9.3)" 's/if \(a
 mtf_mod "no card for a new report either" 's/kCrashNews = 180\.0;/kCrashNews = -10.0;/'
 mtf_mod "the notice for a web app started without its engine back (514b)" 's/summary\.byDyld && MSBDWebAppWaitsForEngine\(summary\.bundleID\)/summary.byDyld \&\& MSBDWebAppWaitsForEngine(summary.bundleID) \&\& 0/'
 mtf_mod "every crash of a waiting web app kept quiet, not only dyld's (514b)" 's/if \(summary\.byDyld && MSBD/if (MSBD/'
-mtf_mod "a mark in the future stays (up to 1.9.5)" 's/MSBDCrashMarkNow\(kept, nowEpoch, kCrashNews\)/kept/'
-mtf_mod "a report dated tomorrow raises the mark" 's/gCrashWatermarkEpoch = MSBDCrashMarkRaised\(gCrashWatermarkEpoch, mtime, nowEpoch\);/if (mtime > gCrashWatermarkEpoch) gCrashWatermarkEpoch = mtime;/'
+PART=ahead mtf_mod "a mark in the future stays (up to 1.9.5)" 's/MSBDCrashMarkNow\(kept, nowEpoch, kCrashNews\)/kept/'
+PART=ahead mtf_mod "a report dated tomorrow raises the mark" 's/gCrashWatermarkEpoch = MSBDCrashMarkRaised\(gCrashWatermarkEpoch, mtime, nowEpoch\);/if (mtime > gCrashWatermarkEpoch) gCrashWatermarkEpoch = mtime;/'
+PART=front mtf_mod "only the app in front counts as in view (1.9.5.2: no windows)" 's/pe\.wasForeground = DMCrashAppInView\(.*?\]\);\n/pe.wasForeground = [[MSBDFrontApp() bundleIdentifier] isEqualToString:bid];\n/s'
+PART=front mtf_mod "the last look is not asked" 's/ \|\| \(pe\.pid > 0 && \[gCrashActiveFgPids containsObject:\@\(pe\.pid\)\]\);/;/'
+PART=front mtf_mod "no second look a moment later" 's/if \(mine == turn && gCrashRepOn\) DMCrashLookAtRunning\(\);//'
+PART=front mtf_mod "two in view, one put away: no look tells of it (a first state of 1.9.5.3)" 's/gCrashActiveFgPids\.count > 1 && /0 \&\& /'
+PART=front mtf_mod "since when an app runs is not noted at a look" 's/        if \(!gCrashKnownRunningStart\[\@\(pid\)\]\) gCrash[^\n]*\n//'
+PART=front mtf_mod "an app that ended in view is forgotten at once" 's/kCrashEndedKeep = 10\.0;/kCrashEndedKeep = -1.0;/'
+PART=front mtf_mod "half a report counts as read" 's/if \(!body\) \{ notYet\(\); continue; \}/if (!body) continue;/'
+PART=front mtf_mod "a report without its whole first line counts as read" 's/if \(!bug\) notYet\(\); //'
+PART=front mtf_mod "a report that never gets whole is looked at for good" 's/tries > 5/tries > 500/g'
+PART=front mtf_mod "the limits count before the lock is asked" 's/    if \(!its && \(MSBDAlertLockedOrCovered\(\) \|\| MSBDAlertBusy\(gCrashAlertWindow\)\)\) return;\n(.*?if \(dec == MSBDRateSuppressed\) return;\n)/$1    if (!its \&\& (MSBDAlertLockedOrCovered() || MSBDAlertBusy(gCrashAlertWindow))) return;\n/s'
 mtf_mod "ignoring MSBDNativeMayOpen crash-guard check in DMCrashReportOpen" 's/if \(!MSBDNativeMayOpen\(\@"Crash Reporter"\)\) \{/if (0) {/'
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-crashreporter" || echo "FAILED: test-crashreporter"

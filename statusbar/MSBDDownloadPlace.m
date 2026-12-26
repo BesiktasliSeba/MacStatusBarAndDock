@@ -2,13 +2,18 @@
 // The idea, the records and every rule: common/DownloadPlace.h; the apps' side: appbridge/DownloadPlaceBridge.m; the move: Finder's
 // (MSBDFinderPlaceDownload), on Finder's own file queue.
 //  - At rest nothing runs: two Darwin notifications (the Dock's settings changed; an app has a finished download), and one look 10 s after the start for
-//    what a respring cut off. While the row says Downloads, no app writes a record, so there is nothing to find.
+//    what a respring cut off. While the row says Downloads, no app writes a record, and one that is there all the same is not obeyed.
 //  - A download that can't be put in its place stays in Downloads and a dialog says why. Then its record goes: the question isn't asked again.
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <notify.h>
+#include <stdatomic.h>
 #include "../common/DownloadPlace.h"
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"   // (one of its functions is used here)
+#include "../common/HandInto.h"
+#pragma clang diagnostic pop
 #include "../common/WebAppsRule.h"
 #include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include <mach-o/dyld.h>
@@ -21,8 +26,8 @@ HIDDEN void MSBDCoreLogWrite(NSString *line);   // (counts and answers only: nev
 #else
 #define DPLog(...) do { if (0) { (void)[NSString stringWithFormat:__VA_ARGS__]; } } while (0)
 #endif
-HIDDEN NSString *MSBDFinderPlaceDownload(NSString *src, NSString *dir, NSString *name, NSString *ident, BOOL own, NSError **err);   // (MSBDNativeWindowFinder.m, as all of these)
-HIDDEN BOOL MSBDFinderMayPlace(NSString *dir, unsigned long long bytes, NSError **err);
+HIDDEN NSString *MSBDFinderPlaceDownload(NSString *src, NSString *dir, NSString *name, NSString *ident, NSString *box, NSError **err);   // (MSBDNativeWindowFinder.m, as all of these)
+HIDDEN NSString *MSBDFinderMayPlace(NSString *dir, unsigned long long bytes, NSError **err);
 HIDDEN dispatch_queue_t MSBDFinderFileQueue(void);
 HIDDEN void MSBDFinderRefreshFolders(NSSet<NSString *> *dirs);
 HIDDEN void MSBDFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void));
@@ -56,12 +61,14 @@ static BOOL DPDockPartOn(void) {   // (the row is on the Dock's page: with the D
     id on = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("tweakEnabled"), CFSTR("com.besiktasliseba.dockmagnification")));
     return loaded && !([on isKindOfClass:[NSNumber class]] && ![on boolValue]);
 }
+static _Atomic int gDPMode;   // (what the row says, for the file queue too)
 static void DPPublish(void) {
     static int token = NOTIFY_TOKEN_INVALID, last = -1;
     CFStringRef dom = CFSTR("com.besiktasliseba.dockmagnification");
     CFPreferencesAppSynchronize(dom);
     id v = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR(kMSBDSaveToPrefKey), dom));
     int mode = DPDockPartOn() ? MSBDSaveToModeFromPref(v) : MSBDSaveToDownloads;
+    atomic_store(&gDPMode, mode);
     if (mode == last) return;
     if (token == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDSaveToMode, &token) != NOTIFY_STATUS_OK) { token = NOTIFY_TOKEN_INVALID; return; }
     if (notify_set_state(token, (uint64_t)mode) != NOTIFY_STATUS_OK) return;
@@ -106,51 +113,93 @@ static NSString *DPDocuments(void) {   // (On My iPad > Documents, made when it 
     if (lstat(d.fileSystemRepresentation, &st) != 0) [[NSFileManager defaultManager] createDirectoryAtPath:d withIntermediateDirectories:NO attributes:nil error:nil];
     return d;
 }
-static NSString *DPGrant(NSString *dir) {   // (an extension for this one folder, for the app that gets the words of it; SpringBoard can only give what it has itself)
+// An extension for this one folder, for the app that gets the words of it; SpringBoard can only give what it has itself. dir: the folder's own path, without a
+// link in it. The words end with the path the system found there: another one, and the folder has changed since it was judged.
+static NSString *DPGrant(NSString *dir) {
     char *(*issue)(const char *, const char *, uint32_t) = (char *(*)(const char *, const char *, uint32_t))dlsym(RTLD_DEFAULT, "sandbox_extension_issue_file");
     char *t = issue ? issue("com.apple.app-sandbox.read-write", dir.fileSystemRepresentation, 0) : NULL;
     NSString *s = t ? [NSString stringWithUTF8String:t] : nil;
     free(t);
-    return s;
+    NSString *at = [s componentsSeparatedByString:@";"].lastObject;
+    return at.isAbsolutePath && ![MSBDSaveToPlain(at) isEqualToString:MSBDSaveToPlain(dir)] ? nil : s;
+}
+// The records are in the app's container, and what is below that is the app's to arrange: their folder is held open, and each is read, written and deleted
+// through it, never where a link leads.
+static int DPNotes(NSString *box) { return box ? MSBDWayInto(box.fileSystemRepresentation, kMSBDSaveToRecordFolder.fileSystemRepresentation, 0) : -1; }
+static NSArray<NSString *> *DPNoteNames(int notes) {
+    NSMutableArray *a = [NSMutableArray array];
+    int fd = openat(notes, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC); DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!d) { if (fd >= 0) close(fd); return a; }
+    for (struct dirent *e; (e = readdir(d)); ) { NSString *n = @(e->d_name); if ([n.pathExtension isEqualToString:@"plist"] && MSBDSaveToIDOK(n.stringByDeletingPathExtension)) [a addObject:n]; }
+    closedir(d);
+    return [a sortedArrayUsingSelector:@selector(compare:)];
+}
+static NSDictionary *DPNoteRead(int notes, NSString *name) {
+    struct stat st; int fd = openat(notes, name.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC); if (fd < 0) return nil;
+    NSMutableData *d = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= kMSBDSaveToRecordMax ? [NSMutableData dataWithLength:(NSUInteger)st.st_size] : nil;
+    BOOL whole = d && pread(fd, d.mutableBytes, d.length, 0) == (ssize_t)d.length;
+    close(fd);
+    return whole ? MSBDSaveToRecordOf(d, name.stringByDeletingPathExtension) : nil;
+}
+static BOOL DPNoteAdd(int notes, NSString *name, NSDictionary *more) {   // (NO: it was dropped meanwhile, or can't be written)
+    NSMutableDictionary *r = [DPNoteRead(notes, name) mutableCopy]; [r addEntriesFromDictionary:more];
+    NSData *d = r ? [NSPropertyListSerialization dataWithPropertyList:r format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil] : nil; if (!d.length) return NO;
+    const char *part = [@".new-" stringByAppendingString:name].fileSystemRepresentation;
+    unlinkat(notes, part, 0);   // (from a try that was cut off)
+    int fd = openat(notes, part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644); if (fd < 0) return NO;
+    BOOL ok = write(fd, d.bytes, d.length) == (ssize_t)d.length;
+    ok = close(fd) == 0 && ok && renameat(notes, part, notes, name.fileSystemRepresentation) == 0;
+    if (!ok) unlinkat(notes, part, 0);
+    return ok;
 }
 static void DPSay(NSString *file, NSString *why) {
     NSString *title = [NSString stringWithFormat:@"“%@” stays in Downloads", file.lastPathComponent];
     dispatch_async(dispatch_get_main_queue(), ^{ if (!gDPSay) gDPSay = [NSMutableArray array]; [gDPSay addObject:@[title, why ?: @"It can’t be moved."]]; DPSayNext(); });
 }
-static void DPPlaceOne(NSString *recordPath, int kind, NSString *container, NSMutableSet *touched) {
-    NSDictionary *r = MSBDSaveToRecordRead(recordPath);
+static void DPPlaceOne(int notes, NSString *note, int kind, NSString *container, NSMutableSet *touched) {
+    NSDictionary *r = DPNoteRead(notes, note);
     if (!r) return;
+    BOOL stays = atomic_load(&gDPMode) == MSBDSaveToDownloads && !r[@"done"];   // (the row says Downloads, or the Dock's features are off: nothing is moved, also what began before)
     int check = MSBDSaveToCheck(r, kind, container);
+    if (stays && (r[@"mark"] || r[@"why"])) {   // (one the app would move itself, or could not: it stays because the row says so, and our words say it, never the app's)
+        NSMutableDictionary *m = [r mutableCopy]; [m removeObjectsForKeys:@[@"mark", @"why"]]; check = MSBDSaveToCheck(m, kind, container);
+    }
     DPLog(@"a record of kind %d for %@: %d (0 move, 1 not complete, 2 gone, 3 refused, 4 the app moves it, 5 the app has answered)", kind, r[@"to"], check);
-    if (check == MSBDSaveToWait) return;
+    if (check == MSBDSaveToWait && !(stays && r[@"file"])) return;
     NSString *file = r[@"file"], *to = r[@"to"], *own = file.stringByDeletingLastPathComponent;
     if (check == MSBDSaveToTold) {
         DPLog(@"the app %@", r[@"done"] ? @"has put it in its place" : @"could not move it");
         if (r[@"done"]) { [touched addObject:own]; [touched addObject:[r[@"done"] stringByDeletingLastPathComponent]]; }
         else DPSay(file, r[@"why"]);
+    } else if (stays) {
+        // (a folder may have been picked for it before the row was changed: that the file stays in Downloads is said, like everything else that keeps it there, 1.9.5.3)
+        if (check == MSBDSaveToMove || check == MSBDSaveToNoAccess) DPSay(file, @"Save Downloads To is off or set to Downloads now.");
     } else if (check == MSBDSaveToMove || check == MSBDSaveToNoAccess) {
         NSString *dir = [to isEqualToString:kMSBDSaveToInDesktop] ? MSBDFinderDesktopFolder(YES) : [to isEqualToString:kMSBDSaveToInDocuments] ? DPDocuments()
                       : [to isEqualToString:kMSBDSaveToFolder] ? r[@"folder"] : own;
         NSError *e = nil;
         if (check == MSBDSaveToNoAccess) {
-            NSString *grant = MSBDFinderMayPlace(dir ?: @"", [r[@"bytes"] unsignedLongLongValue], &e) ? DPGrant(dir) : nil;
-            DPLog(@"access for the app: %d", grant != nil);
-            if (grant && MSBDSaveToRecordAdd(container, r[@"id"], @{ @"grant": grant, @"dir": dir })) { notify_post(kMSBDSaveToGrant); return; }   // (its answer is the next look)
+            NSString *real = MSBDFinderMayPlace(dir ?: @"", [r[@"bytes"] unsignedLongLongValue], &e), *grant = real ? DPGrant(real) : nil;
+            DPLog(@"access for the app: %d (its words name a folder: %d)", grant != nil, [grant componentsSeparatedByString:@";"].lastObject.isAbsolutePath);
+            if (grant && DPNoteAdd(notes, note, @{ @"grant": grant, @"dir": real })) { notify_post(kMSBDSaveToGrant); return; }   // (its answer is the next look)
         }
-        NSString *made = check == MSBDSaveToNoAccess ? nil : MSBDFinderPlaceDownload(file, dir ?: @"", MSBDSaveToFinalName(r, file.lastPathComponent), r[@"id"], kind == MSBDSaveToGecko, &e);
+        NSString *made = check == MSBDSaveToNoAccess ? nil : MSBDFinderPlaceDownload(file, dir ?: @"", MSBDSaveToFinalName(r, file.lastPathComponent), r[@"id"], kind == MSBDSaveToGecko ? container : nil, &e);
+        if ([e.domain isEqualToString:NSCocoaErrorDomain] && e.code == NSUserCancelledError) return;   // (a respring in the middle of a copy: the next SpringBoard does it)
         if (made) { [touched addObject:own]; [touched addObject:made.stringByDeletingLastPathComponent]; }
         else DPSay(file, e.localizedDescription);
     }
-    unlink(recordPath.fileSystemRepresentation);   // (moved, no longer there, not one of the app's downloads, or said why not)
+    unlinkat(notes, note.fileSystemRepresentation, 0);   // (moved, no longer there, not one of the app's downloads, or said why not)
 }
-static void DPLook(void) {
+static void DPLook(void) {   // (main thread)
+    DPPublish();   // (what the row says now)
     dispatch_async(MSBDFinderFileQueue(), ^{
         NSMutableArray<NSString *> *apps = [NSMutableArray arrayWithObjects:@"com.apple.mobilesafari", @"com.minh-ton.Reynard", nil];
         for (NSDictionary *a in MSBDWebAppRecordApps()) if (MSBDWebAppIsID(a[@"id"])) [apps addObject:a[@"id"]];
         NSMutableSet *touched = [NSMutableSet set];
         for (NSString *bid in apps) {
-            NSString *box = DPContainer(bid);
-            for (NSString *p in box ? MSBDSaveToRecordPaths(box) : @[]) @autoreleasepool { DPPlaceOne(p, MSBDSaveToAppKind(bid.UTF8String), box, touched); }
+            NSString *box = DPContainer(bid); int notes = DPNotes(box); if (notes < 0) continue;
+            for (NSString *n in DPNoteNames(notes)) @autoreleasepool { DPPlaceOne(notes, n, MSBDSaveToAppKind(bid.UTF8String), box, touched); }
+            close(notes);
         }
         if (touched.count) dispatch_async(dispatch_get_main_queue(), ^{ MSBDFinderRefreshFolders(touched); });
     });

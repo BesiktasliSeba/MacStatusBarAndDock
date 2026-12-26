@@ -12,11 +12,13 @@
 //  - Sealed: only byte totals leave this code; no file or folder name.
 #pragma once
 #import <Foundation/Foundation.h>
+#include <fcntl.h>
 #include <fts.h>
 #include <sys/attr.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <string.h>
+#include <unistd.h>
 #include "StorageItems.h"
 
 #ifndef MSBD_WA_SIZE_MAX_ENTRIES   // (the Mac test sets a tiny one for the incomplete case)
@@ -83,17 +85,31 @@ static inline MSBDWASize MSBDWATreeBytes(const char *root, int kind, NSMutableSe
     fts_close(fts);
     return s;
 }
+// A container's own metadata (656). Root reads it here in a folder that is the app's, so it is read as the tool reads every file of mobile's: the
+// container by its name of 36 characters and no link, the file a plain one and no link, never waited for (a FIFO put there held the tool, and with it
+// the web apps' lock, for good), at most 1 MB.
+static inline NSDictionary *MSBDWAContainerMetadata(NSString *dir, NSString *name) {
+    if (name.length != 36 || [name componentsSeparatedByString:@"-"].count != 5) return nil;
+    int c = open([dir stringByAppendingPathComponent:name].fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (c < 0) return nil;
+    int fd = openat(c, ".com.apple.mobile_container_manager.metadata.plist", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    close(c);
+    if (fd < 0) return nil;
+    struct stat st;
+    NSMutableData *d = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= 1 << 20 ? [NSMutableData dataWithLength:(NSUInteger)st.st_size] : nil;
+    size_t got = 0;
+    for (ssize_t k; got < d.length && (k = read(fd, (char *)d.mutableBytes + got, d.length - got)) > 0; ) got += (size_t)k;
+    close(fd);
+    id m = d && got == d.length ? [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:NULL] : nil;
+    return [m isKindOfClass:NSDictionary.class] ? m : nil;
+}
 // The containers (data or plugin: kind "Application" / "PluginKitPlugin" under base, /var/mobile/Containers/Data) of the identifiers asked:
 // identifier -> its container folders, from each container's own metadata file (MCMMetadataIdentifier). One look at each container.
 static inline NSDictionary<NSString *, NSArray<NSString *> *> *MSBDWAContainers(NSString *base, NSString *kind, NSSet<NSString *> *idents) {
     NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *out = [NSMutableDictionary dictionary];
     NSString *dir = [base stringByAppendingPathComponent:kind];
     for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil] ?: @[]) @autoreleasepool {
-        NSString *c = [dir stringByAppendingPathComponent:n];
-        struct stat st;
-        if (lstat(c.fileSystemRepresentation, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        NSDictionary *m = [NSDictionary dictionaryWithContentsOfFile:[c stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
-        NSString *ident = [m isKindOfClass:NSDictionary.class] ? m[@"MCMMetadataIdentifier"] : nil;
+        NSString *c = [dir stringByAppendingPathComponent:n], *ident = MSBDWAContainerMetadata(dir, n)[@"MCMMetadataIdentifier"];
         if (![ident isKindOfClass:NSString.class] || ![idents containsObject:ident]) continue;
         if (!out[ident]) out[ident] = [NSMutableArray array];
         [out[ident] addObject:c];

@@ -547,6 +547,12 @@ static void DMStageManagerWatch(void) {
                 return;
             }
             if (step == DMSMOnAsk) { DMSMAsk(YES, nil); return; }   // (our one-time question; until it is answered nothing is switched on)
+            // ("on for the engine" goes with the no: it was noted before Apple's introduction was answered, and a Stage Manager the user switched on later
+            //  was switched off with the engine or at a removal, as if it had been ours, 708)
+            if (step == DMSMOnDeclined || step == DMSMOnUserOff) {
+                CFPreferencesSetValue(CFSTR("stageManagerOnForEngine"), NULL, MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+                CFPreferencesSynchronize(MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            }
             if (step == DMSMOnDeclined) { gSMEverAskedAt = 0; gSMIntroSeen = NO; DMSMConsentWrite(kDMSMConsentOnKey, DMSMConsentNo, @"Apple's introduction declined"); return; }
             if (step == DMSMOnUserOff) { DMSMConsentWrite(kDMSMConsentOnKey, DMSMConsentNo, @"switched off by the user"); return; }
             if (step == DMSMOnLeftOff) {
@@ -3381,6 +3387,8 @@ MSBD_INTERNAL NSString * MSBDStage_DMSMSigVoidLong(void) { return DMSMSigVoidLon
 MSBD_INTERNAL NSString * MSBDStage_DMSMSigVoidObj(void) { return DMSMSigVoidObj(); }
 MSBD_INTERNAL BOOL MSBDStage_DMSMStageManagerOnNow(void) { return DMSMStageManagerOnNow(); }
 MSBD_INTERNAL BOOL MSBDStage_DMSMStandInRun(void) { return DMSMStandInRun(); }
+MSBD_INTERNAL BOOL MSBDStage_DMSMThirdPartyLoaded(void);
+MSBD_INTERNAL BOOL MSBDStage_DMSMThirdPartyLoaded(void) { return DMSMThirdPartyLoaded(); }
 MSBD_INTERNAL void MSBDStage_DMSMStripClearSlowEnd(void) { DMSMStripClearSlowEnd(); }
 MSBD_INTERNAL BOOL MSBDStage_DMSMStripHidden(UIView *strip) { return DMSMStripHidden(strip); }
 MSBD_INTERNAL BOOL MSBDStage_DMSMStripHoldsBack(NSString *what, dispatch_block_t act) { return DMSMStripHoldsBack(what, act); }

@@ -3,7 +3,8 @@
 # test-slimassets.sh -- 1.9.2 (429): the web app template's asset catalog as the package has it (webapps/applayer/slim-assets.py, unused-assets.txt,
 # tools/stage-webapps.py).
 # 1. The staged Assets.car against the pinned app layer's: only the names of the list are gone, every other picture is the same (test-slimassets.py,
-#    a reader of its own) and draws the same, pixel for pixel, through the Mac's own reader (test-slimassets.m; where there is one).
+#    a reader of its own; since 1.9.5.3 those at 3x too, which only iPhones draw) and draws the same at 1x and 2x, pixel for pixel, through the Mac's
+#    own reader (test-slimassets.m; where there is one).
 # 2. What must stop the build: a list checked at another app layer's commit, a name the catalog lacks, no list; and the re-pin check of the list
 #    against a source tree.
 # 3. Made-to-fail copies of slim-assets.py: each must be caught by 1.
@@ -56,10 +57,15 @@ mtf() {   # <what> <the problem it must be named as> <perl substitution on slim-
 }
 mtf "the leaves' key copies left where they were" "copy of a key is not the key" 's/for j in keep\) \+ bytes\(4\) \+ b"".join\(copies\[j\] for j in keep\)/for j in keep) + bytes(4 + 8 * (len(es) - len(keep))) + b"".join(copies)/'
 mtf "the highest block number as the number of blocks" "header or index" 's/self.version, self.top, ioff, len\(index\)/self.version, sum(1 for e in idx if e[1]), ioff, len(index)/'
-mtf "the header's number of pictures left as it was" "header says" 's/h, 16\)\[0\] - gone\)/h, 16)[0])/'
+mtf "the header's number of pictures left as it was" "header says" 's/h, 16\)\[0\] - gone - scales\)/h, 16)[0] - scales)/'
 mtf "a symbol's compressed mark left on" "with its SVG plain" 's/struct.pack\("<4sII", b"DWAR", 0, len\(svg\)\)/struct.pack("<4sII", b"DWAR", 1, len(svg))/'
 mtf "a symbol's text cut by one byte" "not what the system decodes" 's/struct.pack\("<I", 12 \+ len\(svg\)\)/struct.pack("<I", 11 + len(svg))/; s/len\(svg\)\) \+ svg/len(svg) - 1) + svg[:-1]/'
 mtf "one more name gone than the list has" "names are not the old ones" 's/ids = \{facets\[n\]\[1\] for n in unused\}/unused = list(unused) + ["reynard.trash"]; ids = {facets[n][1] for n in unused}/'
+# (1.9.5.3, the pictures at 3x)
+mtf "the pictures at 1x gone too" "not the old ones in their order" 's/key\[sc\] == 3 and twin/key[sc] != 2 and twin/'
+mtf "the pictures at 3x left in" "not the old ones in their order" 's/key\[sc\] == 3 and twin/False and twin/'
+mtf "a sheet gone that pictures are cut out of" "not the old ones in their order" 's/if key not in used\}/if key not in used[1:] or key == used[0]}/'
+mtf "the bitmap keys still name 3x" "does not say the scales" 's/struct.pack\("<I", after\[k\]\)/struct.pack("<I", before[k])/'
 wait
 for i in $(seq 1 $k); do cat "$W/m$i"; grep -q '^PASS' "$W/m$i" || fails=1; done
 [ $fails = 0 ] && echo "test-slimassets: all checks pass" || { echo "test-slimassets: FAILED"; exit 1; }

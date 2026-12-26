@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include "../common/DownloadPlace.h"
 #include "../common/ReduceMotion.h"
+#include "../common/Composing.h"
 
 static NSString *const kMABSaveSheetPlace = @"msbdSaveSheetPlace";      // (the app's own defaults: the place used last, and the last folders)
 static NSString *const kMABSaveSheetRecents = @"msbdSaveSheetFolders";
@@ -261,6 +262,7 @@ static UILabel *MABSaveSheetLabel(NSString *text) {
 }
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (NSArray<UIKeyCommand *> *)keyCommands {
+    if (MSBDComposing(_field)) return @[];   // (an input method's word: Esc takes that back first, Composing.h)
     NSMutableArray *k = [NSMutableArray array];
     if (!_field.isEditing) [k addObject:[UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:0 action:@selector(save)]];
     [k addObject:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(cancel)]];

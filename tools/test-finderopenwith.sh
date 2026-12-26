@@ -33,8 +33,9 @@ check "  ... and no block in it: a block's symbol (___DMFinder...) is not Finder
 MENU=$(awk 'index($0, "- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)cmi configurationForMenuAtLocation:(CGPoint)loc {") == 1 {f=1} f {print} f && /^}/ {exit}' $F)
 # (three lines in a row: Open, the submenu made, the submenu added -- adjacent, each line whole)
 seq3() { awk -v a="$2" -v b="$3" -v c="$4" '{ l[NR] = $0 } END { for (i = 1; i + 2 <= NR; i++) if (l[i] == a && l[i+1] == b && l[i+2] == c) { print "ok"; exit } }' <<< "$1" | grep -q ok; }
-check "Finder's menu for one item: Open With right after Open, the item's own submenu (none for a folder, an app or an iCloud file not downloaded)" \
-  "seq3 \"\$MENU\" '            [top addObject:A(@\"Open\", nil, ^{ [w open:it]; })];' '            UIMenu *openWith = DMFinderOpenWithMenu(it, w, nil);   // (the apps that open this file, as a Mac'\\''s Open With: an .ipa in TrollStore, 1.8.8.1 B67)' '            if (openWith) [top addObject:openWith];' \
+check "Finder's menu for one item: Open With right after Open (a folder has Open in New Window there), the item's own submenu (none for a folder, an app or an iCloud file not downloaded)" \
+  "seq3 \"\$MENU\" '            [top addObject:A(@\"Open\", nil, ^{ [w open:it]; })];' '            if (it.dir && !it.app && ![it.name hasSuffix:@\".app\"]) [top addObject:A(@\"Open in New Window\", @\"macwindow.badge.plus\", ^{ DM_FEATURE_MARK(\"finder-open-new-window\"); DMFinderOpen(it.path, YES); })];' '            UIMenu *openWith = DMFinderOpenWithMenu(it, w, nil);   // (the apps that open this file, as a Mac'\\''s Open With: an .ipa in TrollStore, 1.8.8.1 B67)' \
+   && seq3 \"\$MENU\" '            if (it.dir && !it.app && ![it.name hasSuffix:@\".app\"]) [top addObject:A(@\"Open in New Window\", @\"macwindow.badge.plus\", ^{ DM_FEATURE_MARK(\"finder-open-new-window\"); DMFinderOpen(it.path, YES); })];' '            UIMenu *openWith = DMFinderOpenWithMenu(it, w, nil);   // (the apps that open this file, as a Mac'\\''s Open With: an .ipa in TrollStore, 1.8.8.1 B67)' '            if (openWith) [top addObject:openWith];' \
    && [ \$(grep -v '^MSBD_INTERNAL ' $F | grep -c 'DMFinderOpenWithMenu(') = 3 ]"
 check "  ... not in the menu for several selected items (an Open With is for one file, as Share's list is the same for all)" \
   "! awk '/if \(many\) \{/{m=1} /\} else if \(it\) \{/{m=0} m && /DMFinderOpenWithMenu/{print}' <<< \"\$MENU\" | grep -q . && awk '/if \(many\) \{/{m=1} /\} else if \(it\) \{/{m=0; e=1} e && /DMFinderOpenWithMenu\(it, w, nil\)/{print}' <<< \"\$MENU\" | grep -q ."
@@ -65,8 +66,8 @@ check "  ... the read never on the main thread: only in the background block; th
    && awk '/dispatch_group_wait\\(group,/{w=NR} w && NR > w && /return @\\[\\];/{r=NR; exit} END{exit !(w && r)}' <<< \"\$X\" && [ \$(grep -c 'DMFinderOpenWithScan()' $F) = 1 ]"
 H=$(fn 'static void DMFinderOpenWith(NSString *path, NSString *bundle, DMFinderWindow *w) {' $F)
 check "the hand-over copies, never hands the file itself: a clone (else a copy within Share's cap, 200 MB kept free) into FinderOpenWith.h's place, a free name there, off the main thread" \
-  "has \"\$H\" 'dispatch_async(DMFDStageQueue(), ^{' && has \"\$H\" 'NSString *dir = DMFinderOpenWithInbox(container, fallback), *why = nil;' && has \"\$H\" 'NSString *dst = DMFinderStagedPath(dir, name);' \
-   && has \"\$H\" 'clonefile(src.fileSystemRepresentation, dst.fileSystemRepresentation, 0) == 0' && has \"\$H\" 'if (size > kFDCopyCap)' && has \"\$H\" 'size + 200ULL * 1024 * 1024 > DMFinderFreeSpace(dir)' && has \"\$H\" 'ok = [fm copyItemAtPath:src toPath:dst error:&e];' \
+  "has \"\$H\" 'dispatch_async(DMFDStageQueue(), ^{' && has \"\$H\" 'NSString *dir = DMFinderOpenWithInbox(container, fallback), *why = nil,' && has \"\$H\" 'NSString *dst = DMFinderStagedPath(dir, name);' \
+   && has \"\$H\" 'MSBDWayInto(DMFinderReal(top).fileSystemRepresentation' && has \"\$H\" 'MSBDHandPut(file, way, leaf, 1) == 0' && has \"\$H\" 'if (size > kFDCopyCap)' && has \"\$H\" 'size + 200ULL * 1024 * 1024 > DMFinderFreeSpace(dir)' && has \"\$H\" 'MSBDHandPut(file, way, leaf, 0)' && ! has \"\$H\" 'createDirectoryAtPath' && ! has \"\$H\" 'chmod(' \
    && ! has \"\$H\" 'fileURLWithPath:src' && ! has \"\$H\" 'fileURLWithPath:path' && ! has \"\$H\" 'moveItemAtPath' && ! has \"\$H\" 'removeItemAtPath'"
 check "  ... the app's data container (LaunchServices'), else Finder's own folder for that app in SpringBoard's tmp" \
   "has \"\$H\" 'container = DMFDContainer(bundle).path;' && has \"\$H\" '[[NSTemporaryDirectory() stringByAppendingPathComponent:@\"msb-finder-openwith\"] stringByAppendingPathComponent:bundle]'"
@@ -75,7 +76,7 @@ check "  ... then the app opens as from its Dock icon (DMOpenApp: a window when 
 T=$(fn 'static void DMFinderOpenWithHandTo(NSString *bundle, NSString *dst, int attempt) {' $F)
 check "  ... once the app is up in front (its scene foreground: ours or FrontBoard's), waited for up to 60 s -- Fit's question holds a launch --, then DMDeliverURLToWindow; never up: only our copy goes" \
   "has \"\$T\" 'if (fg) { DMDeliverURLToWindow(bundle, [NSURL fileURLWithPath:dst], 0); return; }' && has \"\$T\" 'id scene = DMSceneForBundle(bundle) ?: DMFrontBoardSceneForBundle(bundle);' && has \"\$T\" 'if (attempt >= 240) {' \
-   && has \"\$T\" '(int64_t)(0.25 * NSEC_PER_SEC)' && has \"\$T\" '[[NSFileManager defaultManager] removeItemAtPath:dst error:nil];' && [ \$(grep -c 'removeItemAtPath' <<< \"\$T\") = 1 ] && ! has \"\$H\" 'DMDeliverURLToWindow'"
+   && has \"\$T\" '(int64_t)(0.25 * NSEC_PER_SEC)' && has \"\$T\" 'MSBDHandClear(way, dst.lastPathComponent.fileSystemRepresentation, 0);' && ! has \"\$T\" 'removeItemAtPath' && ! has \"\$H\" 'DMDeliverURLToWindow'"
 check "  ... a copy that can't be made: a sheet says why, nothing opens" \
   "has \"\$H\" 't be opened in %@\", name, app] message:why' && awk '/if \(!ok\) \{/{k=NR} /sheetTitle:/{s=NR} /return;/{if (k && !r) r=NR} END{exit !(k && s > k && r > s)}' <<< \"\$H\""
 DL=$(fn 'static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {' $S)

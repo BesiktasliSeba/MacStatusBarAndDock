@@ -115,6 +115,8 @@ MSBD_INTERNAL void MSBDDisplayWinActivate(UIView *holder);
 MSBD_INTERNAL DMNativeWindow *MSBDDisplayWinActiveNow(void);
 MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDDisplayWinList(void);
 MSBD_INTERNAL BOOL MSBDDisplayWinPlace(DMNativeWindow *w, NSString *name);   // (a layout of the Window menu for a window there; NO: it is the iPad's)
+MSBD_INTERNAL int MSBDDisplayWinScopeIn(DMNativeWindow *w);   // (from here to its Out the desktop asked for, DMNativeDesktop, is the one that window stands on; 0: the iPad's)
+MSBD_INTERNAL void MSBDDisplayWinScopeOut(int *entered);
 MSBD_INTERNAL void MSBDDisplayWinsToIPad(NSString *why);
 MSBD_INTERNAL void MSBDDisplayWinsArea(void);
 MSBD_INTERNAL BOOL MSBDDisplayWinKey(long code, long mods, BOOL down, NSString *typed, NSString *plain);
@@ -152,6 +154,8 @@ MSBD_INTERNAL CGRect MSBExt15OpeningFrame(NSString *bundle, CGRect area, CGSize 
 MSBD_INTERNAL CGRect MSBExt15SnapFrame(NSString *who, CGRect window, unsigned how, const CGRect *others, int n, CGRect area);   // (how: WindowSnap.h's sides, 15 a move)
 MSBD_INTERNAL BOOL MSBExt15NeedsFullScreen(NSString *bundle);                 // StatusBar.x
 MSBD_INTERNAL void MSBExt15ForceQuitBundle(NSString *bundle);                 // MSBDForceQuit.x
+MSBD_INTERNAL int MSBExt15QuitLeaving(NSString *bundle);                      // (its window goes first, then the quit: an open meanwhile waits; the process that is quit)
+MSBD_INTERNAL void MSBExt15QuitGoesOn(NSString *bundle, int asked);
 MSBD_INTERNAL void MSBExt15CloseMenus(void);                                  // MSBDMenuWindow.x
 MSBD_INTERNAL BOOL MSBExt15MenuOpen(void);
 MSBD_INTERNAL void MSBExt15MenuHover(UIWindow *from, CGPoint p);

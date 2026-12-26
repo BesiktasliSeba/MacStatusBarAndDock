@@ -15,7 +15,7 @@ function check(ok, what) { if (!ok) fails++; if (!quiet || !ok) console.log((ok 
 
 const TYPE_DOCUMENT = 6, TYPE_IMAGE = 3;
 function world(opts = {}) {
-  const added = [], removed = [], observers = {}, files = {}, opened = [], notifications = [], pagesAsked = [], gaveBack = [], prefSaves = [], registeredActors = {}, pendingTimers = [];
+  const added = [], removed = [], observers = {}, files = {}, opened = [], notifications = [], pagesAsked = [], gaveBack = [], prefSaves = [], registeredActors = {}, pendingTimers = [], notifyStarts = [];
   let forceGCCalls = 0;
   const jar = opts.jar || [];   // existing cookies: {host, path, name, value, oa}
   const profDir = opts.profDir || fs.mkdtempSync(path.join(os.tmpdir(), "wacookies-"));
@@ -78,6 +78,8 @@ function world(opts = {}) {
     setCharPref(k, v) { userPrefs[k] = String(v); },
     getIntPref(k, d) { return k in userPrefs ? Number(userPrefs[k]) : (k in defaultPrefs ? Number(defaultPrefs[k]) : d); },
     setIntPref(k, v) { userPrefs[k] = Number(v); },
+    getBoolPref(k, d) { return k in userPrefs ? !!userPrefs[k] : (k in defaultPrefs ? !!defaultPrefs[k] : d); },
+    setBoolPref(k, v) { userPrefs[k] = !!v; },
     savePrefFile() { prefSaves.push(Object.assign({}, userPrefs)); },
     prefHasUserValue(k) { return Object.prototype.hasOwnProperty.call(userPrefs, k); },
     clearUserPref(k) { delete userPrefs[k]; },
@@ -122,8 +124,12 @@ function world(opts = {}) {
     } }; } },
     "@mozilla.org/binaryoutputstream;1": { createInstance() { let o; return { setOutputStream(x) { o = x; }, writeByteArray(a) { o.write(Buffer.from(a).toString("latin1")); } }; } },
   };
-  const ChromeUtils = { registerWindowActor(name, spec) { registeredActors[name] = spec; },
-    importESModule() { return { pagesHidden() { pagesAsked.push("hidden"); }, pagesShown() { pagesAsked.push("shown"); }, giveBackFreed() { gaveBack.push(notifications.filter(n => n.data === "heap-minimize").length); } }; } };
+  if (opts.perms) Services.perms = { getAllByTypes: t => opts.perms.filter(p => t.includes(p.type)), removePermission(p) { opts.perms.splice(opts.perms.indexOf(p), 1); } };
+  const ASK_URL = "moz-src:///mobile/shared/components/geckoview/GeckoViewPermission.sys.mjs";   // (as the engine's own list of parts has it)
+  class AskPrompt { asked = 0; async promptPermission() { this.asked++; return { allow: true }; } }
+  const ChromeUtils = { registerWindowActor(name, spec) { if (opts.noActors) throw new Error("no actors in this start"); registeredActors[name] = spec; },
+    importESModule(url) { if (/GeckoViewPermission/.test(url)) return url === ASK_URL ? { GeckoViewPermission: AskPrompt } : (() => { throw new Error("no such module " + url); })();
+      return { EventDispatcher: { instance: "line" }, notifyStart(s, bus) { notifyStarts.push([s === Services, bus]); }, pagesHidden() { pagesAsked.push("hidden"); }, pagesShown() { pagesAsked.push("shown"); }, giveBackFreed() { gaveBack.push(notifications.filter(n => n.data === "heap-minimize").length); } }; } };
   const ctx = opts.sandboxed ? { ChromeUtils: {} } : {
     Services, ChromeUtils,
     Components: { interfaces: Ci, classes, utils: { importGlobalProperties() {}, forceGC() { forceGCCalls++; } } },
@@ -135,7 +141,7 @@ function world(opts = {}) {
   let threw = null;
   try { vm.runInContext(src.split("\n").slice(1).join("\n"), ctx, { filename: "msbd-webapps.cfg" }); } catch (e) { threw = e; }
   return { added, removed, jar, observers, profDir, threw, Ci, Services, siteIcon: ctx.__msbdSiteIcon, phase0: ctx.__msbdPhase0, ctx, opened,
-    defaultPrefs, userPrefs, notifications, pagesAsked, gaveBack, prefSaves, registeredActors, pendingTimers, forceGCCalls: () => forceGCCalls,
+    defaultPrefs, userPrefs, notifications, pagesAsked, gaveBack, prefSaves, registeredActors, pendingTimers, AskPrompt, notifyStarts, forceGCCalls: () => forceGCCalls,
     load(url, type = TYPE_DOCUMENT, oa = {}) {
       const o = observers["http-on-modify-request-before-cookies"];
       if (!o) return;
@@ -384,6 +390,49 @@ function world(opts = {}) {
     check(pages && pages.allFrames === true && !pages.child.events && pages.safeForUntrustedWebProcess === true && wp1.pagesAsked.join() === "hidden,shown",
       "505: every frame can be asked, nothing listens in a page, and the web app's hiding asks (" + wp1.pagesAsked.join() + ")");
   }
+  // ---- 570: Notifications and Badges: nothing in the engine without the switch
+  {
+    const begin = async (said, userPrefs) => { const w = world({ withPrefs: true, userPrefs, env: said === undefined ? {} : { MSBD_WEBAPP_NOTIFY: said } });
+      const early = w.notifyStarts.length + (w.registeredActors.WebAppsNotify ? 1 : 0);
+      w.observers["profile-after-change"].observe(null, "profile-after-change"); w.observers["profile-after-change"].observe(null, "profile-after-change");
+      await new Promise(r => setTimeout(r, 20));
+      return { early, starts: JSON.stringify(w.notifyStarts), actor: w.registeredActors.WebAppsNotify, refused: w.defaultPrefs["permissions.default.desktop-notification"], wrote: Object.keys(w.userPrefs).filter(k => /notif/i.test(k)).length }; };
+    const none = await begin(), empty = await begin(""), on = await begin("1"), off = await begin("0");
+    check([none, empty, off].every(x => !x.actor && x.refused === 2) && on.refused === undefined, "570: the switch off: every website is refused, no actor; on: the engine asks as before");
+    check([none, empty, off].every(x => x.starts === "[]" && x.wrote === 0), "570: the switch off: our module's part is not started, and nothing is written into the settings");
+    check(on.early === 0 && on.starts === '[[true,"line"]]' && on.actor && on.actor.allFrames === false && on.actor.safeForUntrustedWebProcess === true
+      && Object.keys(on.actor.child.events).join() === "DOMWindowCreated" && !on.actor.parent.events, "570: the switch on: once, after the profile is there, for the page itself and not its frames");
+    // a website that asks anyway: the engine gives every request to the app layer, whatever its default says
+    const asks = async (said, userPrefs, types) => { const w = world({ withPrefs: true, userPrefs, env: said === undefined ? {} : { MSBD_WEBAPP_NOTIFY: said } });
+      w.observers["profile-after-change"].observe(null, "profile-after-change"); await new Promise(r => setTimeout(r, 20));
+      const list = { length: types.length, QueryInterface: () => list, queryElementAt: i => ({ type: types[i], QueryInterface() { return this; } }) };
+      const prompt = new w.AskPrompt(), said1 = await prompt.promptPermission({ types: list }); return (said1.allow ? "yes" : "no") + prompt.asked; };
+    const P = "desktop-notification", cleaned = { "msbd.webapps.notificationsOff": true };
+    const refusedAsk = [await asks(undefined, {}, [P]), await asks("", cleaned, [P])], others = [await asks("", {}, ["geolocation"]), await asks("", {}, [P, "geolocation"]), await asks("1", {}, [P])];
+    check(refusedAsk.join() === "no0,no0", "570: the switch off: a website that asks anyway gets no, and nobody is asked, at every start (" + refusedAsk.join() + ")");
+    check(others.join() === "yes1,yes1,yes1", "570: every other question goes on to the app layer, and with the switch on this one too (" + others.join() + ")");
+    // (570b) the engine's list lies on the disk: a yes in it is not heard of at a start, and what an earlier start wrote down says nothing about it
+    // (the web app may have ended between the two, or an older version may have been in between)
+    const listed = async (said, more) => { const perms = [[P, 1], [P, 2], [P, 1], ["geolocation", 1]].map(([type, capability]) => ({ type, capability }));
+      const w = world(Object.assign({ withPrefs: true, perms, env: said === undefined ? {} : { MSBD_WEBAPP_NOTIFY: said } }, more)); w.observers["profile-after-change"].observe(null, "profile-after-change");
+      await new Promise(r => setTimeout(r, 20)); const p = new w.AskPrompt(), l = { length: 1, QueryInterface: () => l, queryElementAt: () => ({ type: P }) }; await p.promptPermission({ types: l });
+      return perms.map(x => x.type[0] + x.capability).join("") + " asked " + p.asked; };
+    const lists = [await listed("0", { userPrefs: cleaned }), await listed("0", {}), await listed("0", { noActors: true })];
+    check(lists.every(x => x === "d2g1 asked 0"), "570b: the switch off: a yes in the engine's list goes at every start, also when our module is not there; the rest of the list stays (" + lists.join("; ") + ")");
+    check(await listed("1", {}) === "d1d2d1g1 asked 1", "570b: the switch on: the start-up script takes nothing from that list");
+    const unsaid = [await listed(undefined, {}), await listed("", {}), await listed(undefined, { noActors: true })];
+    check(unsaid.every(x => x === "d1d2d1g1 asked 0"), "706: our part of the app was not loaded (a full disk, the safe mode): refused for that time, but every yes is there at the next start (" + unsaid.join("; ") + ")");
+    // the app layer writes a yes from its own list back at every page's start
+    const gone = [], w = world({ withPrefs: true, env: { MSBD_WEBAPP_NOTIFY: "0" } }), won = world({ withPrefs: true, env: { MSBD_WEBAPP_NOTIFY: "1" } });
+    check(!world({ withPrefs: true, env: {} }).observers["perm-changed"], "706: ... nor is one taken away as the app layer writes it back");
+    w.Services.perms = { removePermission(p) { gone.push(p.type + p.capability); } };
+    const kept = (type, capability) => { const p = { type, capability, QueryInterface: () => p }; return p; };
+    const hears = w.observers["perm-changed"] || { observe() {} };
+    for (const what of ["added", "changed", "deleted"]) hears.observe(kept("desktop-notification", 1), "perm-changed", what);
+    for (const p of [kept("desktop-notification", 2), kept("geolocation", 1)]) hears.observe(p, "perm-changed", "added");
+    hears.observe(null, "perm-changed", "cleared");
+    check(gone.join() === "desktop-notification1,desktop-notification1" && !won.observers["perm-changed"], "570: the switch off: a yes from the app layer's own list goes as it comes, nothing else does (" + gone.join() + ")");
+  }
   // ---- 505: our module changed under a web app that was already there (an update): Gecko's compiled copy goes, once
   {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wastale-")), mod = path.join(dir, "modules", "WebAppsPacer.sys.mjs");
@@ -608,6 +657,108 @@ function world(opts = {}) {
       check(pacerMod.giveBackFreed() === -1, "505: an engine without its memory reporter: nothing happens");
       child.receiveMessage({ name: told[0] });
       check(told[0] === "WebAppsPages:Rest" && !heard.MozAfterPaint, "505: hidden again: nothing listens in the page any more");
+    }
+    // ---- 570: the badge calls in the page
+    {
+      const { badgeCount, WebAppsNotifyChild, WebAppsNotifyParent, notifyStart, notifyCheck, notifyListener } = pacerMod;
+      const reads = [[undefined, -1], [0, 0], [-0, 0], [3, 3], ["12", 12], [2.9, 2], [-0.4, 0], [null, 0], [true, 1], [-1, null], [NaN, null], ["x", null], [Infinity, null], [2 ** 53, null], [2 ** 53 - 1, 2 ** 53 - 1], [{}, null],
+        [Symbol("a"), null], [5n, null], [{ valueOf() { throw new Error("no"); } }, null]];
+      const bad = reads.filter(([v, want]) => !Object.is(badgeCount(v), want)).map(([v]) => String(v));
+      check(!bad.length, "570: setAppBadge's number is read as the standard says" + (bad.length ? ": " + bad.join() : ""));
+      const said = [], made = {};
+      class Navigator {}
+      const win = { isSecureContext: true, Navigator, Promise, TypeError };
+      globalThis.Cu = { exportFunction(f, to, o) { made[o.defineAs] = f; to[o.defineAs] = f; } };
+      const child = new WebAppsNotifyChild();
+      child.sendAsyncMessage = (n, d) => said.push(n + " " + d.count);
+      Object.defineProperty(child, "contentWindow", { value: win, configurable: true });
+      child.handleEvent({ type: "pageshow" });
+      check(!made.setAppBadge, "570: only a new page gets the calls");
+      child.handleEvent({ type: "DOMWindowCreated" });
+      const nav = new Navigator();
+      const r1 = await nav.setAppBadge(4), r2 = await nav.setAppBadge(), r3 = await nav.clearAppBadge();
+      let refused = null; try { await nav.setAppBadge(-3); } catch (e) { refused = e; }
+      check(r1 === undefined && r2 === undefined && r3 === undefined && said.join("; ") === "WebAppsNotify:Badge 4; WebAppsNotify:Badge -1; WebAppsNotify:Badge 0" && refused instanceof TypeError,
+        "570: setAppBadge(4), setAppBadge(), clearAppBadge() are said; a number that is none is refused (" + said.join("; ") + ")");
+      child.sendAsyncMessage = () => { throw new Error("gone"); };
+      check(await nav.setAppBadge(1) === undefined, "570: a page that is going away: the call still ends");
+      const own = { isSecureContext: true, Navigator: class { setAppBadge() {} }, Promise, TypeError }, plain = { isSecureContext: false, Navigator: class {}, Promise, TypeError };
+      for (const w of [own, plain]) { Object.defineProperty(child, "contentWindow", { value: w, configurable: true }); delete made.setAppBadge; child.handleEvent({ type: "DOMWindowCreated" }); check(!made.setAppBadge, w === own ? "570: an engine with calls of its own keeps them" : "570: a page that is not secure gets none"); }
+      // the parent's side: what the web app's process is told, and what it answers
+      const sent = [], ears = {}, opened = [];
+      const perm = (origin, capability) => { const p = { type: "desktop-notification", capability, principal: { origin, URI: { spec: origin + "/", host: new URL(origin).hostname, hostPort: new URL(origin).host } }, QueryInterface: () => p }; return p; };
+      const changed = (p, what) => { if (ears["perm-changed"]) ears["perm-changed"].observe(p, "perm-changed", what); };
+      let perms = [], answers = {};
+      const Sv = { perms: { EXPIRE_NEVER: 0, getAllByTypes: t => (t.join() === "desktop-notification" ? perms.slice() : []), removePermission(p) { perms = perms.filter(x => x.principal.origin !== p.principal.origin); changed(p, "deleted"); },
+          addFromPrincipal(principal, type, capability, expire) { if (expire !== 0) throw new Error("expires"); const p = { type, capability, principal, QueryInterface: () => p }; perms = perms.filter(x => x.principal.origin !== principal.origin).concat([p]); changed(p, "changed"); } },
+        obs: { addObserver(o, t) { ears[t] = o; } }, wm: { getEnumerator: () => [{ name: "" }, { name: "7", browser: { browsingContext: {} } }] } };
+      const bus = { registerListener(l, names) { ears.names = names; ears.l = l; }, sendRequest(t, d) { sent.push(t + " " + JSON.stringify(d)); },
+        async sendRequestForResult(t, d) { sent.push(t); const a = answers[t]; if (a === undefined) throw new Error("no answer"); return typeof a === "function" ? a(d) : a; } };
+      const state = () => perms.map(p => p.principal.URI.host + ":" + p.capability).sort().join();
+      const settle = () => new Promise(r => setTimeout(r, 10));
+      perms = [perm("https://a.test", 1), perm("https://b.test", 2), perm("https://out.test", 1), perm("https://c.test", 1)];
+      answers = { "MSBDWebApp:Site": d => (d.url.includes("out") ? 2 : d.url.includes("c.test") ? 0 : 1) };
+      const parentEarly = new WebAppsNotifyParent();
+      parentEarly.receiveMessage({ name: "WebAppsNotify:Badge", data: { count: 1 } });
+      check(sent.length === 0, "570: nothing is said before the switch's part has started");
+      notifyStart(Sv, bus);
+      await settle();
+      check(state() === "a.test:1,b.test:1,out.test:2", "570: each website's kept answer follows the web app's one answer (" + state() + ")");
+      check(ears.names.join() === "MSBDWebApp:Tap,GeckoView:ServiceWorkerOpenWindow,GeckoView:ClearData,GeckoView:ClearBaseDomainData" && sent.includes("MSBDWebApp:Ready {}"), "570: it listens, and says so");
+      // the app layer writes an old answer back at a page's start: the web app's one answer stands, and is not asked for without end
+      const back = async (p, what) => { perms = perms.filter(x => x.principal.origin !== p.principal.origin).concat([p]); sent.length = 0; ears["perm-changed"].observe(p, "perm-changed", what); await settle(); return sent.filter(x => x === "MSBDWebApp:Site").length; };
+      globalThis.Ci = { nsIPermission: "p" };
+      const told = [await back(perm("https://out.test", 1), "added"), await back(perm("https://c.test", 1), "added"), await back(perm("https://a.test", 1), "changed")];
+      check(state() === "a.test:1,b.test:1,out.test:2" && told.join() === "2,1,1", "570: an old answer written back is put right, once (" + state() + " " + told.join() + ")");
+      sent.length = 0;
+      const place = { type: "geolocation", capability: 1, QueryInterface: () => place };
+      ears["perm-changed"].observe(place, "perm-changed", "added");
+      ears["perm-changed"].observe(null, "perm-changed", "cleared");
+      await settle();
+      check(!sent.length, "570: another permission is not its matter");
+      answers = {};
+      const before = state();
+      ears["application-foreground"].observe();
+      await settle();
+      check(state() === before, "570: no answer from the web app's process changes nothing");
+      answers = { "MSBDWebApp:Site": 2 };
+      ears["application-foreground"].observe();
+      await settle();
+      check(state() === "a.test:2,b.test:2,out.test:2", "570: in front again: switched off in Settings meanwhile, the pages read it");
+      sent.length = 0;
+      const parent = new WebAppsNotifyParent();
+      Object.defineProperty(parent, "manager", { value: { documentPrincipal: { URI: { spec: "https://a.test/chat" } } }, configurable: true });
+      for (const c of [5, -1, 0, -2, 1.5, "4", null]) parent.receiveMessage({ name: "WebAppsNotify:Badge", data: { count: c, url: "https://bank.test/" } });
+      check(sent.join("; ") === [5, -1, 0].map(c => `MSBDWebApp:Badge {"count":${c},"url":"https://a.test/chat"}`).join("; "), "570: the number with the page's real address; anything else is dropped");
+      Object.defineProperty(parent, "manager", { value: null, configurable: true });
+      parent.receiveMessage({ name: "WebAppsNotify:Badge", data: { count: 5 } });
+      check(sent.length === 3, "570: a page without an address says nothing");
+      // a tap on a notification from an earlier start
+      const clicks = [];
+      let kept = {};
+      globalThis.Ci = { nsINotificationStorage: "s", nsINotificationHandler: "h" };
+      globalThis.Cc = { "@mozilla.org/notificationStorage;1": { getService: () => ({ async getById(o, id) { return kept[o + " " + id]; } }) },
+        "@mozilla.org/notification-handler;1": { getService: () => ({ async respondOnClick(p, id, action, closed) { clicks.push([p.origin, id, action, closed].join("|")); } }) } };
+      perms = [perm("https://a.test:8443", 1), perm("https://b.test", 2)];
+      kept = { "https://a.test:8443 77": {}, "https://b.test 78": {} };
+      for (const [id, site] of [["77", "a.test:8443"], ["77", "a.test"], ["79", "a.test"], ["78", "b.test"], ["77", "x.test"]]) ears.l.onEvent("MSBDWebApp:Tap", { id, site });
+      await settle();
+      check(clicks.join("; ") === "https://a.test:8443|77||true; https://a.test:8443|77||true", "570: a tap goes to the website's service worker, only for a notification it still has and a website that may notify (" + clicks.join("; ") + ")");
+      // clients.openWindow
+      const open = async (inside, url) => { answers = { "MSBDWebApp:Inside": inside }; let got = "none"; ears.l.onEvent("GeckoView:ServiceWorkerOpenWindow", { url }, { onSuccess: v => { got = v; } }); await settle(); return JSON.stringify(got); };
+      check(await open(true, "https://a.test/chat/4") === '{"isOpen":true,"sessionId":"7"}' && await open(false, "https://x.test/") === "null", "570: a service worker's window is the web app's own, and only for its own addresses");
+      answers = {};
+      check(await open(undefined, "https://a.test/") === "null", "570: no answer: no window, and the call ends");
+      // Clear Website Data
+      sent.length = 0;
+      ears.l.onEvent("GeckoView:ClearData", { flags: 2 | 4 });
+      check(perms.length === 2 && !sent.length, "570: only the cache cleared: the answer stays");
+      const both = perms.slice(); ears.l.onEvent("GeckoView:ClearData", { flags: 64 });
+      check(perms.length === 0 && sent.join() === "MSBDWebApp:Cleared {}", "570b: the websites' permissions cleared alone: the same as website data cleared"); perms = both; sent.length = 0;
+      ears.l.onEvent("GeckoView:ClearBaseDomainData", { baseDomain: "a.test", flags: 1 | 16 });
+      check(perms.length === 0 && sent.join() === "MSBDWebApp:Cleared {}", "570: website data cleared: the kept answers go, the web app's process is told");
+      delete globalThis.Cc; delete globalThis.Cu;
+      void notifyCheck; void notifyListener;
     }
   }
 

@@ -287,6 +287,8 @@ MSBD_INTERNAL void MSBDLegCore_DMSMBarsForEnvironment(long long mode) { DMSMBars
 MSBD_INTERNAL NSArray<NSString *> *MSBDLegCore_DMSMWindowKeys(void) { return DMSMWindowKeys(); }
 MSBD_INTERNAL id MSBDLegCore_DMSMWorkingStage(void) { return DMSMWorkingStage(); }
 MSBD_INTERNAL id MSBDLegCore_DMSMIPadStageShown(void) { return DMSMIPadStageShown(); }
+MSBD_INTERNAL id MSBDLegCore_DMSMStageDisplayIdentity(id stage) { return DMSMStageDisplayIdentity(stage); }
+MSBD_INTERNAL BOOL MSBDLegCore_DMSMIsMainIdentity(id identity) { return DMSMIsMainIdentity(identity); }
 MSBD_INTERNAL NSDictionary<NSString *, NSValue *> *MSBDLegCore_DMSMOpenWindowFrames(void) { return DMSMOpenWindowFrames(); }
 MSBD_INTERNAL CGRect MSBDLegCore_DMSMUsableAreaForIdentity(id identity, CGSize *screenOut) { return DMSMUsableAreaForIdentity(identity, screenOut); }
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMApplyLayouts(NSDictionary<NSString *, NSString *> *keyToLayout) { return DMSMApplyLayouts(keyToLayout); }

@@ -20,6 +20,11 @@ static NSString *gPrefsDaemons;
 static int SpringBoardPid(time_t *started) { gLists++; if (started) *started = gSBStarted; return gSBPid; }
 static void CheckMacStatusBarOff(NSString *reason) { gChecks++; [gCheckedPids addObject:@(gSBPid)]; }
 static BOOL DpkgBusy(void) { return gBusy; }
+// (SpringBoard runs with us here: what happens when it does not is test-guardstop's)
+#define MSBD_GATE_STATE ""
+static uint64_t MSBDGateReadState(const char *n) { (void)n; return 2; }
+static BOOL TweakMeantToRun(void) { return YES; }
+static void ApplyEngines(NSString *r) { (void)r; }
 static void StartOverIfPrefsDaemonRestarted(unsigned work) { gStartOverLooks++; }
 static void ELog(NSString *fmt, ...) {}
 static int gConfigLooks;   // (1.9.5.2: SpringBoard's look also decides the configuration, the end of Safe Mode comes with a new SpringBoard)

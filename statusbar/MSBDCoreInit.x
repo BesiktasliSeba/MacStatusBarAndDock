@@ -47,6 +47,7 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 #import "MSBDSystemUtilities.h"
 #import "MSBDDebugTriggers.h"
 #import "MSBDCrashReporter.h"
+__attribute__((visibility("hidden"))) void MSBDWebAppUnloadNoteStart(void);                   // (695: web apps that run on over SpringBoard's end)
 __attribute__((visibility("hidden"))) void MSBDWebAppUnloadNoteFront(NSString *bundleID);   // (1.9.0 Web Apps WA4: MSBDWebAppUnload.m, common/WebAppUnload.h)
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID);   // (1.9.0 Web Apps WA6, 291b: MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppLinksNoteFront(NSString *bundleID);    // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m, common/WebAppLinks.h)
@@ -121,6 +122,8 @@ __attribute__((visibility("hidden"))) void MSBDWebAppHomeInit(void);            
 // left in English and the right in Hebrew -- and each frame and sideways shift is turned into the view's own through these helpers (before 1.3.3
 // the bar looked for the clock in the left half only: with a right-to-left language it took the battery percentage for the clock, or found nothing
 // and kept every new status bar copy invisible for 30 s). Left-to-right languages: each helper hands back its input.
+static unsigned gDMAppsGen = 0;
+MSBD_INTERNAL unsigned MSBDAppsGen(void) { return gDMAppsGen; }   // (MSBDCoreInternal.h)
 static unsigned gDMLocaleGen = 0;   // (+1 whenever the region, language or 12/24-hour setting changes: NSCurrentLocaleDidChangeNotification, %ctor)
 
 
@@ -510,6 +513,9 @@ static NSString *gDMTouchWatchWhy = @"SpringBoard start";
 // The windows' follow-ups once the user is back after the screen was off: Zetsu's windows the lock collapsed into their pills opened again
 // (DMZetsuAfterUnlock), every window's app woken (DMWakeAllStages). Run at most once a second: as the Cover Sheet starts to leave (DMBarCoverLeaving,
 // since 1.7.4), and from the watcher (DMWatchLock: the reported unlock, or the screen-off cue) where that was not seen -- they can meet.
+// (locked again right after an unlock, or dark: what an unlock had put off does not run then, 677 -- the apps of every window were woken in the dark, and
+//  windows opened behind the Lock Screen; the next unlock does it)
+static BOOL DMAwayAgain(void) { return gDMScreenOff || DMLockUp(DMSBManager("SBLockScreenManager")); }
 static void DMBackAfterScreenOff(NSString *why, double zetsuDelay) {
     static CFTimeInterval lastAt = -10;
     gDMOffSinceBack = NO;
@@ -520,8 +526,8 @@ static void DMBackAfterScreenOff(NSString *why, double zetsuDelay) {
     // (zetsuDelay: 0.4 s at the reported unlock -- the Cover Sheet may still be on its way up then --; none once the Cover Sheet is gone: the pills
     //  showed for 0.4 s more after the swipe up, M1 7 Oct)
     if (zetsuDelay <= 0) DMZetsuAfterUnlock();
-    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(zetsuDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMZetsuAfterUnlock(); });
-    for (NSNumber *ms in @[@600, @1600]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms.intValue * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ DMWakeAllStages([NSString stringWithFormat:@"%d ms after %@", ms.intValue, why]); });
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(zetsuDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (DMAwayAgain()) { lastAt = -10; return; } DMZetsuAfterUnlock(); });
+    for (NSNumber *ms in @[@600, @1600]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms.intValue * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ if (DMAwayAgain()) { lastAt = -10; return; } DMWakeAllStages([NSString stringWithFormat:@"%d ms after %@", ms.intValue, why]); });
 }
 static void DMWatchLock(void) {
     static BOOL wasLocked = NO, seenFirst = NO;
@@ -1579,6 +1585,8 @@ static void DMTickBody(void) {
     if (realChanged) DMNoteAppInFront(realBid);   // (only an app in front since SpringBoard started can leave a stale App Switcher card, SwitcherStale.h)
     if (frontChanged) DMNoteAppInFront(bid);
     if (realChanged || frontChanged) DMCSFrontChanged();
+    if (realChanged || frontChanged) MSBDCrashReporterNoteFront();   // (which apps are in view, and since when they run)
+    else MSBDCrashReporterLookAgain();
     DMCSKeyboardTick();   // (Custom Shortcuts: the apps take a shortcut's key only while SpringBoard would run it, a keyboard attached)
     // (the same app going full screen -> window (the green light) or back keeps the front app, but its traffic lights move between the status
     // bar and the window: without a layout here the status bar kept its full-screen lights until the next minute, M1 portrait, 26 Sep)
@@ -1921,7 +1929,40 @@ static void DMStockPendingChanged(void) {
 }
 
 // Stage Manager: what DMStageManagerWatch does once no engine of ours runs (the user's wish, kept while it was held off, comes back).
+#include "SMSwitchOn.h"   // (DMSMConsent: whose yes it was)
+// On only because Stage Manager was the window engine (stageManagerOnForEngine): off again, as the full run and the root helper give it back; it stayed on, with
+// windows nobody had asked for on this bar (692). Only with no app in front: switched off with several windows there, SpringBoard aborted (iPadOS 16.7.7, 4 Oct).
+// Not while Stage Manager is still the picked engine: with this bar the engine works on its own, and the root helper keeps every other one from loading for that
+// pick. Switched off, no app had a window any more (a reader of the whole version, SG-1). The note stays, for another pick or a removal. (Asked as the helper
+// asks: the pick, and that it can run here; a check that failed on this iPadOS lets the default engine load instead.)
+static BOOL DMStockStageManagerPicked(void) {
+    id pick = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("windowEngine"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    return [pick isKindOfClass:[NSString class]] && [pick isEqualToString:@"stagemanager"] && MSBDStageManagerAvailable() && MSBDStageManagerVerdict(NULL, NULL) != 0;
+}
+static void DMStockStageManagerOff(int looks) {
+    if (DMStockStageManagerPicked()) return;
+    CFPropertyListRef mine = CFPreferencesCopyValue(CFSTR("stageManagerOnForEngine"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!mine) return;
+    CFRelease(mine);
+    id sd = DMSwitcherDefaults();
+    SEL set = NSSelectorFromString(@"setChamoisWindowingEnabled:");
+    if (![sd respondsToSelector:set]) return;
+    if (DMFrontApp()) {
+        if (looks > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMStockStageManagerOff(looks - 1); });
+        return;   // (never at the Home Screen in ten minutes: the note stays, the next start looks again)
+    }
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(sd, set, NO);
+    // (off by us, not by the user: a done consent goes back to yes, so Stage Manager as the engine again asks nothing)
+    CFPropertyListRef c = CFPreferencesCopyValue(CFSTR("smConsentOn"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL done = DMSMConsentFrom((__bridge id)c) == DMSMConsentDone;
+    if (c) CFRelease(c);
+    if (done) CFPreferencesSetValue(CFSTR("smConsentOn"), (__bridge CFNumberRef)@(DMSMConsentYes), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("stageManagerOnForEngine"), NULL, MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    DMLog(@"[stock] Stage Manager was on only as the window engine: back off");
+}
 static void DMStockGiveBackStageManager(void) {
+    DMStockStageManagerOff(120);
     CFPropertyListRef saved = CFPreferencesCopyValue(CFSTR("stageManagerUserOn"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (!saved) return;
     CFRelease(saved);
@@ -2059,6 +2100,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
             DMTintSwitchSay(NO);   // (no window's handles of ours: no app looks for its color)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMPointerAnimSync(NO, @"Mac Status Bar is switched off"); });   // (and Pointer Animations)
             MSBDSpotlightPublishOff();   // (nothing of ours in Spotlight either)
+            DMKeysLetGo();
             DMPrewarmBlockOff(@"Mac Status Bar is switched off");   // (and no prewarm refused for a quit set nothing keeps now)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMAerial5GiveBackPrefs(@"Mac Status Bar is switched off"); });
             if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES);   // (1.9.5: no Displays row in Settings)
@@ -2087,14 +2129,14 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         notify_register_dispatch("com.besiktasliseba.macpointer.removing", &removeToken, dispatch_get_main_queue(), ^(int t) { gDMPtrAnimRemoving = YES; DMPointerAnimSync(NO, @"removal"); });
     }
     // (307: a web app's icon offers Delete App and Rename as any app's -- with either status bar style; nothing hooked before Web Apps is used)
-    if (!DMCtorSkip("webapphome")) MSBDWebAppHomeInit();
+    if (!DMCtorSkip("webapphome")) { MSBDWebAppHomeInit(); MSBDWebAppUnloadNoteStart(); }
     // (F64: Save Downloads To -- the choice for the apps, and finished downloads put in their place; Finder's file rules, with either status bar style)
     if (!DMCtorSkip("saveto")) MSBDDownloadPlaceInit();
     // (a window grows out of its icon, not in from the side, after another tweak has reloaded the Home Screen's icons; classes and one notification only)
     if (!DMCtorSkip("iconzoom")) MSBDIconZoomInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
-    if (gStockBar) { MSBDSpotlightPublishOff(); DMTintSwitchSay(NO); if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
+    if (gStockBar) { MSBDSpotlightPublishOff(); DMKeysLetGo(); DMTintSwitchSay(NO); if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
     if (!DMCtorSkip("barsize")) DMBarSizeInit();   // (Menu Bar Size, 1.7.3: iOS's bar at Medium / Large, before SpringBoard makes its first bar; Small: nothing)
     // (the status bar hooks go on the classes SpringBoard's bar uses: 15/16 UIKit's, the same as a plain %init; 17+ SystemStatusUI's, DMSBClass)
     if (!DMCtorSkip("mainhooks")) {
@@ -2205,7 +2247,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     }
 #endif
     gDMShowHandlesSMCardFn = DMShowResizeHandlesForSMCard;
-    if (!DMCtorSkip("loadprefs")) DMLoadPrefs();
+    if (!DMCtorSkip("loadprefs")) { DMLoadPrefs(); MSBDWin_DMWindowingNoteStart(); }
     if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(NO);   // (1.9.5: an external display is there or not, for Settings' Displays row)
     if (!DMCtorSkip("dispprefs")) DMDispInit();   // (1.8.7: the per-display settings' registry and caches, DisplayPrefs.h)
     if (!DMCtorSkip("dispsettings")) DMDispSettingsInit();
@@ -2274,6 +2316,19 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];
         MSBDIdleWakeAll();
         DMLog(@"[clock] region / 12-24 hour setting changed: the clock format is worked out again");
+    }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSSystemTimeZoneDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        gDMLocaleGen++;   // (another time zone: the bar's time and date at once, not with the next minute, 699)
+        for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];
+        MSBDIdleWakeAll();
+        DMLog(@"[clock] another time zone: the bar's time and date are written again");
+    }];
+    // (an app installed, updated or removed: its orientations, whether it needs the full screen and what files it takes were kept until the next respring, and a
+    //  browser installed since had no progress in the Dock, 699. The Dock looks 5 s later, once the app is in its place)
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"SBInstalledApplicationsDidChangeNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        gDMAppsGen++;
+        unsigned gen = gDMAppsGen;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gen == gDMAppsGen) notify_post("com.besiktasliseba.dockmagnification/downloadsSourcesChanged"); });   // (MSBD_DL_SOURCES_NOTIFY)
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
         MSBDIdleWakeAll();

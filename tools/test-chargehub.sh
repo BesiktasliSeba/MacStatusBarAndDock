@@ -49,7 +49,7 @@ check "  ... the self-check skipped when the power is short, after a blip, on an
 check "  ... a pulse of the cut tells SpringBoard first, as the cut's end does (Pulse, PulseOncePowerdAnswers)" \
   bash -c "grep -q 'static BOOL Pulse(NSString \*type) { CutPulseNote(type);' $M && grep -A1 '^static BOOL PulseOncePowerdAnswers' $M | grep -q 'CutPulseNote(type);'"
 check "SpringBoard: outside the cut-end window the same adapter's return goes to MSBDChargeReplugQuiet; the power notes kept while the limit is on" \
-  bash -c "grep -q 'if (gCQCutEndAt <= 0) return CQQuietReplug(what);' $Q && grep -q 'MSBDChargeReplugSeen(&gCQReplug, c, CQAdapterNow(), CFAbsoluteTimeGetCurrent());' $Q && grep -q '\"com.apple.system.powersources\"' $Q"
+  bash -c "grep -q 'if (gCQCutEndAt <= 0) return CQQuietReplug(what);' $Q && grep -q 'MSBDChargeReplugSeen(&gCQReplug, c, CQAdapterNow(), MSBDSteadyNow());' $Q && grep -q '\"com.apple.system.powersources\"' $Q"
 check "the bar: a battery not under the hold's plug takes power changes through MSBDBattPowerTake while the limit is on" \
   bash -c "grep -q 'return DMBattSteadyTakes(battery, state);' $S && grep -q 'MSBDBattPowerTake(&gBattPowerDeb' $S && grep -q 'MSBDBattPowerSteadyOn(word)' $S"
 check "218b: the job takes the battery service's own notes while its cut is up, in the 30 s after it and through the grace (each look's end), three properties read" \

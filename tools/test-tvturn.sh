@@ -50,18 +50,21 @@ mtf "the same on iPadOS 17 and 18" 'return DMTVTurnRoom(o_DMTurnBounds(self, _cm
 mtf "any lying room exchanged, the iPad's own too" '&& MSBDTVRoomLies(t, s.bounds.size.width, s.bounds.size.height, r.size.width, r.size.height)) return' ') return'
 mtf "Display Settings off, the turn stays" 'return gDMDispLayerOn ? MSBDTVTurnOf(' 'return YES ? MSBDTVTurnOf('
 mtf "only the first of iPadOS's two controllers asked (the one for an app's own picture)" 'for (id c in DMTVTurnControllers()) ((void' 'id c = DMTVTurnController(NULL); ((void'
-mtf "the question asked about a picture that did not turn" 'if (then && gDMTurnTry && DMTVTurnController(NULL) && !DMTVTurnTaken())' 'if (0)'
+mtf "the question asked about a picture that did not turn" 'if (then && gDMTurnTry && (!DMTVTurnController(NULL) || !DMTVTurnTaken()))' 'if (0)'
+mtf "the question asked about a display that was unplugged in the dark (691)" '(!DMTVTurnController(NULL) || !DMTVTurnTaken())' '(DMTVTurnController(NULL) && !DMTVTurnTaken())'
 mtf "black once more for a display that stands right" 'if (!then && DMTVTurnTaken()) return;' ''
 mtf "a turn that was not taken deletes the kept one" 'DMTVTurnUnsaid(@"the display did not take it")' '({ gDMTurnAsked = gDMTurnTry; MSBDDispStoreWrite(gDMTurnTry, "disp", MSBD_TV_TURN_KEY, nil, NO, nil); DMTVTurnUnsaid(@"x"); })'
 mtf "a scene made anew shows the desktop half laid out" 'w.alpha = 1; w.hidden = NO; dispatch_after(' 'dispatch_after('
 mtf "laid out while the screen still lies" '(b.width == b.height || (b.height > b.width) == MSBDTVUpright(took)) && ' ''
 mtf "an iPad as large as the TV gets the TV's room" ' || CGSizeEqualToSize(r.size, [UIScreen mainScreen].bounds.size)) return r;' ') return r;'
 mtf "the black window back without its scene" 'black.windowScene ? black : nil' 'black'
+mtf "the question comes over the Lock Screen, at first (681) and again" 'DMKeepCardMayShow()' 'YES'
+mtf "a question that waits for the unlock looks on in the dark" 'if (gDMTurnAsked) MSBDCoreGateTimer(gDMTurnTimer);' ''
 all="real"; for i in "${!N[@]}"; do all="$all m$i"; done
 k=0; for d in $all; do build $d & k=$((k + 1)); [ $((k % 4)) = 0 ] && wait; done; wait   # (four at a time: a compiler takes 60 MB)
 for d in $all; do [ -x "$W/$d/t" ] && run $d & done; wait
 [ -x "$W/real/t" ] || { cat "$W/real/cc"; echo "FAIL  the test did not build"; exit 1; }
-cat "$W/real/out"; [ "$(cat "$W/real/rc")" = 0 ] && [ "$(grep -c '^PASS' "$W/real/out")" = 42 ] || { echo "FAIL  the real code"; bad=1; }
+cat "$W/real/out"; [ "$(cat "$W/real/rc")" = 0 ] && [ "$(grep -c '^PASS' "$W/real/out")" = 46 ] || { echo "FAIL  the real code"; bad=1; }
 for i in "${!N[@]}"; do
   [ -x "$W/m$i/t" ] || { head -5 "$W/m$i/cc"; echo "FAIL  '${N[$i]}' did not build"; bad=1; continue; }
   if grep -q '^FAIL' "$W/m$i/out"; then echo "PASS  made to fail: ${N[$i]} ($(grep -m1 '^FAIL' "$W/m$i/out" | cut -c7-90))"; else echo "FAIL  not noticed: ${N[$i]}"; bad=1; fi

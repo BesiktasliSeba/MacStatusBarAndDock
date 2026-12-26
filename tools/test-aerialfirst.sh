@@ -28,7 +28,7 @@ bad() {   # $1 what, $2 sed
 bad "the lists are emptied before the copy of the settings is written, and taken as they are (1.9.5)" 's/&& now\.count\) toEmpty\[name\] = now;/\&\& now.count) { [@[] writeToFile:[kA5DataDir stringByAppendingPathComponent:name] atomically:YES]; }/; s/^        NSMutableArray \*merged = \[\[NSArray arrayWithContentsOfFile:saved\] \?: @\[\] mutableCopy\];$/        NSMutableArray *merged = [NSMutableArray array];/'
 bad "the kept list is written over, not added to" 's/^        NSMutableArray \*merged = \[\[NSArray arrayWithContentsOfFile:saved\] \?: @\[\] mutableCopy\];$/        NSMutableArray *merged = [NSMutableArray array];/'
 bad "the lists are never emptied" 's/^    for \(NSString \*name in toEmpty\) .*$//'
-bad "the lists are not given back" 's/if \(saved\) \[saved writeToFile:path atomically:YES\];/if (0) {}/'
+bad "the lists are not given back" 's/else if \(!\[saved writeToFile:path atomically:YES\]\) written = NO;/else if (0) {}/'
 echo "($n made-to-fail copies)"
 [ $rc = 0 ] && echo "test-aerialfirst: PASS" || echo "test-aerialfirst: FAIL"
 exit $rc

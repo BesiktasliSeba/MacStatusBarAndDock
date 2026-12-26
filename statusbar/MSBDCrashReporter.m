@@ -53,6 +53,7 @@ static NSSet<NSString *> *gCrashKnownAppNames = nil;
 static NSDictionary<NSString *, NSString *> *gCrashDisplayByBundle = nil;
 static NSDictionary<NSString *, NSString *> *gCrashDisplayByProc = nil;
 static NSSet<NSNumber *> *gCrashActiveFgPids = nil;
+static CFTimeInterval gCrashLookedAt = 0;   // (when that list was made)
 static NSSet<NSString *> *gCrashActiveFgNames = nil;
 static NSMutableDictionary<NSNumber *, NSNumber *> *gCrashKnownRunningStart = nil;
 
@@ -121,6 +122,67 @@ static double DMCrashReadKernelProcAge(int pid) {
     return age >= 0.0 ? age : 0.0;
 }
 
+// An app that ended in view: its report and its card are judged a moment later, when it runs no more (pid and names, with the time; main thread).
+static NSMutableDictionary<id, NSNumber *> *gCrashEndedInView = nil;
+static const double kCrashEndedKeep = 10.0;
+static BOOL DMCrashAppInView(NSString *bid, id ps, NSString *front) {   // (in front, in a window of Aerial or Zetsu, or shown as iPadOS says: Stage Manager, MilkyWay4, Split View, another display)
+    SEL fg = NSSelectorFromString(@"isForeground");
+    return [bid isEqualToString:front] || MSBDStageForBundle(bid) != nil || ([ps respondsToSelector:fg] && ((BOOL (*)(id, SEL))objc_msgSend)(ps, fg));
+}
+static NSArray<NSString *> *DMCrashNamesOf(id app) {   // what a report can call it: its name, its program's, its folder's
+    id info = MSBDCall(app, @"info"), disp = MSBDCall(app, @"displayName"), exec = MSBDCall(info, @"executableURL"), dir = MSBDCall(info, @"bundleURL");
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    if ([disp isKindOfClass:[NSString class]]) [out addObject:disp];
+    if ([exec isKindOfClass:[NSURL class]]) [out addObject:[exec lastPathComponent] ?: @""];
+    if ([dir isKindOfClass:[NSURL class]]) [out addObject:[dir URLByDeletingPathExtension].lastPathComponent ?: @""];
+    [out removeObject:@""];
+    return out;
+}
+static void DMCrashKeepEnded(NSMutableSet<NSNumber *> *pids, NSMutableSet<NSString *> *names) {
+    double now = CACurrentMediaTime();
+    for (id k in gCrashEndedInView.allKeys) {
+        if (now - gCrashEndedInView[k].doubleValue > kCrashEndedKeep) [gCrashEndedInView removeObjectForKey:k];
+        else if ([k isKindOfClass:[NSNumber class]]) [pids addObject:k];
+        else [names addObject:k];
+    }
+}
+// Which apps run, since when, and which are in view, at every change of the app in front and a moment later (its process is new then). Up to 1.9.5.2
+// this was asked at the start and at an app's end only: an app opened later was in no list, and one that iPadOS ended for memory in front had no card.
+static void DMCrashLookAtRunning(void) {
+    id apps = MSBDCall(MSBDSBManager("SBApplicationController"), @"runningApplications");
+    if (![apps isKindOfClass:[NSArray class]]) return;
+    if (!gCrashKnownRunningStart) gCrashKnownRunningStart = [NSMutableDictionary dictionary];
+    NSMutableSet<NSNumber *> *pids = [NSMutableSet set];
+    NSMutableSet<NSString *> *names = [NSMutableSet set], *hidden = (id)MSBDSystemHiddenApps();
+    NSString *front = [MSBDFrontApp() bundleIdentifier];
+    for (id app in apps) {
+        NSString *bid = MSBDCall(app, @"bundleIdentifier");
+        id ps = MSBDCall(app, @"processState");
+        int pid = [ps respondsToSelector:@selector(pid)] ? ((int (*)(id, SEL))objc_msgSend)(ps, @selector(pid)) : 0;
+        if (pid <= 0 || ![bid isKindOfClass:[NSString class]] || [hidden containsObject:bid]) continue;
+        if (!gCrashKnownRunningStart[@(pid)]) gCrashKnownRunningStart[@(pid)] = @(CACurrentMediaTime() - MAX(0.0, DMCrashReadKernelProcAge(pid)));
+        if (DMCrashAppInView(bid, ps, front)) { [pids addObject:@(pid)]; [names addObjectsFromArray:DMCrashNamesOf(app)]; }
+    }
+    DMCrashKeepEnded(pids, names);
+    os_unfair_lock_lock(&gCrashStateLock);
+    gCrashActiveFgPids = [pids copy];
+    gCrashActiveFgNames = [names copy];
+    os_unfair_lock_unlock(&gCrashStateLock);
+    gCrashLookedAt = CACurrentMediaTime();
+}
+// Two apps or more in view: one can be put away while the other stays in front (Split View's line, Slide Over, a window). Nothing else tells of it, and the end
+// iPadOS gave it later, in the background, still got a card (SG-3). Asked at each tick, looked at every 5 s.
+MSBD_INTERNAL void MSBDCrashReporterLookAgain(void) {
+    if (gCrashRepOn && gCrashActiveFgPids.count > 1 && CACurrentMediaTime() - gCrashLookedAt >= 5.0 && !DMCrashRepSkipped()) DMCrashLookAtRunning();
+}
+MSBD_INTERNAL void MSBDCrashReporterNoteFront(void) {
+    if (!gCrashRepOn || DMCrashRepSkipped()) return;
+    static int turn;
+    int mine = ++turn;
+    DMCrashLookAtRunning();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (mine == turn && gCrashRepOn) DMCrashLookAtRunning(); });
+}
+
 static void DMCrashRefreshAppSnapshotOnMain(void) {
     if (![NSThread isMainThread]) return;
     NSMutableSet<NSString *> *bundles = [NSMutableSet set];
@@ -135,7 +197,6 @@ static void DMCrashRefreshAppSnapshotOnMain(void) {
     NSString *frontBid = [MSBDFrontApp() bundleIdentifier];
     id appCtrl = MSBDSBManager("SBApplicationController");
     NSArray *allApps = [MSBDCall(appCtrl, @"allApplications") isKindOfClass:[NSArray class]] ? MSBDCall(appCtrl, @"allApplications") : @[];
-    SEL fgSel = NSSelectorFromString(@"isForeground");
     NSMutableSet<NSNumber *> *livePids = [NSMutableSet set];
     NSSet<NSString *> *hiddenApps = MSBDSystemHiddenApps();
 
@@ -169,14 +230,7 @@ static void DMCrashRefreshAppSnapshotOnMain(void) {
                 double kAge = DMCrashReadKernelProcAge(pid);
                 gCrashKnownRunningStart[@(pid)] = @(kAge >= 0.0 ? (monoNow - kAge) : monoNow);
             }
-            BOOL isVis = [bid isEqualToString:frontBid] || (MSBDStageForBundle(bid) != nil) ||
-                         ([ps respondsToSelector:fgSel] && ((BOOL (*)(id, SEL))objc_msgSend)(ps, fgSel));
-            if (isVis) {
-                [fgPids addObject:@(pid)];
-                if (disp.length) [fgNames addObject:disp];
-                if (execURL.lastPathComponent.length) [fgNames addObject:execURL.lastPathComponent];
-                if (stem.length) [fgNames addObject:stem];
-            }
+            if (DMCrashAppInView(bid, ps, frontBid)) { [fgPids addObject:@(pid)]; [fgNames addObjectsFromArray:DMCrashNamesOf(app)]; }
         }
     }
     if (gCrashKnownRunningStart.count > 128) {
@@ -184,6 +238,7 @@ static void DMCrashRefreshAppSnapshotOnMain(void) {
             if (![livePids containsObject:oldPid]) [gCrashKnownRunningStart removeObjectForKey:oldPid];
         }
     }
+    DMCrashKeepEnded(fgPids, fgNames);
 
     os_unfair_lock_lock(&gCrashStateLock);
     gCrashKnownAppBundles = [bundles copy];
@@ -759,9 +814,13 @@ static void DMCrashReportOpen(MSBDCrashSummary *summary, NSString *ipsPath, NSDa
             if (MSBD_CRASH_NOTICE_CARD) {   // (1.8.9.9, 182: the card; it holds no app inactive)
                 int bs[3]; int n = MSBDCrashNoticeButtons(kMSBDCNFallback, 0, 0, bs);
                 UIWindow *cw = DMCrashNoticeShow(summary.bundleID, summary.headline, MSBDCrashRepSanitize(msg), bs, n, MSBDCrashNoticeDefault(kMSBDCNFallback, 0, 0), NULL,
-                                                 ^(UIWindow *ww, int btn) { if (btn == kMSBDCNCopy) [UIPasteboard generalPasteboard].string = MSBDCrashRepSanitize(msg); });
+                                                 ^(UIWindow *ww, int btn) {
+                    if (gCrashAlertWindow == ww) gCrashAlertWindow = nil;
+                    if (btn == kMSBDCNCopy) [UIPasteboard generalPasteboard].string = MSBDCrashRepSanitize(msg);
+                });
+                gCrashAlertWindow = cw;   // (nothing else holds it: it was gone as soon as it was made)
                 DMLog(@"[crashrep] notice card: fallback (the Report window may not open)");
-                MSBDAlertCloseOnLock(cw, nil);
+                MSBDAlertCloseOnLock(cw, ^{ if (gCrashAlertWindow == cw) gCrashAlertWindow = nil; });
                 return;
             }
             UIWindow *fw = MSBDMakeAlertWindow(UIWindowLevelAlert + 9.0);
@@ -811,6 +870,9 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
     int crashCount = 1;
     BOOL defaultIgnore = NO;
     NSString *rateKey = summary.bundleID.length ? summary.bundleID : (summary.procName ?: @"_app_");
+    // (first: a crash that gets no card counts for no limit, or a few behind the Lock Screen kept the next ones quiet for two minutes after it)
+    BOOL its = (gCrashOpenCard || gCrashOpenAlert) && [gCrashOpenAlertBundle isEqualToString:rateKey];
+    if (!its && (MSBDAlertLockedOrCovered() || MSBDAlertBusy(gCrashAlertWindow))) return;
     MSBDRateDecision dec = [gCrashRateLimiter evaluateBundle:rateKey at:now outCount:&crashCount outDefaultIgnore:&defaultIgnore];
 
     if (dec == MSBDRateSuppressed) return;
@@ -837,8 +899,6 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
         }
         return; // Always suppress opening a second modal inside the 60 s per-app window (even if user already tapped Ignore).
     }
-
-    if (MSBDAlertLockedOrCovered() || MSBDAlertBusy(gCrashAlertWindow)) return;
 
     if (dec == MSBDRateStormSummary) {
         if (MSBD_CRASH_NOTICE_CARD) {   // (1.8.9.9, 182: the card)
@@ -941,6 +1001,7 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
 
 // ---- Directory Scanner & Dormant Vnode Watcher ----
 static const double kCrashNews = 180.0;   // (s: a report older than this gets no card)
+static NSMutableDictionary<NSString *, NSNumber *> *gCrashTries = nil;   // reports still being written: how often each was looked at (the scan's queue only)
 static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:@MSBD_CRASH_LOGS_PATH error:nil];
@@ -960,6 +1021,7 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
 
     BOOL stateDirty = watermark != kept;   // (a mark of a day still to come, put right)
     double newWatermark = watermark;
+    __block BOOL again = NO;
 
     for (NSString *fn in names) {
         if (![fn hasSuffix:@".ips"] && ![fn hasSuffix:@".ips.beta"]) continue;
@@ -969,7 +1031,7 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
         if (startupSpringBoardOnly) {
             if (![fn hasPrefix:@"SpringBoard-"] || (nowEpoch - mtime) > kCrashNews) continue;
         } else {
-            if (mtime + 1.0 < watermark) continue;
+            if (mtime + 1.0 < watermark && !gCrashTries[fn]) continue;
         }
 
         os_unfair_lock_lock(&gCrashStateLock);
@@ -983,12 +1045,22 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
         os_unfair_lock_unlock(&gCrashStateLock);
         if (alreadySeen || (nowEpoch - mtime) > kCrashNews) continue;   // (one written while nobody looked -- Safe Mode, the tweak off -- counts as read: its card came hours later, with the next report of any app)
 
+        void (^notYet)(void) = ^{   // (half a file: it counted as read and its card never came. Not read yet, then; looked at again, five times a second apart)
+            int tries = [gCrashTries[fn] intValue] + 1;
+            if (!gCrashTries) gCrashTries = [NSMutableDictionary dictionary];
+            gCrashTries[fn] = tries > 5 ? nil : @(tries);
+            if (tries > 5) return;
+            os_unfair_lock_lock(&gCrashStateLock);
+            [gCrashSeenFiles removeObject:fn];
+            os_unfair_lock_unlock(&gCrashStateLock);
+            again = YES;
+        };
         int fd = open(full.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
         if (fd < 0) continue;
         uint8_t head[512];
         ssize_t n = read(fd, head, sizeof(head));
         close(fd);
-        if (n <= 0) continue;
+        if (n <= 0) { notYet(); continue; }
 
         NSString *bug = nil, *app = nil;
         BOOL accepted = MSBDCrashHeaderAcceptsBytes(head, (size_t)n, includeDaemons, ^BOOL(NSString *procName, int pid) {
@@ -998,11 +1070,12 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
             }
             return YES;
         }, &bug, &app);
-        if (!accepted) continue;
+        if (!accepted) { if (!bug) notYet(); continue; }   // (no kind of report known: its first line is not whole)
 
         NSData *ipsData = [NSData dataWithContentsOfFile:full];
-        if (!ipsData.length) continue;
         NSDictionary *body = MSBDBlameBodyFromData(ipsData);
+        if (!body) { notYet(); continue; }
+        [gCrashTries removeObjectForKey:fn];
         MSBDCrashSummary *sum = MSBDCrashReporterSummarizeBody(body, DMCrashMapText(), nil);
         if (!sum) continue;
         DMCrashResolveSummaryDisplayName(sum);
@@ -1016,12 +1089,10 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if ([sum.procName isEqualToString:@"SpringBoard"]) {
                 gLatestSpringBoardIPSPath = full;
-                if (startupSpringBoardOnly) {
-                    NSDictionary *guardRec = MSBDCrashRecord();
-                    if (MSBDExplainAction() != 0 && guardRec && ![guardRec[@"shown"] boolValue]) {
-                        // Yield popup to CrashNotice.m; MSBDOpenLatestSpringBoardCrashReport serves its "View Crash Report..." button.
-                        return;
-                    }
+                NSDictionary *guardRec = MSBDCrashRecord();   // (at every look: a report that was written after the start's came up beside the guard's notice, 692)
+                if (MSBDExplainAction() != 0 && guardRec && ![guardRec[@"shown"] boolValue]) {
+                    // Yield popup to CrashNotice.m; MSBDOpenLatestSpringBoardCrashReport serves its "View Crash Report..." button.
+                    return;
                 }
             }
             if (!gCrashJoinTracker) gCrashJoinTracker = [MSBDCrashJoinTracker new];
@@ -1032,6 +1103,7 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
         });
     }
 
+    if (again) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), gCrashRepQueue, ^{ DMCrashScanDirectory(startupSpringBoardOnly); });
     if (stateDirty) {
         NSArray *seenSnapshot = nil;
         os_unfair_lock_lock(&gCrashStateLock);
@@ -1116,7 +1188,8 @@ static void DMCrashEnsureIPC(void) {
     static BOOL startupChecked = NO;
     if (!startupChecked) {
         startupChecked = YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // (after the crash guard's own look at 8 s: before it, nobody knew yet that it would act, and one crash had two alerts, 692)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!gCrashRepOn || DMCrashRepSkipped()) return;
             DMCrashRefreshAppSnapshotOnMain();
             if (!gCrashRepQueue) {
@@ -1164,11 +1237,17 @@ MSBD_INTERNAL void MSBDCrashReporterNoteAppExit(SBApplication *app, NSString *bi
     pe.domain = domain;
     pe.code = code;
     pe.exitTime = now;
-    pe.wasForeground = [[MSBDFrontApp() bundleIdentifier] isEqualToString:bid] || (MSBDStageForBundle(bid) != nil);
     id under = MSBDCall(context, @"underlyingContext");
     id procHandle = MSBDCall(under, @"process");
     if ([procHandle respondsToSelector:@selector(pid)]) {
         pe.pid = ((int (*)(id, SEL))objc_msgSend)(procHandle, @selector(pid));
+    }
+    // in view: by the ways above now, or at the last look (Stage Manager's and MilkyWay4's windows, a half of Split View, a display's: they counted as in the background)
+    pe.wasForeground = DMCrashAppInView(bid, MSBDCall(app, @"processState"), [MSBDFrontApp() bundleIdentifier]) || (pe.pid > 0 && [gCrashActiveFgPids containsObject:@(pe.pid)]);
+    if (pe.wasForeground) {
+        if (!gCrashEndedInView) gCrashEndedInView = [NSMutableDictionary dictionary];
+        if (pe.pid > 0) gCrashEndedInView[@(pe.pid)] = @(now);
+        for (NSString *n in DMCrashNamesOf(app)) gCrashEndedInView[n] = @(now);
     }
 
     NSNumber *knownStart = (pe.pid > 0 && gCrashKnownRunningStart) ? gCrashKnownRunningStart[@(pe.pid)] : nil;

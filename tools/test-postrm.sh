@@ -13,7 +13,7 @@ J="$W/root/var/jb"; M="$W/root/var/mobile"
 left=$(scratch_copy layout/DEBIAN/postrm "$W/root" "$W/postrm") || { echo "FAIL  the postrm copy still names real paths (never run): $left"; exit 1; }
 NOTES="$M/Library/Application Support/MacStatusBarAndDock"   # (a path with a space: kept apart from the word lists below)
 S="$J/var/lib/sshtoggled-engines"; P="$J/var/mobile/Library/Preferences"
-GONE="$S/msb-off-restored $S/msb-off-alert $S/msb-config $S/ssh-state $S/.ssh-state.Ab12Cd $S/eject-answer $S/.eject-answer.Xy34Zw $S/eject-dryrun
+GONE="$S/msb-off-restored $S/msb-off-alert $S/msb-config $S/ready-for $S/ssh-state $S/.ssh-state.Ab12Cd $S/eject-answer $S/.eject-answer.Xy34Zw $S/eject-dryrun
 $S/tailspin.plist $S/sleepguard.plist $J/var/log/msbd-sleepguard.log $J/var/log/msbd-sleepguard.log.old
 $S/storageitems.plist $S/storageitems.plist.123.tmp $S/storageitems-drives.plist $S/storageitems-drives.plist.123.tmp $J/var/log/msbd-storageitems.log $J/var/log/msbd-storageitems.log.old
 $P/MacStatusBarAndDock-CrashGuard.txt $P/MacStatusBarAndDock-RecentlyOn.txt $P/MacStatusBarAndDock-CrashRecord.txt $P/MacStatusBarAndDock-CrashTweakName.txt
@@ -47,6 +47,10 @@ GONE="$GONE $C/DesktopPicture-P.bitmap $C/DesktopPicture-L.bitmap $C/DesktopPict
 # (18: the Mac panel's own layout of tiles goes with the package, iPadOS's own layout stays)
 GONE="$GONE $M/Library/ControlCenter/MacStatusBarAndDock-ControlsIconState.plist $M/Library/ControlCenter/MacStatusBarAndDock-ControlsDesiredIconState.plist"
 KEPT="$KEPT $M/Library/ControlCenter/ControlsIconState.plist $M/Library/ControlCenter/ModuleConfiguration.plist"
+# (708: the windows' and desktops' places, the Performance Check's, the copy of a Desktop Picture out of Photos, the pictures' small ones, the folder of what was asked for)
+for D in "$P" "$M/Library/Preferences"; do for F in windows stagemanager desktops desktops-kept diag; do GONE="$GONE $D/com.besiktasliseba.macstatusbar.$F.plist"; done; done
+GONE="$GONE $P/MacStatusBarAndDock-DesktopPicture-1766660000.jpg $C/TweakCost.plist $J/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar.wallpapers/a/b.jpg $M/Library/Caches/com.besiktasliseba.finder.archive/0123456789abcdef0123456789abcdef/half.txt"
+KEPT="$KEPT $P/com.besiktasliseba.macstatusbar.desktopsx.plist $P/OtherTweak-DesktopPicture-1.jpg $M/Library/Preferences/com.apple.springboard.plist"
 pass=0; fail=0
 ok() { pass=$((pass+1)); echo "ok    $1"; }
 bad() { fail=$((fail+1)); echo "FAIL  $1"; }
@@ -55,6 +59,7 @@ for action in remove purge; do
     [ $rc = 0 ] && ok "$action: exit 0" || bad "$action: exit $rc"
     left=""; for f in $GONE; do [ -e "$f" ] && left="$left ${f#$W/root}"; done
     [ -z "$left" ] && ok "$action: every leftover removed" || bad "$action: still there:$left"
+    [ ! -d "$C" ] && [ ! -d "$C.wallpapers" ] && [ ! -d "$M/Library/Caches/com.besiktasliseba.finder.archive" ] && ok "$action: our folders in Caches removed" || bad "$action: a folder of ours stays in Caches"
     [ ! -d "$S" ] && ok "$action: the helper's empty folder removed" || bad "$action: the helper's folder stays"
     lost=""; for f in $KEPT; do
         case "$f" in *macstatusbaranddock/migrated) [ "$action" = purge ] && continue;; esac

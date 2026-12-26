@@ -668,6 +668,70 @@
       globalThis.__msbdPages = watch;
     } catch (e) {}
   }
+  // (570) The web app's Notifications and Badges switch (its own process says "1" in the environment, appbridge/WebAppNotify.m). Off: every website
+  // reads that notifications are refused, so none asks and none is sent. A yes from before that goes (forgetNotifyYes); the app layer has a list of
+  // its own and writes a yes from there back at every page's start, so that one goes as it comes. Nothing else of this exists in the engine then:
+  // no actor, no listener for a page, no badge call.
+  // Nothing said at all: our part of the app was not loaded (a full disk, the crash guard's safe mode), so the switch may well be on. No website is given
+  // a new yes in that time, and none loses the one it has: it would not come back with the next normal start (706). One that has it may still send, the
+  // engine's own way.
+  const notifySaid = S.env && typeof S.env.get === "function" ? S.env.get("MSBD_WEBAPP_NOTIFY") : "";
+  const notifyOn = notifySaid === "1";
+  const notifyOff = notifySaid === "0";
+  const NOTIFY_PERM = "desktop-notification";
+  let notifyStarted = false;
+  if (!notifyOn) {
+    try { S.prefs.getDefaultBranch("").setIntPref("permissions.default.desktop-notification", 2); } catch (e) {}
+    const none = {
+      observe(p, topic, what) {
+        try {
+          const kept = what === "added" || what === "changed" ? p.QueryInterface(Ci.nsIPermission) : null;
+          if (kept && kept.type === NOTIFY_PERM && kept.capability !== 2) S.perms.removePermission(kept);
+        } catch (e) {}
+      },
+    };
+    try { if (notifyOff) S.obs.addObserver(none, "perm-changed"); globalThis.__msbdNoNotify = none; } catch (e) {}
+  }
+  // That default does not stop a website that asks anyway: the engine hands each request to the app layer, which asks a question of its own (and
+  // says yes by itself when it has an old one). So the request ends where the engine takes it in; every other kind goes its usual way.
+  function refuseNotifyAsks() {
+    try {
+      const at = ChromeUtils.importESModule("moz-src:///mobile/shared/components/geckoview/GeckoViewPermission.sys.mjs").GeckoViewPermission.prototype;
+      const ask = at.promptPermission;
+      if (typeof ask !== "function") return;
+      at.promptPermission = async function (request) {
+        const types = request.types.QueryInterface(Ci.nsIArray);
+        const refused = types.length === 1 && types.queryElementAt(0, Ci.nsIContentPermissionType).type === NOTIFY_PERM;
+        return refused ? { allow: false } : ask.call(this, request);
+      };
+    } catch (e) {}
+  }
+  // The engine keeps its answers on the disk and says nothing of them at a start; a page with a yes there sends without asking. So the list itself is
+  // looked at, at every start: a note that it was done once would be wrong when the web app ends before the note is written, or when an older
+  // version of ours ran in between.
+  function forgetNotifyYes() {
+    try { for (const p of S.perms.getAllByTypes([NOTIFY_PERM])) if (p.capability !== 2) S.perms.removePermission(p); } catch (e) {}
+  }
+  function startNotify() {
+    if (notifyStarted || (notifyOn && !pagesModule)) return;
+    notifyStarted = true;
+    if (!notifyOn) {
+      refuseNotifyAsks();
+      if (!notifyOff) return;
+      forgetNotifyYes();
+      return;
+    }
+    try {
+      ChromeUtils.registerWindowActor("WebAppsNotify", {
+        parent: { esModuleURI: "resource://gre/modules/WebAppsPacer.sys.mjs" },
+        child: { esModuleURI: "resource://gre/modules/WebAppsPacer.sys.mjs", events: { DOMWindowCreated: {} } },
+        allFrames: false,
+        messageManagerGroups: ["browsers"],
+        safeForUntrustedWebProcess: true,
+      });
+      pagesModule().notifyStart(S, ChromeUtils.importESModule("resource://gre/modules/Messaging.sys.mjs").EventDispatcher.instance);
+    } catch (e) {}
+  }
   function reclaimSyncHeapSoon() {
     later(SB_RECLAIM_MS, () => {
       try {
@@ -733,7 +797,7 @@
   setupPhase0Now();
   globalThis.__msbdPhase0 = { seedSafeBrowsingFromShared, publishSafeBrowsingToShared, pacerRegistered: () => pacerRegistered };
   try {
-    S.obs.addObserver({ observe() { dropStaleModules(); setupPhase0Now(); writeNow(); } }, "profile-after-change");
+    S.obs.addObserver({ observe() { dropStaleModules(); setupPhase0Now(); later(0, startNotify); writeNow(); } }, "profile-after-change");
   } catch (e) {}
   writeNow();
 })();

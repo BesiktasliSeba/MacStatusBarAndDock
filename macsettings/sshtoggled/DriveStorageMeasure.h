@@ -53,6 +53,9 @@ static DSFailCool gDSFailCool[MSBD_DS_CACHE_MAX];
 static int gDSFailCount;
 static dispatch_queue_t gDSQueue;
 static BOOL gDSBusy;
+// An eject (main.m EjectRequest): a scan holds folders of the drive open, for up to two minutes, so the eject asked for on the very page that had it
+// scanned failed, "in use" by our own helper. The scan stops for the eject and, where one was cut, is asked for again after it.
+static volatile int gDSHold, gDSCut;
 static volatile int gDSAgain;
 
 static void DSReadRootMtime(const char *dir, int64_t *secOut, int64_t *nsecOut) {
@@ -165,6 +168,7 @@ static NSString *DSDriveNameFor(const MSBDDSDrive *d, const char *scanRoot) {
 static int DSScanCancelCb(void *vctx) {
     DSScanCtx *c = (DSScanCtx *)vctx;
     if (__atomic_load_n(&c->cancel, __ATOMIC_RELAXED)) return 1;
+    if (__atomic_load_n(&gDSHold, __ATOMIC_SEQ_CST)) { __atomic_store_n(&gDSCut, 1, __ATOMIC_SEQ_CST); return 1; }
 #ifdef DS_TEST_STILL_MOUNTED
     return !DS_TEST_STILL_MOUNTED(&c->drive);
 #else
@@ -275,6 +279,19 @@ static void DSDriveWork(NSString *why) {
     }
     free(res);
     free(items);
+}
+static void SIDSDriveRequest(NSString *why);
+static void SIDSEjectBegins(void) { __atomic_store_n(&gDSHold, 1, __ATOMIC_SEQ_CST); }   // (main thread)
+static void SIDSEjectWait(void) {   // (the eject's own queue: until the scan has let go, 5 s at most)
+    dispatch_queue_t q = gDSQueue;
+    if (!q) return;
+    dispatch_semaphore_t idle = dispatch_semaphore_create(0);
+    dispatch_async(q, ^{ dispatch_semaphore_signal(idle); });
+    dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+}
+static void SIDSEjectEnded(void) {   // (main thread)
+    __atomic_store_n(&gDSHold, 0, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&gDSCut, 0, __ATOMIC_SEQ_CST)) SIDSDriveRequest(@"after an eject");
 }
 // The request (Settings' drive page opened): one pass at a time; a request while one runs is done again after it.
 static void SIDSDriveRequest(NSString *why) {

@@ -89,6 +89,8 @@ static id DMSMIdentityOfScreen(UIScreen *s) { return s == gMain ? @"ipad" : (s =
 static NSDictionary *DMSMStageItemsMap(id stage) { return ((TStage *)stage).items; }
 static NSString *DMSMItemKey(id item) { return item; }
 static NSString *DMSMItemBundle(id item) { return DMSMKeyBundle(item); }
+static NSString *gKeepsBar;   // (a window full screen by its attributes that keeps its title bar: it does not cover its display)
+static BOOL DMSMKeepsTitleBar(NSString *k) { return gKeepsBar && [gKeepsBar isEqualToString:k]; }
 static long long DMSMAttrTimeOr(id attrs, long long dflt) { NSNumber *t = ((NSDictionary *)attrs)[@"t"]; return t ? t.longLongValue : dflt; }
 static BOOL DMSMAttrsFullScreen(id attrs) { return [((NSDictionary *)attrs)[@"f"] boolValue]; }
 static id DMSMItemFor(id stage, NSString *key, id *attrsOut) {
@@ -163,7 +165,8 @@ static BOOL DMBarFrontSwitcherOn(UIScreen *screen, long long *env, id *stage) {
 #include "fullkeyin.inc"
 #endif
 #include "newestkeyin.inc"
-static BOOL DMBarFrontTVFills(UIScreen *tv);
+static BOOL DMBarFrontTVFills(UIScreen *tv); static BOOL DMBarFrontTVForeign(UIScreen *tv); static BOOL DMBarFrontTVBeside(NSString *bundle);
+static NSString *gEnded; static BOOL MSBDWin_DMQuitOtherLives(NSString *b) { return ![b isEqualToString:gEnded ?: @""]; }   // (an app that was quit or crashed)
 static NSArray *DMDispScreens(void) { return gTVUp ? @[gMain, gTVScreen] : @[gMain]; }
 #if HAS_BARFRONT
 #include "barfront.inc"
@@ -171,7 +174,7 @@ static NSArray *DMDispScreens(void) { return gTVUp ? @[gMain, gTVScreen] : @[gMa
 #if HAS_TVLIGHT
 #include "tvlight.inc"
 #else   // (before 1.9.5.2)
-static BOOL DMBarFrontTVFills(UIScreen *tv) { (void)tv; return NO; }
+static BOOL DMBarFrontTVFills(UIScreen *tv) { (void)tv; return NO; } static BOOL DMBarFrontTVForeign(UIScreen *tv) { (void)tv; return NO; } static BOOL DMBarFrontTVBeside(NSString *b) { (void)b; return NO; }
 static BOOL DMBarFrontTVLight(UIScreen *tv, NSInteger which) { (void)tv; (void)which; return NO; }
 static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) { (void)bundle; (void)then; return NO; }
 #endif
@@ -295,6 +298,10 @@ int main(void) {
         // Tips full screen on the TV, the iPad in use
         Reset(); ip = St(@"ipad", @{SET: W(10)}); tv = St(@"tv", @{TIPS: F(8)}); gRecent = [NSMutableArray arrayWithObjects:ip, tv, nil]; gIPadShown = ip; gTVShown = tv; gFrontApp = @"com.apple.Preferences";
         ExpectBars(@"Preferences", @"tips+L:" TIPS, @"Tips full screen on the TV, Settings in use: the lights on the TV's bar, acting on Tips' own window (1.8.8: on no bar, audit row 9)");
+        // (a game: full screen by its attributes, in the iPad's shape on the TV with its title bar)
+        gKeepsBar = TIPS;
+        ExpectBars(@"Preferences", @"tips", @"  ... Tips keeps the iPad's shape there, with its title bar: its lights on its window, none in the TV's bar (KT, 25 Dec: both)");
+        gKeepsBar = nil;
         // both full screen
         ip.items[SET] = F(11);
         ExpectBars(@"Preferences+L", @"tips+L:" TIPS, @"both full screen, the iPad in use: each bar its own lights -- the iPad's the active window's, the TV's on Tips");
@@ -338,12 +345,33 @@ int main(void) {
         // ---- two displays, the other engines (their windows are views on the iPad; an app on the TV fills it)
         Reset(); gSM = NO; gEngine = DMEngineMilkyWay; gEngineWindows = YES; gEngineApp = @"com.apple.mobilenotes"; tv = St(@"tv", @{TIPS: F(8)}); gRecent = [NSMutableArray arrayWithObjects:tv, nil]; gTVShown = tv;
         gIPadShown = nil; gIPadEnv = 1; gFrontApp = @"com.apple.tips";
-        ExpectBars(@"mobilenotes", @"tips", @"MilkyWay4: a window of it in front on the iPad, Tips on the TV: the iPad's bar the window's app, the TV's Tips, no lights there");
+        ExpectBars(@"mobilenotes", @"tips+L", @"MilkyWay4: a window of it in front on the iPad, Tips on the TV: the iPad's bar the window's app, the TV's Tips with its lights");
         gEngineWindows = NO; ip = St(@"ipad", @{SET: F(5)}); [gRecent addObject:ip]; gIPadShown = ip; gIPadEnv = 3;
-        ExpectBars(@"Preferences", @"tips", @"  ... SpringBoard's front app Tips, the TV's (no window in front): the iPad's bar its own Settings, no lights on either (they would act on Tips)");
+        ExpectBars(@"Preferences", @"tips+L", @"  ... SpringBoard's front app Tips, the TV's (no window in front): the iPad's bar its own Settings, no lights on it (they would act on Tips)");
         gFrontApp = @"com.apple.Preferences";
-        ExpectBars(@"Preferences+L", @"tips", @"  ... Settings the front app: the iPad's bar with its lights, as 1.8.8; the TV's Tips without");
-        Expect(!DMBarFrontTVLight(gTVScreen, 0) && !gDid.count, @"  ... a tap there is not taken (MilkyWay4 comes after 1.9.5.2's Zetsu part)");
+        ExpectBars(@"Preferences+L", @"tips+L", @"  ... Settings the front app: lights on both bars");
+        for (int e = 0; e < 3; e++) {
+            gEngine = e == 0 ? DMEngineMilkyWay : e == 1 ? DMEngineAerial : DMEngineNone; [gDid removeAllObjects];
+            BOOL took = DMBarFrontTVLight(gTVScreen, 0) && DMBarFrontTVLight(gTVScreen, 1);
+            Expect(took && [gDid isEqualToArray:@[@"quit com.apple.tips", @"empty tv"]], [NSString stringWithFormat:@"  ... %@: red there quits Tips, yellow takes the TV to its empty desktop, not the iPad (%@)", e == 0 ? @"MilkyWay4" : e == 1 ? @"Aerial" : @"no window engine", [gDid componentsJoinedByString:@","]]);
+        }
+        gSM = YES; Expect(!DMBarFrontTVFills(gTVScreen) && !DMBarFrontTVFills(nil), @"  ... with Stage Manager the TV has windows of its own: not this way");
+        {   // (680: windowing off and iPadOS's own Stage Manager, two windows on the TV: yellow or a quit of one took both off it)
+            gSM = NO; gEngine = DMEngineNone; TStage *one = gTVShown; gTVShown = St(@"tv", @{TIPS: W(8), CLOCK: W(7)}); [gDid removeAllObjects];
+            BOOL took = DMBarFrontTVLight(gTVScreen, 1), first = DMBarFrontTVLeaveFirst(@"com.apple.tips", ^(int h) {});
+            Expect(!took && !first && !gDid.count, [NSString stringWithFormat:@"  ... several windows of iPadOS's own Stage Manager there: one of them is not the display, which keeps the others (%@)", gDid]);
+            Expect(DMBarFrontTVForeign(gTVScreen) && DMBarFrontTVBeside(@"com.apple.tips") && !DMBarFrontTVBeside(@"com.apple.Preferences"), @"  ... but none of them is ours: its Window menu and Minimize leave the iPad's windows alone, its quit the iPad's Home (698)");
+            gEnded = @"com.apple.mobiletimer"; [gDid removeAllObjects];
+            BOOL fills = DMBarFrontTVFills(gTVScreen), beside = DMBarFrontTVBeside(@"com.apple.tips"), leaves = DMBarFrontTVLeaveFirst(@"com.apple.tips", ^(int h) {});
+            Expect(fills && !beside && leaves && [gDid isEqualToArray:@[@"empty tv"]], [NSString stringWithFormat:@"  ... the other one was quit before: the last one's quit takes the display to its empty desktop, with its bar and Dock (595: %@)", gDid]);
+            gEnded = nil; [gDMTVLeaving removeAllObjects]; [gDid removeAllObjects]; gTVShown = St(@"tv", @{NOTES_A: W(8), NOTES_B: W(7)});
+            leaves = DMBarFrontTVLeaveFirst(@"com.apple.mobilenotes", ^(int h) {});
+            Expect(!DMBarFrontTVFills(gTVScreen) && leaves && [gDid isEqualToArray:@[@"empty tv"]], [NSString stringWithFormat:@"  ... two windows of one app: its quit empties the display first (%@)", gDid]);
+            [gDMTVLeaving removeAllObjects];
+            gTVShown = one; Expect(DMBarFrontTVFills(gTVScreen) && DMBarFrontTVForeign(gTVScreen) && !DMBarFrontTVBeside(@"com.apple.tips"), @"  ... one window there: it is");
+            gSM = YES; Expect(!DMBarFrontTVForeign(gTVScreen) && !DMBarFrontTVForeign(nil) && !DMBarFrontTVBeside(@"com.apple.tips"), @"  ... with our Stage Manager they are ours"); gSM = NO;
+        }
+        gSM = NO; Expect(!DMBarFrontTVFills(nil), @"  ... the iPad alone: not this way");
         // ---- Zetsu (1.9.5.2): the app that fills an extended display has lights on its bar, and they act on it wherever the user works
         Reset(); gSM = NO; gEngine = DMEngineZetsu; tv = St(@"tv", @{TIPS: F(8)}); ip = St(@"ipad", @{SET: F(5)}); gRecent = [NSMutableArray arrayWithObjects:tv, ip, nil];
         gTVShown = tv; gIPadShown = ip; gFrontApp = @"com.apple.Preferences";
@@ -382,8 +410,13 @@ int main(void) {
         [how setString:@""];
         gEmptyLate = gBusy = YES; took = DMBarFrontTVLeaveFirst(tips, then); run(0.3); early = [how copy]; off(); gBusy = NO; run(0.3); gEmptyTaken = YES; gEmptyLate = NO;
         Expect(took && !early.length && [how isEqualToString:@"L"], [NSString stringWithFormat:@"  ... taken, but still to come after the transition that runs: waited for too (before '%@', after '%@')", early, how]);
-        on(); [how setString:@""]; [gDid removeAllObjects]; gEngine = DMEngineMilkyWay; took = DMBarFrontTVLeaveFirst(tips, then); gEngine = DMEngineZetsu;
-        Expect(!took && !gDid.count, @"  ... another engine: as before");
+        for (int e = 0; e < 3; e++) {
+            on(); [how setString:@""]; [gDid removeAllObjects]; gEngine = e == 0 ? DMEngineMilkyWay : e == 1 ? DMEngineAerial : DMEngineNone;
+            took = DMBarFrontTVLeaveFirst(tips, then); early = [how copy]; run(0.15); off(); run(0.3);
+            Expect(took && !early.length && [how isEqualToString:@"L"] && [gDid isEqualToArray:@[@"empty tv"]], [NSString stringWithFormat:@"  ... %@: the same, off the TV first ('%@')", e == 0 ? @"MilkyWay4" : e == 1 ? @"Aerial" : @"no window engine", how]);
+        }
+        gSM = YES; on(); [how setString:@""]; [gDid removeAllObjects]; took = DMBarFrontTVLeaveFirst(tips, then); gSM = NO; gEngine = DMEngineZetsu;
+        Expect(!took && !gDid.count, @"  ... Stage Manager: its own way, as before");
         took = DMBarFrontTVLeaveFirst(tips, then); gBusy = YES; run(0.2); off(); run(0.3); on(); run(0.3); early = [how copy]; gBusy = NO; run(0.3);
         Expect(took && !early.length && [how isEqualToString:@"B"], [NSString stringWithFormat:@"  ... opened there again on its way off: that open came last, not quit (before '%@', after '%@')", early, how]);
         {   // (two quits, one right after the other: the first app is off, the transition still runs, the second fills the TV; counted in steps, not in

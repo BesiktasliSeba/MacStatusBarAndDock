@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # test-slimassets.py <old.car> <new.car> <names left out, one a line> -- the new catalog read with a reader of its own (nothing of slim-assets.py):
 # its blocks, its trees (each leaf's copies of its keys too: readers look a picture up in those), the names gone, and every record that stays the
-# old one's, or its SVG stored plain = what the system's own decoder makes of the old one's. Prints one line per problem; exit 1 with any.
+# old one's, or its SVG stored plain = what the system's own decoder makes of the old one's. (1.9.5.3) A picture at 3x that is there at 2x too is
+# gone, with the sheets only those were cut out of; a name's bitmap key says the scales it has. Prints one line per problem; exit 1 with any.
 import collections, ctypes, struct, sys
 
 def car(path):
@@ -52,12 +53,12 @@ def car(path):
     h = blk(names["CARHEADER"])
     if struct.unpack_from("<I", h, 16)[0] != len(trees["RENDITIONS"]):
         bad.append("the catalog's header says %d renditions, there are %d" % (struct.unpack_from("<I", h, 16)[0], len(trees["RENDITIONS"])))
-    k = blk(names["KEYFORMAT"]); at = struct.unpack_from("<%dI" % struct.unpack_from("<I", k, 8)[0], k, 12).index(17)
+    k = blk(names["KEYFORMAT"]); parts = struct.unpack_from("<%dI" % struct.unpack_from("<I", k, 8)[0], k, 12); at = parts.index(17)
     ids = {}
     for key, v in trees["FACETKEYS"]:
         ids[key.decode()] = dict(struct.unpack_from("<HH", v, 6 + 4 * j) for j in range(struct.unpack_from("<H", v, 4)[0]))[17]
     others = {n: blk(b) for n, b in names.items() if blk(b)[:4] != b"tree" and n != "CARHEADER"}
-    return bad, trees, ids, at, others, h[:16] + h[20:]
+    return bad, trees, ids, parts, others, h[:16] + h[20:]
 
 def system_decoder():
     try:
@@ -76,17 +77,39 @@ def payload(csi):
     return at, struct.unpack_from("<4sII", csi, at), csi[at + 12:]
 
 old, new, out = sys.argv[1], sys.argv[2], set(open(sys.argv[3]).read().split())
-b0, t0, id0, at, o0, h0 = car(old)
+b0, t0, id0, parts, o0, h0 = car(old)
 b1, t1, id1, _, o1, h1 = car(new)
+at, sc = parts.index(17), parts.index(12)
 bad = ["(the old catalog) " + x for x in b0] + b1
 if set(id1) != set(id0) - out or not out <= set(id0) or any(id1[n] != id0[n] for n in id1):
     bad.append("the names are not the old ones without the list")
 gone = {id0[n] for n in out if n in id0}
 if o0 != o1 or h0 != h1 or t0["APPEARANCEKEYS"] != t1["APPEARANCEKEYS"]:
     bad.append("something besides the names and the symbols changed")
-if [r for r in t0["BITMAPKEYS"] if r[0] not in gone] != t1["BITMAPKEYS"]:
+key = lambda k: struct.unpack_from("<%dH" % len(parts), k)
+masks = collections.Counter()   # (which scales each name has now, from the records themselves)
+for k, _ in t1["RENDITIONS"]:
+    masks[key(k)[at]] |= 1 << key(k)[sc]
+w = 16 + 4 * sc
+if [(k, v[:w] + v[w + 4:]) for k, v in t0["BITMAPKEYS"] if k not in gone] != [(k, v[:w] + v[w + 4:]) for k, v in t1["BITMAPKEYS"]]:
     bad.append("the bitmap keys are not the old ones without the list's")
-keep = [r for r in t0["RENDITIONS"] if struct.unpack_from("<H", r[0], 2 * at)[0] not in gone]
+if any(struct.unpack_from("<I", v, w)[0] != masks[k] for k, v in t1["BITMAPKEYS"]):
+    bad.append("a bitmap key does not say the scales its name has")
+KIND = lambda v: {1003: "cut", 1004: "sheet"}.get(struct.unpack_from("<H", v, 36)[0], "other")
+stay = [(key(k), KIND(v), k, v) for k, v in t0["RENDITIONS"] if key(k)[at] not in gone]
+cuts = {k for k, kind, _, _ in stay if kind == "cut"}
+double = lambda k: k[:sc] + (2,) + k[sc + 1:]
+stay = [x for x in stay if x[1] != "cut" or x[0][sc] != 3 or double(x[0]) not in cuts]
+def sheet_of(v):   # (the sheet a picture is cut out of: the last list in its link record, pairs of part and value up to a pair of zeros)
+    p = v.index(b"KLNI", 184) + 30; d = {}
+    while v[p:p + 4] != bytes(4):
+        a, x = struct.unpack_from("<HH", v, p); d[a] = x; p += 4
+    return tuple(d.get(a, 0) for a in parts)
+used = {sheet_of(v) for _, kind, _, v in stay if kind == "cut"}
+stay = [x for x in stay if x[1] != "sheet" or x[0] in used]
+if not used or not used <= {x[0] for x in stay if x[1] == "sheet"} or {x[0][sc] for x in stay if x[1] != "other"} != {1, 2}:
+    bad.append("(the old catalog) its pictures and sheets are not as this test reads them")
+keep = [(k, v) for _, _, k, v in stay]
 dec, plain, packed, wrong = system_decoder(), 0, 0, collections.Counter()
 if [k for k, _ in keep] != [k for k, _ in t1["RENDITIONS"]]:
     bad.append("the pictures that stay are not the old ones in their order")

@@ -472,6 +472,7 @@ static BOOL DropPurgeMarker(NSString *engineDir) {
 // Our own files put into an engine folder: our GeckoView (the app layer's), the pref files and the start-up script (291b: reject-only
 // cookie rules, webapps/cookies). Pairs: the share's name, the place in the engine folder (WebEngine.h MSBDWebEngineOurFiles).
 // Each is a new file (unlink, then copy): a running web app keeps the one it has open. The purge marker out (260h).
+static BOOL Flushed(NSString *p);   // (below)
 static BOOL PutOurFiles(NSString *engineDir) {
     NSString *share = R(@kMSBDWebAppsShare);
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -483,7 +484,7 @@ static BOOL PutOurFiles(NSString *engineDir) {
         RemoveTree(tmp);
         if (![fm copyItemAtPath:[share stringByAppendingPathComponent:pair[0]] toPath:tmp error:nil]) { RemoveTree(tmp); return NO; }
         chmod(tmp.fileSystemRepresentation, [pair[0] isEqual:@"GeckoView"] ? 0755 : 0644);
-        if (rename(tmp.fileSystemRepresentation, to.fileSystemRepresentation) != 0) { RemoveTree(tmp); return NO; }
+        if (!Flushed(tmp) || rename(tmp.fileSystemRepresentation, to.fileSystemRepresentation) != 0) { RemoveTree(tmp); return NO; }   // (on the disk before it takes the name: a restart right after left it empty, 656)
     }
     return DropPurgeMarker(engineDir);
 }
@@ -773,8 +774,8 @@ static BOOL GetOwnEngine(NSString **why) {
         return NO;
     }
     if (!PutOurFiles(StagingDir())) { RemoveTree(StagingDir()); if (why) *why = @"The web app files of MacStatusBar&Dock are missing. Reinstall it."; return NO; }
-    int fd = open([StagingDir() stringByAppendingPathComponent:@".complete"].fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd >= 0) close(fd);
+    // (the mark that all of it is there; without it the engine did not count, and 111 MB were fetched again, 656)
+    if (!WriteFileAtomic([StagingDir() stringByAppendingPathComponent:@".complete"], [@"own" dataUsingEncoding:NSUTF8StringEncoding], 0644)) { RemoveTree(StagingDir()); if (why) *why = @"The web engine can't be set up: there is no room for it."; return NO; }
     RemoveTree(OwnDir());
     if (rename(StagingDir().fileSystemRepresentation, OwnDir().fileSystemRepresentation) != 0) { RemoveTree(StagingDir()); if (why) *why = @"The web engine's folder can't be made."; return NO; }
     unlink(PartialPath().fileSystemRepresentation);
@@ -974,7 +975,8 @@ static void ChownTree(NSString *p) {
 #endif
 }
 // The bundle of a web app at `dest` (a new folder): the template copied, its executables named after the id, Info.plists written, the icons
-// drawn (or `iconsFrom`: an older copy's), Frameworks linked to `engineLogical`, the three executables signed. YES or *why (dest removed).
+// drawn (or `iconsFrom`: an older copy's; its Notifications and Badges switch goes with them, 570), Frameworks linked to `engineLogical`, the
+// three executables signed. YES or *why (dest removed).
 static BOOL BuildBundle(NSString *dest, NSString *appID, NSString *name, NSString *startURL, NSArray *scope, NSDictionary *settings, NSString *engineLogical, NSString *iconsFrom, NSString **why) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *tpl = R(@kMSBDWebAppsShare "/Template.app");
@@ -1002,7 +1004,11 @@ static BOOL BuildBundle(NSString *dest, NSString *appID, NSString *name, NSStrin
     NSDictionary *siteMode = MSBDWebAppSiteModeFor(entryish);
     if (!siteMode) WA_FAIL(@"the web app can't be written");
     info[@kMSBDWebAppSiteModeKey] = siteMode;
-    info[@"MSBDWebApp"] = @{ @"template": TemplateStamp() };
+    // (570) iPadOS takes an app from here for one of its own, and those can notify only with this key: without it a user's Allow is kept nowhere
+    // and is asked for again at every notification. In every web app, whatever its switch says: a running one is never registered again.
+    info[@"SBAppUsesLocalNotifications"] = @YES;
+    BOOL notifies = iconsFrom && MSBDWebAppInfoNotifies([NSDictionary dictionaryWithContentsOfFile:[iconsFrom stringByAppendingPathComponent:@"Info.plist"]]);
+    info[@kMSBDWebAppOwnKey] = MSBDWebAppOwnSetting(@{ @"template": TemplateStamp() }, notifies);
     hinfo[@"CFBundleIdentifier"] = MSBDWebAppHelperID(appID); hinfo[@"CFBundleExecutable"] = hexe;
     hinfo[@"CFBundleName"] = [name stringByAppendingString:@" Helper"]; hinfo[@"CFBundleDisplayName"] = [name stringByAppendingString:@" Helper"];
     NSData *d1 = [NSPropertyListSerialization dataWithPropertyList:info format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
@@ -1208,7 +1214,7 @@ static void FrontBoardForget(NSArray<NSString *> *ids) {
 }
 
 // ---- the verbs ---------------------------------------------------------------------------------------------------------------------------------
-static NSString *Add(NSString *url, NSString *name) {
+static NSString *AddOne(NSString *url, NSString *name, BOOL *came) {   // (came: the engine is here, whole)
     NSString *w = nil;
     if (!MSBD_WEBAPPS_SHIPPED) return @"error: Web Apps isn't part of this version.";
     if (!MSBDWebAppNameValid(name)) return @"error: Type a name for the web app.";
@@ -1219,9 +1225,12 @@ static NSString *Add(NSString *url, NSString *name) {
     NSDictionary *rec = RecordRead(&w);
     if (!rec) return [NSString stringWithFormat:@"error: The list of web apps can't be read (%@).", w];
     if ([rec[@"apps"] count] >= kMSBDWebAppRecordMaxApps) return @"error: There are as many web apps as this version allows.";
+    // (asked for before the engine is fetched: 111 MB came first, and then the app could not be signed, 708)
+    if (access(R(@kWALdid).fileSystemRepresentation, X_OK) != 0) return @"error: Web apps are signed with the package ldid. Install it in your package manager, then add the web app again.";
     NSString *source = nil;
     NSString *engine = EnsureEngine(YES, &source, &w);
     if (!engine) return [@"error: " stringByAppendingString:w ?: @"The web engine can't be set up."];
+    *came = YES;
     NSString *appID = MSBDWebAppRecordNewID(rec);
     if (!appID) return @"error: A new web app id can't be made.";
     NSString *logicalPath = MSBDWebAppPathForID(appID), *physical = R(logicalPath);
@@ -1234,11 +1243,23 @@ static NSString *Add(NSString *url, NSString *name) {
                              @"created": @(floor([[NSDate date] timeIntervalSince1970])) };
     NSDictionary *rec2 = MSBDWebAppRecordAdding(rec, entry, &w);
     if (!rec2 || !RecordWrite(rec2, &w)) { RemoveTree(tmp); return [NSString stringWithFormat:@"error: The list of web apps can't be written (%@).", w]; }
-    if (rename(tmp.fileSystemRepresentation, physical.fileSystemRepresentation) != 0) { RemoveTree(tmp); return @"error: The web app can't be put in place."; }
+    if (rename(tmp.fileSystemRepresentation, physical.fileSystemRepresentation) != 0) {
+        RemoveTree(tmp);
+        if (!RecordWrite(rec, NULL)) WLog(@"%@: not put in place, and the list still names it (the next look takes it out)", appID);   // (the list as it was: Settings showed a web app that is not there, 656)
+        return @"error: The web app can't be put in place.";
+    }
     int rc = UICache(@"-p", physical);
     if (rc != 0) { WLog(@"%@: uicache -p rc %d", appID, rc); return [NSString stringWithFormat:@"error: The web app was made but not added to the Home Screen (uicache %d). Open Settings > Web Apps again to retry.", rc]; }
     WLog(@"%@: added \"%@\" for %@%@ (engine %@)", appID, name, start, up ? @" (upgraded to https)" : @"", source);
     return [NSString stringWithFormat:@"ok %@", appID];
+}
+// The first web app failed after its engine had come: the engine goes again. It stayed, 294 MB, with no web app whose removal takes it along, 708.
+static NSString *Add(NSString *url, NSString *name) {
+    BOOL came = NO;   // (a fetch that broke off keeps its part: the next try goes on from there)
+    NSString *said = AddOne(url, name, &came);
+    NSDictionary *rec = came && [said hasPrefix:@"error"] ? RecordRead(NULL) : nil;
+    if (rec && ![rec[@"apps"] count]) { WLog(@"the first web app was not made: its engine goes again"); RemoveEngine(); }
+    return said;
 }
 
 static NSString *RemoveOne(NSDictionary *rec, NSString *appID, NSDictionary **recOut, BOOL alsoEngine) {
@@ -1362,7 +1383,7 @@ static NSString *Reconcile(BOOL registerApps, BOOL getEngine) {
 }
 
 static BOOL IsThisTemplate(NSDictionary *e, NSString *stamp) {
-    return [[NSDictionary dictionaryWithContentsOfFile:[R(e[@"path"]) stringByAppendingPathComponent:@"Info.plist"]][@"MSBDWebApp"][@"template"] isEqual:stamp];
+    return [[NSDictionary dictionaryWithContentsOfFile:[R(e[@"path"]) stringByAppendingPathComponent:@"Info.plist"]][@kMSBDWebAppOwnKey][@"template"] isEqual:stamp];
 }
 // Each web app whose template stamp differs from the package's is rebuilt from its template (id, name, address, icon and data kept), put in place
 // of the old one, registered again. nil: none is left; else the answer that says which one is, and why (the first one's reason).
@@ -1406,7 +1427,7 @@ static NSString *Refresh(void) {
 // WA4: one app's Keep Running (on | off) or Block Trackers (standard | strict | off). The record first, then the app's Info.plist (its SiteMode
 // dictionary, which the app reads at its start) and its executable signed again, as BuildBundle signs it, on a copy put in place by a rename: a
 // running app keeps its old files (never overwritten in place) and reads the new value at its next start. Any failure puts the record and the
-// Info.plist back as they were.
+// Info.plist back as they were. 570: Notifications and Badges (on | off) is the bundle's own (MSBDWebAppInfoNotifies): the record is not written.
 static NSString *Set(NSString *appID, NSString *key, NSString *value) {
     if (!MSBD_WEBAPPS_SHIPPED) return @"error: Web Apps isn't part of this version.";
     if (!MSBDWebAppSettingValid(key, value)) return @"error: That isn't a web app setting.";
@@ -1415,7 +1436,8 @@ static NSString *Set(NSString *appID, NSString *key, NSString *value) {
     if (!rec) return [NSString stringWithFormat:@"error: The list of web apps can't be read (%@).", w];
     NSDictionary *e = MSBDWebAppEntryForID(rec, appID);
     if (!e) return @"error: That web app isn't on this iPad any more.";
-    NSDictionary *rec2 = MSBDWebAppRecordSetting(rec, appID, key, value, &w);
+    BOOL own = [key isEqualToString:@kMSBDWebAppNotifyKey];
+    NSDictionary *rec2 = own ? rec : MSBDWebAppRecordSetting(rec, appID, key, value, &w);
     if (!rec2) return [@"error: " stringByAppendingString:w ?: @"The setting can't be changed."];
     if (!MSBDWebAppBundleIsReal(RC(kMSBDWebAppsFolder), appID, &w)) return @"error: The web app isn't in its place. Open Settings > Web Apps again.";
     NSString *physical = R(e[@"path"]), *infoPath = [physical stringByAppendingPathComponent:@"Info.plist"];
@@ -1425,9 +1447,11 @@ static NSString *Set(NSString *appID, NSString *key, NSString *value) {
     NSString *exeName = ExecName(appID);
     if (!info || ![info[@"CFBundleExecutable"] isEqual:exeName] || ![info[@"CFBundleIdentifier"] isEqual:appID]) return @"error: The web app is damaged. Delete it and add it again.";
     NSDictionary *siteMode = MSBDWebAppSiteModeFor(MSBDWebAppEntryForID(rec2, appID));
-    if ([rec2 isEqual:rec] && [info[@kMSBDWebAppSiteModeKey] isEqual:siteMode]) return @"ok";
-    if (!RecordWrite(rec2, &w)) return [NSString stringWithFormat:@"error: The list of web apps can't be written (%@).", w];
+    BOOL notifies = own ? [value isEqualToString:@"on"] : MSBDWebAppInfoNotifies(info);
+    if ([rec2 isEqual:rec] && [info[@kMSBDWebAppSiteModeKey] isEqual:siteMode] && notifies == MSBDWebAppInfoNotifies(info)) return @"ok";
+    if (!own && !RecordWrite(rec2, &w)) return [NSString stringWithFormat:@"error: The list of web apps can't be written (%@).", w];
     info[@kMSBDWebAppSiteModeKey] = siteMode;
+    if (own) info[@kMSBDWebAppOwnKey] = MSBDWebAppOwnSetting(info[@kMSBDWebAppOwnKey], notifies);
     NSData *d = [NSPropertyListSerialization dataWithPropertyList:info format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     NSString *exe = [physical stringByAppendingPathComponent:exeName], *tmp = [exe stringByAppendingString:@".new"];
     NSDictionary *ea = EntitlementsFor(@"ents-app.plist", appID);
@@ -1445,7 +1469,7 @@ static NSString *Set(NSString *appID, NSString *key, NSString *value) {
         unlink(tmp.fileSystemRepresentation);
         if (oldInfo) WriteFileAtomic(infoPath, oldInfo, 0644);
         NSString *w2 = nil;
-        RecordWrite(rec, &w2);
+        if (!own) RecordWrite(rec, &w2);
         WLog(@"%@: %@ %@ failed (%@)", appID, key, value, w ?: @"the app's files can't be written");
         return [NSString stringWithFormat:@"error: The setting can't be changed (%@).", w ?: @"the web app's files can't be written"];
     }
@@ -1746,7 +1770,8 @@ static int Sizes(int lk) {
     NSMutableArray *apps = [NSMutableArray array];
     NSMutableSet<NSString *> *idents = [NSMutableSet set];
     for (NSDictionary *e in rec[@"apps"] ?: @[]) { [idents addObject:e[@"id"]]; [idents addObject:MSBDWebAppHelperID(e[@"id"])]; }
-    NSString *base = R(@"/var/mobile/Containers/Data");
+    NSString *base = RealDirBeneath(R(kWAMobile), @"Containers/Data");   // (no link followed on the way there either, as ContainersFor; nil: none is measured)
+    if (!base) [idents removeAllObjects];
     NSDictionary *dataC = idents.count ? MSBDWAContainers(base, @"Application", idents) : @{}, *pluginC = idents.count ? MSBDWAContainers(base, @"PluginKitPlugin", idents) : @{};
     for (NSDictionary *e in rec[@"apps"] ?: @[]) @autoreleasepool { [apps addObject:MSBDWAAppSizes(e[@"id"], R(e[@"path"]), dataC, pluginC)]; }
     MSBDWASize eng = MSBDWATreeBytes(RC(kMSBDWebEngineRoot), kMSBDWATreeBundle, nil);
@@ -1760,7 +1785,8 @@ static int Sizes(int lk) {
 
 // The package's removal (prerm's uninstall-all) does not wait out a first add's download, which may hold the lock up to its 3600 s: after 10 s
 // it ends the run that holds it -- only when the engine's state says that run is downloading, names its pid, and that pid is this very tool
-// (the same executable) -- and goes on (review 282 W12: Sileo seemed to hang). Any other holder (a refresh, an unpack) is waited for as before.
+// (the same executable) -- and goes on (review 282 W12: Sileo seemed to hang). An update's refresh the same (692: it stood at "Configuring" as long; the
+// engine this package wants is fetched again after the start, reconcile-start). Any other holder (a refresh, an unpack) is waited for as before.
 static void TakeLockForRemoval(int lk) {
     for (int i = 0; i < 50; i++) { if (flock(lk, LOCK_EX | LOCK_NB) == 0) { flock(lk, LOCK_UN); return; } usleep(200000); }
     NSDictionary *s = StateRead();
@@ -1768,10 +1794,10 @@ static void TakeLockForRemoval(int lk) {
     char mine[PATH_MAX * 4] = {0}, its[PATH_MAX * 4] = {0};
     if (MSBDWebEnginePhaseFrom(s[@"phase"]) != MSBDWebEngineDownloading || pid <= 1 || pid == getpid()
         || proc_pidpath(getpid(), mine, sizeof mine) <= 0 || proc_pidpath(pid, its, sizeof its) <= 0 || strcmp(mine, its) != 0) {
-        WLog(@"uninstall: the tool's lock is held (not by a download): waiting");
+        WLog(@"removal or update: the tool's lock is held (not by a download): waiting");
         return;
     }
-    WLog(@"uninstall: the web engine's download (pid %d) holds the lock: ended", (int)pid);
+    WLog(@"removal or update: the web engine's download (pid %d) holds the lock: ended", (int)pid);
     kill(pid, SIGTERM);
     for (int i = 0; i < 30; i++) { if (flock(lk, LOCK_EX | LOCK_NB) == 0) { flock(lk, LOCK_UN); return; } usleep(100000); }
     if (proc_pidpath(pid, its, sizeof its) > 0 && strcmp(mine, its) == 0) kill(pid, SIGKILL);
@@ -1796,7 +1822,7 @@ int main(int argc, char **argv) {
         MkdirP([R(@kWALog) stringByDeletingLastPathComponent], 0755);
         int lk = open(RC(kWALock), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
         if ([verb isEqualToString:@"sizes"] && argc == a + 1 && !rid) { int rc = Sizes(lk); if (lk >= 0) close(lk); return rc; }   // (1.9.0.1: read-only, no log, no answer)
-        if (lk >= 0 && [verb isEqualToString:@"uninstall-all"]) TakeLockForRemoval(lk);
+        if (lk >= 0 && ([verb isEqualToString:@"uninstall-all"] || ([verb isEqualToString:@"refresh"] && argc == a + 1))) TakeLockForRemoval(lk);
         if (lk < 0 || flock(lk, LOCK_EX) != 0) { Answer(rid, @"error: The web app tool can't run now. Try again."); return 1; }
         PinLoad();
         gForget = [NSMutableArray array];

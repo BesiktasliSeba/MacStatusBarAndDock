@@ -40,8 +40,8 @@ sites() {   # $1 StatusBar.x, $2 MSBDNativeWindowFinder.m, $3 ActivityMonitor.h,
     [ -n "$q" ] || echo "PASS  StatusBar.x: the native windows' hook group is installed in one place, DMNativeHooksInit"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: %init(DMNativeHooks) is not once, in DMNativeHooksInit"; n=$((n + 1)); fi
   c=$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | sed -n -E 's/^@interface ([A-Za-z0-9_]+) : DMNativeWindow.*/\1/p' | sort -u | tr '\n' ' ')
-  if [ "$c" = "DMAboutWindow DMActivityMonitorWindow DMCrashReportWindow DMDispSettingsWindow DMFinderWindow DMQuickLookWindow DMTextWindow " ]; then
-    [ -n "$q" ] || echo "PASS  the native windows are the seven this test knows (174: About This iPad's window): $c"
+  if [ "$c" = "DMAboutWindow DMActivityMonitorWindow DMCrashReportWindow DMDispSettingsWindow DMFinderWindow DMProgressWindow DMQuickLookWindow DMTextWindow " ]; then
+    [ -n "$q" ] || echo "PASS  the native windows are the eight this test knows (583: Finder's progress window): $c"
   else [ -n "$q" ] || echo "FAIL  the native windows are now: $c"; n=$((n + 1)); fi
   if [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMActivityMonitorWindow alloc\]')" = 1 ] && fn "$A" "$A_FN" | grep -q '\[DMActivityMonitorWindow alloc\]' &&
      [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMDispSettingsWindow alloc\]')" = 1 ] && fn "$D" "$D_FN" | grep -q '\[DMDispSettingsWindow alloc\]' &&
@@ -49,6 +49,9 @@ sites() {   # $1 StatusBar.x, $2 MSBDNativeWindowFinder.m, $3 ActivityMonitor.h,
      [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMAboutWindow alloc\]')" = 1 ] && fn ../statusbar/MSBDSystemMenus.m "static BOOL DMAboutOpenAsWindow(" | grep -q '\[DMAboutWindow alloc\]' && fn ../statusbar/MSBDSystemMenus.m "static BOOL DMAboutOpenAsWindow(" | grep -q 'MSBDNativeMayOpen(@"About This iPad")'; then
     [ -n "$q" ] || echo "PASS  Activity Monitor's, Display Settings', Crash Reporter's and About This iPad's windows are made only in their openers (which ask DMNativeMayOpen)"
   else [ -n "$q" ] || echo "FAIL  an Activity Monitor, Display Settings, Crash Reporter or About This iPad window is made outside its opener"; n=$((n + 1)); fi
+  if [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[\[DMProgressWindow alloc\]')" = 1 ] && [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMProgressWindow dm_window\]')" = 1 ] && fn ../statusbar/FinderProgress.h "static void DMProgressShow(" | sed -n 2p | grep -q '^    if (!gFinderOn) return;' && fn "$M" "static BOOL DMNativeIsFinders(" | grep -q 'DMProgressWindow class'; then
+    [ -n "$q" ] || echo "PASS  Finder's progress window is made in one place, which asks whether Finder is on, and goes with Finder"
+  else [ -n "$q" ] || echo "FAIL  Finder's progress window can come or stay with Finder off"; n=$((n + 1)); fi
   rule=$(grep -E '^sym MacStatusBarCore \^_\?DM\(Finder\|Native' crashmap-rules.txt | head -1); re=$(echo "$rule" | awk '{print $3}')
   c=0; for name in DMNativeHooksInit DMNativeGuardTookFinder DMNativeMayOpen DMNativeIsFinders; do echo "_$name" | grep -qE "$re" || c=1; done
   if [ -n "$re" ] && [ "$(echo "$rule" | awk '{print $4}')" = finder ] && [ $c = 0 ]; then
@@ -74,7 +77,7 @@ run() {   # $1 StatusBar.x, $2 MSBDNativeWindowFinder.m, $3 ActivityMonitor.h, $
     mkdir -p "$d/statusbar" "$d/common"
     cp ../common/*.h "$d/common/"
     cp "$G" "$d/common/CrashGuard.h"
-    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/Finder*.h ../statusbar/ArchiveChannel.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     m11_o="$d/m11.o"
@@ -120,7 +123,8 @@ if [ -z "$NH_SB_X$NH_MODULE_M$NH_AM_H$NH_DS_H$NH_GUARD_H" ]; then
   mtf "the guard's note read once" nw 's/(static BOOL DMNativeGuardTookFinder\(void\) \{\n)/$1    static int once = -1; if (once < 0) once = MSBDStepGuardAction() != 0 \&\& MSBDGuardRecordNames(MSBD_GUARD_RECORD, "com.besiktasliseba.macstatusbar", "finderEnabled"); return once;\n/'
   mtf "Finder switched off closes every native window again" nw 's/for \(DMNativeWindow \*w in DMNativeWindowsEverywhere\(\)\) if \(DMNativeIsFinders\(w\)\) \[w close\];/for (DMNativeWindow *w in DMNativeWindowsEverywhere()) [w close];/'
   mtf "Finder switched off brings another native window forward" nw 's/\n    if \(gNativeActive != keep && !asks\) DMNativeSetActive\(keep\);//'
-  mtf "TextEdit no longer counted as Finder's" nw 's/ \|\| \[w isKindOfClass:\[DMTextWindow class\]\];/;/'
+  mtf "TextEdit no longer counted as Finder's" nw 's/ \|\| \[w isKindOfClass:\[DMTextWindow class\]\](?=\n        \|\| \()//'
+  mtf "Finder's progress window not counted as Finder's" nw 's/ \|\| \[w isKindOfClass:\[DMProgressWindow class\]\]//'
   mtf "the reader takes any domain" guard 's/ && !strcmp\(d, domain\) && !strcmp\(k, key\)\)/ \&\& !strcmp(k, key))/'
   mtf "the reader matches the key's start only" guard 's/!strcmp\(k, key\)\)/!strncmp(k, key, strlen(key)))/'
   mtf "the reader reads the rest of a long line as a line" guard 's/if \(whole && sscanf/if (sscanf/'

@@ -31,7 +31,8 @@ static NSArray *gHidden, *gLocked; static BOOL gThrow;
 static void DMLog(NSString *s) { (void)s; }
 static BOOL DMTestFlag(const char *f) { (void)f; return NO; }
 // ---- the Stage Manager engine's side
-static BOOL DMSMEngine(void) { return YES; }
+static BOOL gSM = YES;
+static BOOL DMSMEngine(void) { return gSM; }
 static BOOL MSBReduceMotion(void) { return NO; }
 static long DMRealInterfaceOrientation(void) { return 1; }
 static UIView *gRoot; static int gDrawn;
@@ -57,7 +58,43 @@ static NSMutableDictionary<NSString *, UIView *> *gSMMinPictures;
 @end
 // ---- the Mac Switcher's
 static NSMutableDictionary<NSNumber *, UIView *> *gMSWShots; static NSMutableDictionary<NSNumber *, NSArray *> *gMSWShotSet; static NSMutableDictionary<NSString *, UIView *> *gMSWWinShots;
-static NSArray *DMMSWWindowSet(NSInteger d) { (void)d; return @[]; }
+static NSMutableDictionary<NSString *, NSNumber *> *gMSWWinDesk; static NSMutableDictionary<NSString *, NSString *> *gMSWFullScreen;
+static BOOL DMMSWAppKeysOnly(void) { return !gSM; }
+static BOOL MSWRecordIsWindowHere(NSString *b, BOOL appsOnly) { return !appsOnly || [b rangeOfString:@"|"].location == NSNotFound; }
+// ---- the App Switcher's cards of the windows (Aerial, Zetsu): SpringBoard's scene, its handle and its picture
+typedef enum { DMWinPicOff = 0, DMWinPicRaw, DMWinPicPlaced } DMWinPicMode;
+typedef enum { DMEngineNone = 0, DMEngineAerial } DMEngine;
+static BOOL gWinCardSaving; static int gCaptured, gSaved, gPlaced; static const void *kStageClosingKey = &kStageClosingKey; static NSArray *gStages;
+@interface TShot : NSObject
+@end
+@implementation TShot
+- (BOOL)capture { gCaptured++; return YES; }
+@end
+@interface TSceneOwner : NSObject   // (the switcher, the handle, the scene and its context in one)
+@property (nonatomic) CGRect frame;
+@end
+@implementation TSceneOwner
+- (id)_deviceApplicationSceneHandleForDisplayItem:(id)i { (void)i; return self; }
+- (id)snapshotContext { return self; }
+- (id)createSnapshotWithContext:(id)c { (void)c; return [TShot new]; }
+- (void)saveSuspendSnapshot:(id)s { (void)s; gSaved++; }
+@end
+static TSceneOwner *gOwner;
+static id DMCall(id o, NSString *s) { return ((id (*)(id, SEL))[o methodForSelector:NSSelectorFromString(s)])(o, NSSelectorFromString(s)); }
+static DMWinPicMode DMWinCardPicMode(void) { return DMWinPicPlaced; }
+static id DMWinCardSwitcher(void) { return gOwner; }
+static id DMWinCardItem(id sw, NSString *b) { (void)sw; return b; }
+static UIWindowScene *DMWinCardWindowScene(id sw, UIView *st, id __strong *owner) { (void)sw; (void)st; if (owner) *owner = gOwner; return nil; }
+static id DMWinCardScene(UIView *st, NSString *b) { (void)st; (void)b; return gOwner; }
+static BOOL DMWinCardPicOK(id o, id h, id s) { (void)o; (void)h; (void)s; return YES; }
+static void DMWinCardPlacement(UIView *st, id sc, CGSize sz, DMWinPicMode m, CGRect *c, CGSize *p, long *o, long *so) { (void)st; (void)sc; (void)m; *c = (CGRect){CGPointZero, sz}; *p = sz; *o = *so = 1; }
+static void DMWinCardPlacePicture(id owner, id handle, id item, NSString *b, CGSize ss, CGRect c, CGSize p, long o, long so, CFTimeInterval t0, int tries, NSString *why) { gPlaced++; }
+static BOOL DMWinCardsOff(void) { return NO; }
+static DMEngine DMActiveEngine(void) { return DMEngineAerial; }
+static BOOL DMWinCardAppGoing(NSString *b) { (void)b; return NO; }
+static NSArray<UIView *> *DMAerialStagesAll(void) { return gStages; }
+static NSString *DMStageBundle(UIView *v) { return v.accessibilityIdentifier; }
+static void DMWinCardTaken(UIView *v) { (void)v; }
 // ---- the strip's
 @class DMNativeWindow;
 @interface DMRStripCard : UIView
@@ -99,6 +136,7 @@ static void Fresh(void) {
     gClass = "APApplication"; gMajor = 18; gThrow = NO; Lists(@[], @[]);
     gSMMinPictures = [NSMutableDictionary dictionary]; gSMGrowing = [NSMutableDictionary dictionary];
     for (UIView *v in gRoot.subviews.copy) [v removeFromSuperview];
+    gSM = YES; gMSWWinDesk = [NSMutableDictionary dictionary]; gMSWFullScreen = [NSMutableDictionary dictionary];
     gMSWShots = [@{@1: Pic(), @2: Pic()} mutableCopy]; gMSWShotSet = [@{@1: @[kKey], @2: @[kOther]} mutableCopy]; gMSWWinShots = [@{kKey: Pic(), kOther: Pic()} mutableCopy];
     gRStripPics = [@{kApp: Pic(), kOther: Pic(), @"nw:1": Pic()} mutableCopy]; gRStripPicAt = [NSMutableDictionary dictionary]; gRStripPicAsking = [NSMutableSet set];
     gRStripCards = [NSMutableDictionary dictionary]; gRStripGroups = [NSMutableDictionary dictionary]; gCome = nil;
@@ -135,6 +173,31 @@ int main(void) {
         Check(!gRStripPics[kApp] && !Shown(kApp) && Shown(kOther) && gRStripPics[@"nw:1"], @"  ... its card in the strip goes back to the icon while it is shown; the others and our own windows stay");
         Fresh(); Lists(@[], @[kApp]); DMRStripCardPicture(gRStripCards[kApp]);
         Check(!gRStripPics[kApp] && !Shown(kApp), @"  ... and is not drawn again as the strip is laid out");
+        // ---- full screen on a desktop that was left (Aerial, Zetsu, MilkyWay4, no engine): no window record, only its own (up to 1.9.5.2 nobody asked for it)
+        void (^left)(void) = ^{   // (desktop 3 left with it full screen and a window of another app, desktop 4 with that app full screen: each picture kept with its set)
+            Fresh(); gSM = NO; gMSWWinDesk = [@{kOther: @3} mutableCopy]; gMSWFullScreen = [@{@"3": kApp, @"4": kOther} mutableCopy];
+            gMSWShots = [@{@3: Pic(), @4: Pic()} mutableCopy]; gMSWShotSet = [@{@3: DMMSWWindowSet(3), @4: DMMSWWindowSet(4)} mutableCopy];
+        };
+        left(); DMMSWDropProtectedPictures();
+        Check(gMSWShots.count == 2 && [gMSWShotSet[@3] isEqual:DMMSWWindowSet(3)] && [gMSWShotSet[@4] isEqual:DMMSWWindowSet(4)], @"a desktop left with a full-screen app: its picture is kept and still its own");
+        left(); Lists(@[], @[kApp]); DMMSWDropProtectedPictures();
+        Check(!gMSWShots[@3] && gMSWShots[@4], @"  ... the app locked since: that desktop's picture goes, no other's");
+        left(); Lists(@[kApp], @[]); DMMSWDropProtectedPictures();
+        Check(!gMSWShots[@3] && gMSWShots[@4], @"  ... hidden since: the same");
+        left(); [gMSWFullScreen removeObjectForKey:@"3"];
+        Check(![gMSWShotSet[@3] isEqual:DMMSWWindowSet(3)] && [gMSWShotSet[@4] isEqual:DMMSWWindowSet(4)], @"  ... quit, or brought to another desktop: the picture that shows it is out of date (a ghost of it slid in)");
+        left(); gSM = YES; [gMSWWinDesk removeAllObjects];
+        Check(!DMMSWWindowSet(3).count, @"  ... with Stage Manager, whose records have its full-screen apps, an entry another engine left does not count");
+        // ---- the App Switcher's card of a window (Aerial, Zetsu)
+        for (int i = 0; i < 3; i++) {
+            Fresh(); gSM = NO; Lists(i == 2 ? @[kApp] : @[], i == 1 ? @[kApp] : @[]);
+            UIView *st = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 600, 400)]; st.accessibilityIdentifier = kApp; gStages = @[st];
+            gOwner = [TSceneOwner new]; gOwner.frame = CGRectMake(0, 0, 600, 400);
+            gCaptured = gSaved = gPlaced = 0; BOOL took = DMWinCardPicture(st, kApp, @"test"); int own = gPlaced;
+            gPlaced = 0; DMWinCardAdopt(kApp, gOwner);
+            if (!i) Check(took && gCaptured == 1 && gSaved == 1 && own == 1 && gPlaced == 1, @"the App Switcher's card of a window: pictured, and iPadOS's own picture kept for it, as before");
+            else Check(!took && !gCaptured && !gSaved && !own && !gPlaced, [NSString stringWithFormat:@"  ... an app %@ with Face ID: no picture is taken, iPadOS's own is not kept for 30 minutes", i == 1 ? @"locked" : @"hidden"]);
+        }
         // ---- the strip's own picture
         Fresh(); [gRStripPics removeObjectForKey:kApp]; Lists(@[], @[kApp]);
         DMRStripPicture([[UIView alloc] initWithFrame:CGRectMake(0, 0, 600, 400)], kApp, @"test");

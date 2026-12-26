@@ -264,7 +264,10 @@ static void TLog(NSString *s) { if (getenv("TURN_LOG")) printf("   log: %s\n", s
 long DMRealInterfaceOrientation(void) { return UIInterfaceOrientationPortrait; }
 #include "../statusbar/DisplayPrefs.h"
 static UIView *gOverlay; static int gCards; static void (^gAnswer)(BOOL);
-static void DMCloseOverlay(void) { gOverlay = nil; }
+static void DMCloseOverlay(void) { gOverlay.superview = nil; gOverlay = nil; }
+static BOOL gCover; static BOOL DMCoverSheetShown(void) { return gCover; }   // (the Lock Screen of an iPad without a passcode: down, and not "locked")
+static BOOL DMKeepCardMayShow(void) { return !gLocked && !gCover; }
+static int gGated; static void MSBDCoreGateTimer(NSTimer *t) { gGated++; }   // (SpringBoard's screen off: the timer waits)
 static UIControl *DMKeepCard(NSString *question, UILabel **line, void (^answer)(BOOL)) { UIControl *c = [UIControl new]; static UIView *host; if (!host) host = [UIView new]; c.superview = host; *line = [UILabel new]; gOverlay = c; gAnswer = answer; gCards++; return c; }
 typedef struct { const char *cls; IMP hit, move; const char *tag; } DMSceneLayerKind;
 static UIWindowScene *DMSceneLayerSceneOf(UIScreen *s) { for (id c in gScenes) if ([c isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)c).screen == s) return c; return nil; }
@@ -345,6 +348,8 @@ static int First(void) {
     Check(!Word(MSBD_TURN_PLAN) && !Word(MSBD_TURN_RUN), @"  ... and the pointer is iPadOS's own again, no program wanted");
     gLate = 2; cards = gCards; Ask(1); Spin(1.7); BOOL dark = gBlack.alpha == 1 && !gBlack.hidden && gCards == cards; Spin(1.3); gLate = 0.05;
     Check(dark && Is(1) && gBlack.alpha == 0 && gCards == cards + 1, @"SpringBoard takes long to lay its desktop out again: black until it has, then the question"); gAnswer(NO); Spin(1.7);
+    gLate = 2; cards = gCards; Ask(1); Spin(0.8); gLocked = YES; Spin(1.6); BOOL held = Is(1) && gCards == cards && !gOverlay; gLocked = NO; Spin(0.7); gLate = 0.05;
+    Check(held && gCards == cards + 1 && gOverlay, @"  ... locked meanwhile: no question over the Lock Screen, it comes with the unlock (681)"); if (gOverlay) gAnswer(NO); Spin(1.7);
     Ask(3); Spin(2.0); void (^a)(BOOL) = gAnswer; a(NO); Spin(1.7);
     Check(Is(0) && !Kept(@"turn"), @"Revert: the same at once");
     Ask(3); Spin(2.0); a = gAnswer; a(YES); Spin(2.0);
@@ -366,8 +371,10 @@ static int First(void) {
     Check([f hasPrefix:@"2160x3840"] && now && Is(3), @"plugged in again (the cable gives it a new id): upright from the first size on, no lying picture before");
     BOOL asked = gCards == cards + 1 && gOverlay; a = gAnswer; a(YES); Spin(0.8);
     Check(asked && Is(3) && [Kept(@"turn") isEqual:@3] && !gOverlay, @"  ... only its likeness says that it is the same one: asked again, and Keep keeps it");
-    Unplug(); Spin(0.8); gLocked = YES; cards = gCards; Plug(@"520-L"); Spin(2.4); BOOL waits = gCards == cards && Is(3); gLocked = NO; DMTVTurnFollow(@"unlocked"); Spin(0.3); asked = gCards == cards + 1 && gOverlay;
-    gLocked = YES; Spin(2.2); waits &= Is(3) && gOverlay; gLocked = NO; Unplug(); Spin(0.8);
+    Unplug(); Spin(0.8); int gated = gGated; gLocked = YES; cards = gCards; Plug(@"520-L"); Spin(2.4); BOOL waits = gCards == cards && Is(3); gLocked = NO; DMTVTurnFollow(@"unlocked"); Spin(0.3); asked = gCards == cards + 1 && gOverlay;
+    gLocked = YES; Spin(2.2); waits &= Is(3) && gOverlay; Check(gGated == gated + 1, @"  ... it waits for the unlock without a look while the screen is off (677)");
+    DMCloseOverlay(); Spin(1.2); BOOL quiet = !gOverlay && gCards == cards + 1; gLocked = NO; Spin(0.8); Check(quiet && gOverlay && gCards == cards + 2, @"  ... put away with the screen it does not come back over the Lock Screen, and is there again after the unlock (677)");
+    Unplug(); Spin(0.8);
     Check(waits && asked && [Kept(@"turn") isEqual:@3], @"  ... a locked iPad is asked once it is unlocked, its 15 s stand still while it is locked, and a pulled cable is no answer");
     Plug(@"520-M"); Spin(3.6);
     cards = gCards; DMTVTurnFollow(@"a setting"); Spin(0.4);
@@ -417,8 +424,9 @@ static int Refused(void) {
     BOOL early = DMTVTurnLaid(); gDMTurnTook = took; gTV->screen.bounds = DMSceneLayerSceneOf(gTV->screen).coordinateSpace.bounds = was; Check(took == 3 && !early && DMTVTurnLaid(), @"screen and scene both still lying is not laid out yet");
     CGRect mine = gMainScreen.bounds; gMainScreen.bounds = CGRectMake(0, 0, 1920, 1080); on = [Room(gMainScreen) hasSuffix:@"| 3 1920x1080"]; gMainScreen.bounds = mine;
     CGRect strip = CGRectMake(0, 0, 1194, 810); Check(on && CGRectEqualToRect(DMTVTurnRoom(strip), strip) && CGRectEqualToRect(DMTVTurnRoom(CGRectMake(0, 0, 1920, 1080)), CGRectMake(0, 0, 1080, 1920)), @"an iPad lying, as large as the TV: its own windows keep its own room, and so does any other room that is not the TV's");
-    Ask(1); Spin(0.7); UIWindow *gone = gBlack; before = Dark(); Unplug(); gone.windowScene = nil; gone.hidden = YES; BOOL again = NO; for (int i = 0; i < 100; i++) { Spin(0.02); again |= !gone.hidden; }
+    Ask(1); Spin(0.7); UIWindow *gone = gBlack; before = Dark(); int noAsk = gCards; Unplug(); gone.windowScene = nil; gone.hidden = YES; BOOL again = NO; for (int i = 0; i < 100; i++) { Spin(0.02); again |= !gone.hidden; }
     Check(before && !again && !gDMTurnGoing, @"pulled out while it is black: that window does not come back without its scene");
+    Check(gCards == noAsk && !gOverlay, @"  ... and nobody is asked about the picture of a display that is gone (691)");
     return gBad != 0;
 }
 int main(int c, char **v) { @autoreleasepool { setvbuf(stdout, NULL, _IOLBF, 0); int rc = c > 1 && !strcmp(v[1], "respring") ? Respring() : c > 1 && !strcmp(v[1], "refused") ? Refused() : First(); return rc; } }

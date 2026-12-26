@@ -25,6 +25,8 @@ typedef enum { DMEngineNone = 0, DMEngineMilkyWay, DMEngineAerial, DMEngineZetsu
 + (NSArray *)allWindowsIncludingInternalWindows:(BOOL)internal onlyVisibleWindows:(BOOL)visible;
 @end
 #define kMemMenuTextKey (MSBDMemoryMenuTextKey())
+#define kMemMenuIconKey (MSBDMemoryMenuIconKey())
+#define kMemMenuButtonKey (MSBDMemoryMenuButtonKey())
 @interface DMLightCell : UIButton
 @property (nonatomic, strong) UIView *dot;
 @property (nonatomic, strong) UIImageView *glyph;

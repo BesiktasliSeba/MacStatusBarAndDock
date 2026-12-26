@@ -157,6 +157,7 @@ static CGSize gTSymbolSize = { 16.0, 14.0 };   // (382f: the bars as seen on the
 @property (nonatomic, strong) UIScreen *screen;
 @property (nonatomic, weak) UIWindowScene *windowScene;
 @property (nonatomic) CGFloat windowLevel;
+@property (nonatomic, strong) id rootViewController;
 @end
 
 @implementation UIWindowScene
@@ -402,6 +403,7 @@ static UIRemoteKeyboardWindow *gTRemoteKBWin = nil;
 @implementation _UIKeyboardLayerHostView @end
 @interface SBMedusaHostedKeyboardWindow : UIWindow @end
 @implementation SBMedusaHostedKeyboardWindow @end
+@interface SBSpotlightTransientOverlayViewController : NSObject @end @implementation SBSpotlightTransientOverlayViewController @end   // (Spotlight's; a call's or an alarm's is another one)
 @interface SBTransientOverlayWindow : UIWindow @end
 @implementation SBTransientOverlayWindow @end
 @interface AerialKeyboardWindow : UIWindow @end
@@ -1193,6 +1195,11 @@ int main(void) {
             med.windowLevel = 20.0; gTidyKeyboardPill = YES;
             SBTransientOverlayWindow *spotOverlay = [[SBTransientOverlayWindow alloc] initWithFrame:CGRectMake(0, 0, 1194, 834)];
             spotOverlay.windowLevel = 1057.2;
+            [gWindows addObject:spotOverlay];
+            DMPlaceKeyboardPill();
+            Check(med.windowLevel < spotOverlay.windowLevel, [NSString stringWithFormat:@"701: a call, an alarm or a question of Shortcuts (1057.2): the moved keyboard pill stays under it (%.1f)", med.windowLevel]);
+            [gWindows removeObject:spotOverlay];
+            spotOverlay.rootViewController = [SBSpotlightTransientOverlayViewController new];
             [gWindows addObject:spotOverlay];
             DMPlaceKeyboardPill();
             Check(med.windowLevel > spotOverlay.windowLevel,

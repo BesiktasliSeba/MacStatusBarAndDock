@@ -36,7 +36,7 @@ check "never veiled: the user's own window, a minimized one, the kill switch, af
   "fn $C 'MSBD_INTERNAL void DMRestoreVeil(' | grep -q '!gRestoringWindows || !bundleID.length || !gRestorePlan\[bundleID\] || DMTestFlag(\"/tmp/msb-restore-noveil\")' \
    && fn $C 'MSBD_INTERNAL void DMRestoreVeil(' | grep -q 'if (\[gOpenedBeforeRestore containsObject:bundleID\] || DMRestoreWantsHidden(bundleID)) return;'"
 check "a window the user taps while it is brought back is shown at once; the 120 s give-up shows every veiled window" \
-  "fn $C 'void DMNoteOpenedBeforeRestore(' | grep -q 'DMRestoreUnveil(v);' && grep -q 'DMLog(@\"\[restore\] gave up after 120 s\"); DMRestoreUnveilAll(@\"the restore gave up\");' $C"
+  "fn $C 'void DMNoteOpenedBeforeRestore(' | grep -qx '    MSBDRestoreShow(bundleID);' && fn $C 'MSBD_INTERNAL void MSBDRestoreShow(NSString \*bundleID) {' | grep -q 'DMRestoreUnveil(v);' && grep -q 'DMLog(@\"\[restore\] gave up after 120 s\"); DMRestoreUnveilAll(@\"the restore gave up\");' $C"
 check "the restore starts from 3.5 s once the engine's hooks and SpringBoard's Dock are in, at 9 s at the latest" \
   "grep -q 'dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 \* NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreWindows(0); });' $I \
    && fn $C 'static void DMRestoreWindows(' | grep -q 'if (DMProcessAge() < 9.0 && !DMRestoreStartReady()) {' \

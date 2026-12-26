@@ -63,6 +63,10 @@ static BOOL tWordKnown; static uint64_t tWord; static int tWordRead;
 static uint32_t TNotifyGetState(int tok, uint64_t *st) { tWordRead++; if (!tWordKnown) return NOTIFY_STATUS_FAILED; *st = tWord; return NOTIFY_STATUS_OK; }
 #define notify_get_state TNotifyGetState
 static void XLockChanged(BOOL locked, NSString *why);
+#ifndef TEST_OLD_LOCK
+static BOOL gLockByCover;
+#endif
+static BOOL tCover; static BOOL MSBDCoreCoverSheetShown(void) { return tCover; }
 
 #include "one-r3.inc"
 
@@ -145,7 +149,12 @@ int main(int argc, char **argv) {
             Check(tChanges == 4 && !gTVLocked, @"SpringBoard gives no answer at a notice: the word (0) decides");
             tWord = 1; XLockLook(@"lockstate");
             Check(tChanges == 5 && gTVLocked, @"... and the word at 1: locked");
-            tNoManager = NO; tUILocked = NO; tWord = 0; gTVLocked = NO;
+            tNoManager = NO; tUILocked = NO; tWord = 0; gTVLocked = NO; tChanges = 0;
+            // (677: an iPad without a passcode, 15.6.1: SpringBoard says "unlocked" also behind its Lock Screen)
+            tCover = YES; XLockLook(@"the screen"); Check(tChanges == 0 && !gTVLocked, @"no passcode, Notification Center pulled down in use (the word reads 0): the desktop stays");
+            tWord = 1; XLockLook(@"lockstate"); Check(tChanges == 1 && gTVLocked && gLockByCover, @"  ... the Lock Screen comes (the word reads 1): the TV's desktop and its windows are hidden");
+            tCover = NO; XLockLook(@"the Lock Screen"); Check(tChanges == 2 && !gTVLocked, @"  ... it goes: shown again, also with no notice and the word still at 1");
+            tWord = 0; gTVLocked = NO;
         }
         printf("-- unknown TVs: SDR at the TV's own refresh rate (60b S8)\n");
         {

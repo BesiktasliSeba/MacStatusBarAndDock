@@ -11,7 +11,7 @@
 #       start-up script with the bundled reject-only cookie rules put in), both put into each engine copy by msbdwebapp.
 #   stage-webapps.py --filter-cookie-rules <cookie-banner-rules-list.json> <out.json>   the opt-out cookie rules of Mozilla's list, as
 #       webapps/cookies/optout-rules.json keeps them (id, domains, cookies.optOut; no opt-in cookies, no click rules)
-import hashlib, importlib.util, io, json, os, stat, sys, zipfile
+import hashlib, importlib.util, io, json, os, stat, struct, sys, zipfile
 
 def die(msg):
     sys.stderr.write("stage-webapps: %s\n" % msg)
@@ -124,6 +124,36 @@ def slim_catalog(src, commit, data):
     except (m.Bad, m.struct.error, IndexError, KeyError) as e:
         die("Assets.car: %s" % (e or type(e).__name__))
 
+def one_code_directory(raw):
+    """A program signed with SHA-1 and SHA-256: its SHA-256 directory alone (1.9.5.3; 39 KB of the package that nothing packs smaller). iPadOS 15 and later
+    go by that one, which stays as it is, byte for byte; the room of the other is left empty. The iPad's ldid signs each web app's own copy again anyway.
+    Any other form: as it was."""
+    if raw[:4] != b"\xcf\xfa\xed\xfe":
+        return raw
+    q, at, size = 32, 0, 0
+    for _ in range(struct.unpack_from("<I", raw, 16)[0]):
+        cmd, n = struct.unpack_from("<II", raw, q)
+        if cmd == 0x1D:
+            at, size = struct.unpack_from("<II", raw, q + 8)
+        q += n
+    sig = raw[at:at + size]
+    if len(sig) < 12 or struct.unpack_from(">I", sig)[0] != 0xFADE0CC0:
+        return raw
+    blobs = []
+    for i in range(struct.unpack_from(">I", sig, 8)[0]):
+        slot, o = struct.unpack_from(">II", sig, 12 + 8 * i)
+        blobs.append((slot, sig[o:o + struct.unpack_from(">I", sig, o + 4)[0]]))
+    kinds = {slot: b[37] for slot, b in blobs if struct.unpack_from(">I", b)[0] == 0xFADE0C02}   # (the directory's hash kind: 1 SHA-1, 2 SHA-256)
+    if kinds != {0: 1, 0x1000: 2}:
+        return raw
+    keep = sorted((0 if slot == 0x1000 else slot, b) for slot, b in blobs if slot != 0)
+    head, body, o = b"", b"", 12 + 8 * len(keep)
+    for slot, b in keep:
+        head += struct.pack(">II", slot, o + len(body))
+        body += b
+    new = struct.pack(">III", 0xFADE0CC0, o + len(body), len(keep)) + head + body
+    return raw[:at] + new + b"\0" * (size - len(new)) + raw[at + size:]
+
 def stage_cookies(cookies_dir, out):
     tpl = open(os.path.join(cookies_dir, "msbd-webapps.cfg.js"), encoding="utf-8").read()
     if tpl.count("/*MSBD_RULES*/[]") != 1:
@@ -203,6 +233,8 @@ def main():
         if rel == "Assets.car":
             slimmed = slim_catalog(src, lock["APPLAYER_COMMIT"], raw)
             raw = slimmed[0]
+        elif mode & 0o111:
+            raw = one_code_directory(raw)
         with open(dest, "wb") as f:
             f.write(raw)
         os.chmod(dest, 0o755 if mode & 0o111 else 0o644)
@@ -238,7 +270,7 @@ def main():
     with open(os.path.join(out, "Template.stamp"), "w") as f:
         f.write(stamp.hexdigest()[:16] + "\n")
     nrules = stage_cookies(os.path.join(os.path.dirname(os.path.abspath(src)), "cookies"), out)
-    print("stage-webapps: Assets.car %d bytes, %d names left out, %d symbols stored plain" % (len(slimmed[0]), slimmed[1], slimmed[3]))
+    print("stage-webapps: Assets.car %d bytes, %d names left out, %d symbols stored plain, %d pictures and sheets at 3x left out" % (len(slimmed[0]), slimmed[1], slimmed[3], slimmed[4]))
     print("stage-webapps: Template.app (%d files), engine %s lists, stamp %s, %d cookie rules" % (n, tag, stamp.hexdigest()[:16], nrules))
 
 def lock_of_text(text):

@@ -25,6 +25,7 @@
 #import <dlfcn.h>
 #import "../common/GuidedAccess.h"   // (MSBDGuidedAccessActive: no panel while a Guided Access session keeps the iPad in one app, 1.3.7)
 #import "../common/AXText.h"         // (MSBDAXJoin: a row read as one element, 1.3.7)
+#include "../common/Composing.h"   // (an input method's own keys)
 #import "../common/FocusLock.h"      // (MSBDFocusLock: SpringBoard holds the keyboard focus while the panel is open, so Esc reaches it -- 15-18)
 #include "../common/DockSide.h"   // (Settings > Dock > Position: the panel beside the Dock)
 #include "../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
@@ -211,18 +212,24 @@ static NSArray<DMDownloadSource *> *DMSources(void) {
         safari.viaFiles = YES;
         [sources addObject:safari];
         // Also include On My iPad > Downloads when Safari/Files saved items there
-        static NSString *localDL = nil; static dispatch_once_t localOnce;
-        dispatch_once(&localOnce, ^{
+        // (not there yet, early after a boot or before Files was ever opened: looked for again after 30 s. Up to 1.9.5.2 not before the next respring, 708)
+        static NSString *found = nil; static CFAbsoluteTime triedAt; static os_unfair_lock foundLock = OS_UNFAIR_LOCK_INIT;
+        os_unfair_lock_lock(&foundLock);
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (!found && (triedAt <= 0 || fabs(now - triedAt) >= 30.0)) {
+            triedAt = now;
             NSString *root = @"/var/mobile/Containers/Shared/AppGroup";
             for (NSString *uuid in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:root error:nil]) {
                 NSString *dir = [root stringByAppendingPathComponent:uuid];
                 NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
                 if ([meta[@"MCMMetadataIdentifier"] isEqual:@"group.com.apple.FileProvider.LocalStorage"]) {
-                    localDL = [[dir stringByAppendingPathComponent:@"File Provider Storage"] stringByAppendingPathComponent:@"Downloads"];
+                    found = [[dir stringByAppendingPathComponent:@"File Provider Storage"] stringByAppendingPathComponent:@"Downloads"];
                     break;
                 }
             }
-        });
+        }
+        NSString *localDL = found;
+        os_unfair_lock_unlock(&foundLock);
         if (localDL.length) {
             DIR *ld = opendir(localDL.fileSystemRepresentation);
             BOOL hasVisible = NO;
@@ -339,7 +346,7 @@ static NSArray<DMDownload *> *DMSearchIndex(NSArray<DMDownloadSource *> *sources
 // its newest items from them (Stack Style Mac). Nothing runs at rest: no timer; one read at a time, one more if asked meanwhile.
 static NSArray<DMDownloadSource *> *gDLSnapSources;   // (main thread)
 static NSArray<DMDownload *> *gDLSnapItems;
-static NSString *gDLSnapKey;   // (the Downloads From settings the warm list was read with: DMDLSourcesKeyNow)
+static NSString *gDLSnapKey;   // (the Downloads From settings, and the hidden apps, the warm list was read with: DMDLSourcesKeyNow)
 static BOOL gDLSnapReading, gDLSnapAgain, gDLSnapSoon, gDLSnapWanted = YES;
 static void DMDLPileItemsChanged(void);
 // Downloads From as one text: Safari's switch and the apps chosen ("-" never set; the apps in any order the same), from the values stored. Any thread.
@@ -357,7 +364,9 @@ static NSString *DMDLSourcesKeyNow(void) {   // (two settings read: about 0.1 ms
     CFPreferencesAppSynchronize(DM_DOMAIN);
     id s = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("downloadsSafari"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
     id a = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("downloadApps"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
-    return DMDLSourcesKeyFrom(s, a);
+    // (an app hidden with Face ID since the list was read: its items are in it, and were shown until the read behind the open stack was done, 654)
+    NSArray *hidden = [MSBDSystemHiddenApps().allObjects sortedArrayUsingSelector:@selector(compare:)];
+    return hidden.count ? [DMDLSourcesKeyFrom(s, a) stringByAppendingFormat:@" hidden=%@", [hidden componentsJoinedByString:@","]] : DMDLSourcesKeyFrom(s, a);
 }
 // The stack's sources and items as a tap reads them (debug builds: a test's own folder only, or an empty stack -- never the user's downloads).
 static NSArray<DMDownloadSource *> *DMDLStackSources(void) {
@@ -1054,12 +1063,14 @@ enum { DMDLLookRow = 0, DMDLLookGrid = 1, DMDLLookFan = 2 };
 @property (nonatomic, strong) NSArray<DMDownloadSource *> *sources;
 @property (nonatomic, weak) UIWindow *hostWindow;   // the Dock window, raised above MilkyWay's windows while the panel is open
 @property (nonatomic) CGFloat savedLevel;
+@property (nonatomic) BOOL hostRaised, hostExternal;   // (its Dock is held; and it is another display's, which can go together with that window, 691)
 @property (nonatomic) BOOL presentedDockOurselves;   // whether WE told SBFloatingDockController to present the Dock (so we know whether it's ours to dismiss again)
 - (BOOL)isOpen;
 - (void)toggleFromIcon:(UIView *)icon;
 - (void)dismissAnimated:(BOOL)animated;
 - (void)debugTapFolder:(NSInteger)index;
 - (void)startDockWatch;
+- (BOOL)frontOfItsTap;
 - (void)touchBeganOnView:(UIView *)v;
 // search
 @property (nonatomic, strong) NSArray<DMDownload *> *completedItems; // completed items scanned from disk
@@ -1068,6 +1079,7 @@ enum { DMDLLookRow = 0, DMDLLookGrid = 1, DMDLLookFan = 2 };
 @property (nonatomic, strong) NSArray<DMDownload *> *results;      // what the list shows now, newest first
 - (void)activeDownloadsDidChange:(BOOL)completedChanged;
 - (void)dm_applyMergedItemsInOpenPanel;
+@property (nonatomic) BOOL applyWaits;                              // (what changed is shown once the held item, or its menu, is let go)
 @property (nonatomic, strong) DMDownloadsSearchField *searchField;
 @property (nonatomic, strong) UIScrollView *list;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -1078,6 +1090,7 @@ enum { DMDLLookRow = 0, DMDLLookGrid = 1, DMDLLookFan = 2 };
 @property (nonatomic, strong) id focusLock;                         // SpringBoard's keyboard focus, held while the field is being typed in
 @property (nonatomic, strong) id openFocusLock;                     // SpringBoard's keyboard focus, held while the panel is open (a hardware keyboard)
 @property (nonatomic, weak) UIWindow *keyWindowBefore;
+@property (nonatomic) CFTimeInterval openedAt;                          // (when its watch began: -frontOfItsTap)
 @property (nonatomic, weak) NSTimer *dockWatch;                      // (the watch below: one at a time, stopped when the panel goes -- audit L-19)
 - (BOOL)searchFieldWillFocus;
 - (void)searchFieldDidUnfocus;
@@ -1113,6 +1126,7 @@ enum { DMDLLookRow = 0, DMDLLookGrid = 1, DMDLLookFan = 2 };
 @implementation DMDownloadsSearchField
 // Esc (hardware keyboard): clears the field, or closes the panel when it is already empty. Ahead of the system's own Esc handling.
 - (NSArray<UIKeyCommand *> *)keyCommands {
+    if (MSBDComposing(self)) return @[];   // (an input method's word: Esc takes that back first, Composing.h)
     UIKeyCommand *esc = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(dmEscape)];
     if (@available(iOS 15.0, *)) esc.wantsPriorityOverSystemBehavior = YES;
     return @[esc];
@@ -1177,6 +1191,7 @@ static UIView *DMPanelArrowMake(int dir) {
 @implementation DMDownloadsPanel
 static void DMFrontAppChangedCallback(CFNotificationCenterRef c, void *observer, CFNotificationName name, const void *object, CFDictionaryRef info) {
     DMDownloadsPanel *p = (__bridge DMDownloadsPanel *)observer;
+    if ([p isOpen] && name && CFEqual(name, CFSTR("com.besiktasliseba.dockmagnification/frontAppChanged")) && [p frontOfItsTap]) return;
     if ([p isOpen]) { DMLog([NSString stringWithFormat:@"[downloads] closes: %@", (__bridge NSString *)name]); [p dismissAnimated:YES]; }
 }
 + (instancetype)shared {
@@ -1228,9 +1243,9 @@ static const CGFloat kPanelWindowLevel = 1036.0;
 static id DMFloatingDockControllerFor(UIWindow *w) {
     SEL sceneCtrl = NSSelectorFromString(@"floatingDockController");
     UIWindowScene *ws = w.windowScene;
-    if (ws && ws.screen != [UIScreen mainScreen] && [ws respondsToSelector:sceneCtrl]) {
+    if (ws && [ws respondsToSelector:sceneCtrl]) {   // (the iPad's window too, 660: left to the first scene below that has a Dock, it could be the other display's)
         id ctrl = ((id (*)(id, SEL))objc_msgSend)(ws, sceneCtrl);
-        if (ctrl) { static __weak id told; if (told != ctrl) { told = ctrl; DMLog(@"[downloads] the panel holds another display's Dock (its own window scene's controller)"); } return ctrl; }
+        if (ctrl) { static __weak id told; if (told != ctrl && ws.screen != [UIScreen mainScreen]) { told = ctrl; DMLog(@"[downloads] the panel holds another display's Dock (its own window scene's controller)"); } return ctrl; }
     }
     return nil;
 }
@@ -1248,7 +1263,7 @@ static id DMFloatingDockControllerObj(void) {
     SEL sceneCtrl = NSSelectorFromString(@"floatingDockController");
     Class dockWindowClass = objc_getClass("SBFloatingDockWindow");
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        if (![sc isKindOfClass:[UIWindowScene class]] || ((UIWindowScene *)sc).screen != [UIScreen mainScreen]) continue;   // (no window of a display to ask with: the iPad's)
         for (UIWindow *w in ((UIWindowScene *)sc).windows) {
             if (dockWindowClass && ![w isKindOfClass:dockWindowClass]) continue;
             if ([sc respondsToSelector:sceneCtrl]) { id ctrl = ((id (*)(id, SEL))objc_msgSend)(sc, sceneCtrl); if (ctrl) return ctrl; }
@@ -1278,9 +1293,10 @@ static void DMFloatingDockDismiss(void) {
 - (void)raiseHostWindow:(UIWindow *)window {
     // (660: another display's stack, opened while the last one still fades: the Dock that one raised goes back first. Still noted as the one held, it
     //  was the only one put back, and this one stayed over everything on its display until the next respring)
-    if (self.hostWindow && self.hostWindow != window) [self restoreHostWindowIfIdle];
+    if (self.hostRaised && self.hostWindow != window) [self restoreHostWindowIfIdle];
     if (!self.hostWindow) {
         self.hostWindow = window; self.savedLevel = window.windowLevel;
+        self.hostRaised = YES; self.hostExternal = window.screen && window.screen != [UIScreen mainScreen];
         gDMDockHostWindow = window;   // (its screen's Dock: DMFloatingDockControllerObj)
         self.presentedDockOurselves = !DMFloatingDockIsPresented();   // only ours to dismiss later if it wasn't already up (e.g. we're on the Home Screen)
         if (self.presentedDockOurselves) DMFloatingDockPresent();
@@ -1288,18 +1304,24 @@ static void DMFloatingDockDismiss(void) {
     if (window.windowLevel < kPanelWindowLevel) window.windowLevel = kPanelWindowLevel;
     extern BOOL gKeepDockVisible; gKeepDockVisible = YES;   // the Dock itself (not just this panel) must not auto-hide while browsing a full-screen app
 }
+// The display the panel hangs on was unplugged: its Dock went with it.
+- (BOOL)hostIsGone { return self.hostExternal && (!self.hostWindow || ![[UIScreen screens] containsObject:self.hostWindow.screen]); }
 - (void)restoreHostWindowIfIdle {
-    if (self.panel || !self.hostWindow) return;   // a newer panel is open, or nothing was raised
+    // (asked by the note, not by the window: with an unplugged display's window gone the hold stayed, and the iPad's Dock did not hide in any app any more, 691)
+    if (self.panel || !self.hostRaised) return;   // a newer panel is open, or nothing was raised
+    BOOL gone = [self hostIsGone];
+    self.hostRaised = self.hostExternal = NO;
     // (one owner for the Dock window's level, 1.8.8.2: while MacStatusBar's keyboard rule holds the Dock under the Home Screen -- Rename from an
     //  item's menu here types in Finder with our on-screen keyboard --, the saved level is the one the rule puts back when the keyboard goes:
     //  set here at once, it put the Dock over the keyboard, its bottom row covered, on iPadOS 16.7.7. Without MacStatusBar: as before)
     static BOOL (*afterKeyboard)(UIWindow *, CGFloat) = NULL; static BOOL looked = NO;
     if (!looked) { looked = YES; afterKeyboard = (BOOL (*)(UIWindow *, CGFloat))dlsym(RTLD_DEFAULT, "MSBDDockLevelAfterKeyboard"); }
-    if (!(afterKeyboard && afterKeyboard(self.hostWindow, self.savedLevel))) self.hostWindow.windowLevel = self.savedLevel;
+    if (self.hostWindow && !(afterKeyboard && afterKeyboard(self.hostWindow, self.savedLevel))) self.hostWindow.windowLevel = self.savedLevel;
     self.hostWindow = nil;
     extern BOOL gKeepDockVisible; gKeepDockVisible = NO;
     extern BOOL gDockHoverDismissBlocked; extern BOOL DMDockPointerHovering(void);
-    if (self.presentedDockOurselves) { DMFloatingDockDismiss(); self.presentedDockOurselves = NO; }
+    if (gone) self.presentedDockOurselves = NO;   // (nothing to send away: asked now, the iPad's Dock would answer)
+    else if (self.presentedDockOurselves) { DMFloatingDockDismiss(); self.presentedDockOurselves = NO; }
     else if (gDockHoverDismissBlocked && !DMDockPointerHovering() && DMFloatingDockIsPresented()) {   // (the pointer had left the Dock while the panel
         DMLog(@"[downloads] panel closed with the pointer away from the Dock: the Dock goes, as SpringBoard wanted");   // was open: its dismissal now)
         DMFloatingDockDismiss();
@@ -1354,22 +1376,50 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     }
     return NO;
 }
+static BOOL DMDLScreenDark(void) {
+    static int token = NOTIFY_TOKEN_INVALID; uint64_t dark = 0;
+    if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.apple.springboard.hasBlankedScreen", &token) != NOTIFY_STATUS_OK) { token = NOTIFY_TOKEN_INVALID; return NO; }
+    return notify_get_state(token, &dark) == NOTIFY_STATUS_OK && dark != 0;
+}
+// (An item on the finger keeps the panel, -dismissAnimated:. With the screen off, or the display it stands on unplugged, the press may never say that it
+//  ended, and nothing asks again: put back, not dropped.)
+- (void)putBackLifted {
+    if (!self.dragLifted) return;
+    void (*end)(CGPoint, BOOL, BOOL) = (void (*)(CGPoint, BOOL, BOOL))dlsym(RTLD_DEFAULT, "MSBDFinderDragEndAt");
+    if (end) end(CGPointZero, NO, NO);
+    self.dragRow = nil; self.dragLifted = NO; self.dismissAfterDrag = NO;
+}
+// The tap that opened it can bring the front app along: with a display connected and an app there in front, a tap on the iPad's Dock makes the iPad's app the one
+// in front, a moment later. That was taken for another app coming forward, and the first tap on Downloads opened the stack and closed it again (664, P1x).
+static BOOL DMDLMoreDisplays(void) { return [UIScreen screens].count > 1; }
+- (BOOL)frontOfItsTap { return DMDLMoreDisplays() && CACurrentMediaTime() - self.openedAt < 1.2; }
 - (void)startDockWatch {
     [self.dockWatch invalidate];   // (a panel closed and opened again within a tick: the old watch, with the old front app and size, stops now)
+    self.openedAt = CACurrentMediaTime();
     __weak DMDownloadsPanel *weakSelf = self;
     __block int misses = 0, switcherTicks = 0;
     CGSize openedIn = (self.hostWindow ?: self.panel.window).bounds.size;
-    NSString *front = DMDownloadsFrontBundle();
+    __block NSString *front = DMDownloadsFrontBundle();
     NSTimer *t = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
         DMDownloadsPanel *me = weakSelf;
         if (!me || !me.panel) { [timer invalidate]; return; }
+        if (DMDLScreenDark()) {   // (677: on an iPad without a passcode nothing else told it, and this watch looked ten times a second all night)
+            DMLog(@"[downloads] the screen went off: the panel closes");
+            [timer invalidate]; [me putBackLifted]; [me dismissAnimated:NO]; return;
+        }
+        if ([me hostIsGone]) {
+            DMLog(@"[downloads] its display was unplugged: the panel closes");
+            [timer invalidate]; [me putBackLifted]; [me dismissAnimated:NO]; return;
+        }
         if (me.dragLifted) { misses = 0; switcherTicks = 0; return; }   // (an item on the finger: the panel goes when it is dropped)
         CGSize now = (me.hostWindow ?: me.panel.window).bounds.size;
         if (!CGSizeEqualToSize(now, openedIn)) {   // turned: the Dock re-lays out and the panel would point at the wrong place
             DMLog(@"[downloads] the screen turned: the panel closes");
             [timer invalidate]; [me dismissAnimated:NO]; return;
         }
-        if (![DMDownloadsFrontBundle() isEqualToString:front]) {   // another app came to the front
+        NSString *frontNow = DMDownloadsFrontBundle();
+        if (![frontNow isEqualToString:front] && [me frontOfItsTap]) front = frontNow;
+        if (![frontNow isEqualToString:front]) {   // another app came to the front
             DMLog(@"[downloads] the front app changed: the panel closes");
             [timer invalidate]; [me dismissAnimated:YES]; return;
         }
@@ -1941,6 +1991,14 @@ static BOOL DMDownloadsSwitcherVisible(void) {
 // Items came or went while the Mac stack is open (a download started, finished, was cancelled; the folders read again): the same items update in place
 // (a download's bar), others fill the fan or the grid again; when the new count calls for another shape (MSBDDLMacRebuild, 1.8.9.6: a fan of 5 that
 // lost them all is the "No Items" grid, a grid of 0 that got 5 a fan, a grid whose columns or rows change its size), it is built again in that shape.
+// An item is held or its menu is open, and what the stack shows changed: the rows stay under the finger, and follow as soon as that is over. (They waited
+// for the next change, and the open stack kept rows of files that had gone, 700.)
+- (void)dm_applyWhenFree {
+    if (self.applyWaits) return;
+    self.applyWaits = YES;
+    __weak DMDownloadsPanel *wp = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ wp.applyWaits = NO; [wp dm_applyMergedItemsInOpenPanel]; });
+}
 - (void)dm_applyMac:(NSArray<DMDownload *> *)want {
     NSArray<DMDownload *> *had = self.results ?: @[];
     BOOL same = had.count == want.count;
@@ -1959,7 +2017,7 @@ static BOOL DMDownloadsSwitcherVisible(void) {
         }
         return;
     }
-    if (self.dragRow || self.dragLifted || DMDLItemMenuOpen()) return;   // (an item held, carried or its menu open: rebuilt at the next change)
+    if (self.dragRow || self.dragLifted || DMDLItemMenuOpen()) { [self dm_applyWhenFree]; return; }
     self.results = want;
     if (MSBDDLMacRebuild(self.macView, self.macGridCols, self.macGridRows, want.count, self.macDockSide != 0, self.macGridMaxRows)) { [self dm_rebuildMac]; return; }
     if (self.macView == MSBD_DL_VIEW_FAN) [self dm_fillFan]; else [self dm_fillGrid];
@@ -2095,9 +2153,19 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 // closes at the drop. A press that never moves opens the item, as a tap does. Finder switched off: the press does nothing more than a tap.
 // 1.8.8.1: held still for kDMDLHoldMenu, the press opens the item's menu instead (-openItemMenu:at:how:); moved after that, the menu closes and the
 // item comes out; let go, the menu stays and nothing opens.
+// One item at a time: is another row held or carried by a finger that is still down? (A second finger on another row took the first one's place: its
+// drag never ended, the picture of the file stayed on the screen, and the second file was opened, 693.)
+- (BOOL)otherRowHeld:(DMDownloadRow *)row {
+    DMDownloadRow *held = self.dragRow;
+    if (!held || held == row) return NO;
+    for (UIGestureRecognizer *g in held.gestureRecognizers)
+        if ([g isKindOfClass:[UILongPressGestureRecognizer class]] && (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged)) return YES;
+    return NO;
+}
 - (void)rowPress:(UILongPressGestureRecognizer *)g {
     DMDownloadRow *row = (DMDownloadRow *)g.view;
     if (row.download.active) return;   // (an active download cannot be dragged out while incomplete)
+    if ([self otherRowHeld:row]) return;
     UIWindow *w = row.window;
     id<UICoordinateSpace> scr = (w.screen ?: [UIScreen mainScreen]).coordinateSpace;
     CGPoint sp = [row convertPoint:[g locationInView:row] toCoordinateSpace:scr];
@@ -2278,7 +2346,7 @@ static NSString *DMDLRowPoolKey(DMDownload *d) {
             for (NSUInteger i = 0; i < wantResults.count; i++) {
                 if (wantResults[i].active) [liveRows[i] dm_updateActiveFromDownload:wantResults[i]];
             }
-        }
+        } else [self dm_applyWhenFree];
         return;
     }
 
@@ -2466,7 +2534,7 @@ static BOOL DMDLHardwareKeyboard(void) {
     }
     if (self.openFocusLock || !self.panel.window || !DMDLHardwareKeyboard()) return;
     NSString *how = nil;
-    self.openFocusLock = MSBDFocusLock(self.panel.window.windowScene, @"MacDock Downloads panel", &how);
+    self.openFocusLock = MSBDFocusLockIn(self.panel.window.windowScene, @"MacDock Downloads panel", &how);   // (the panel can hang from another display's Dock)
     DMLog([NSString stringWithFormat:@"[downloads] keyboard focus to SpringBoard while the panel is open: %@%@", self.openFocusLock ? NSStringFromClass([self.openFocusLock class]) : @"no lock",
            how ? [NSString stringWithFormat:@" (the %@ call)", how] : @""]);
 }
@@ -2654,6 +2722,7 @@ static BOOL DMDLHardwareKeyboard(void) {
     NSArray<DMDownload *> *items = gDLSnapItems;
     int n = MSBDDLPileCount(items.count);
     if (!MSBD_DL_STYLE_SHIPPED || gDLStyle != MSBD_DL_STYLE_MAC || !n || self.bounds.size.width < 16.0) return NO;
+    DMDLHiddenAppsLook();   // (an app hidden since: its files leave the pile, read anew)
     NSMutableString *key = [NSMutableString stringWithFormat:@"%.2fx%.2f", self.bounds.size.width, self.bounds.size.height];
     for (int k = 0; k < n; k++) [key appendFormat:@"|%@|%.3f|%d", items[k].url.path, items[k].date.timeIntervalSince1970, DMThumbCached(items[k]) != nil];
     if (self.image.image && [key isEqualToString:self.pileKey]) return YES;
@@ -2732,10 +2801,13 @@ static BOOL DMDLHardwareKeyboard(void) {
 
 // The warm list changed while a stack is open (DMDLSnapshotSet: a watched folder changed): the open stack shows the folders as they are now, in place
 // (-dm_applyMergedItemsInOpenPanel), in either style -- before, it followed only the download progress's own "finished" signal, and a download that finished as that
-// signal missed it stayed out of the open fan until it was opened again (iPadOS 16.7.7, 30 Nov). Same sources only (another choice: -dm_refreshOpenFromDisk).
+// signal missed it stayed out of the open fan until it was opened again (iPadOS 16.7.7, 30 Nov). Other sources too (700): On My iPad's Downloads counts only
+// while something is in it, so its first file never came into an open stack, and its last one never left it.
 static void DMDLOpenStackFollows(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items) {
     DMDownloadsPanel *p = [DMDownloadsPanel shared];
-    if (![p isOpen] || !DMDLSameSources(p.sources, sources) || DMDLSameItems(p.completedItems, items)) return;
+    BOOL other = !DMDLSameSources(p.sources, sources);
+    if (![p isOpen] || (!other && DMDLSameItems(p.completedItems, items))) return;
+    if (other) { p.sources = sources; if (!p.macView) [p dm_buildHeader]; }
     DMLog([NSString stringWithFormat:@"[downloads] the open stack follows the folders: %lu -> %lu items", (unsigned long)p.completedItems.count, (unsigned long)items.count]);
     p.completedItems = items;
     [p dm_applyMergedItemsInOpenPanel];
@@ -2981,6 +3053,7 @@ __attribute__((visibility("default"))) BOOL MSBDDownloadsPanelEscape(void) {
     if (DMDLItemMenuOpen()) return NO;   // (an item's menu over the panel: Esc closes that menu, as it closes any of our menus -- 1.8.8.1)
     // (text in the search field: Esc clears it first, as the field's own Esc does -- the key comes this way, not to the field's key command, while
     //  SpringBoard holds the keys, which is always while the panel is open with a hardware keyboard: "zzqx" typed, one Esc closed the panel, M1 29 Oct)
+    if (MSBDComposing(p.searchField)) return NO;
     if (p.searchField.text.length) { [p searchEscape]; return YES; }
     DMLog(@"[downloads] closes: Esc");
     [p dismissAnimated:YES];
@@ -3081,6 +3154,7 @@ void MSBDDownloadsSetSource(NSString *bundleOrSafari, BOOL on) {
         CFPreferencesSetValue(CFSTR("downloadApps"), (__bridge CFPropertyListRef)apps, DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     }
     CFPreferencesSynchronize(DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post(MSBD_DL_SOURCES_NOTIFY);   // (as Settings' rows: the iPad's icon and the progress watch its folders from now on, 694)
     DMLog([NSString stringWithFormat:@"[downloads] source %@ %@ (from the TV)", bundleOrSafari, on ? @"on" : @"off"]);
 }
 #endif

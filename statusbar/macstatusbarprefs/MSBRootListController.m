@@ -31,6 +31,7 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 #import "../../common/PrewarmDefault.h"   // (Prewarm Apps, 1.7.7: never set, off on a 2 GB iPad and on with more, as SpringBoard reads it)
 #import "../../common/TailspinGuard.h"   // (Keep Tailspin Off, 1.7.9: never set, on with 2 GB; offered where the helper found it does something)
 #import "../../common/OwnPageState.h"   // (1.7.9: the conditions and rows this page leaves out, shared with the Settings search -- OwnPageRows.h)
+#import "../../common/EnginesApply.h"   // (the root helper's word that the engines load as picked)
 #import "../../common/CCStyleNow.h"   // (Control Center Style, 1.8.0: the rule and what it is given; the choices' table, ExclusiveChoice.h)
 #import "../../common/ChoicePage.h"   // (1.8.0: what each row of a choice page shows -- Window Engine, Control Center Style, Banner Style)
 #import "../../common/BannerStyleNow.h"   // (Banner Style, 1.8.0 item 2: the rule and what it is given -- Mac, iPadOS or Destra)
@@ -97,7 +98,39 @@ static NSArray<NSString *> *MSBOtherChoiceLibraries(NSString *choice, NSString *
 	}];
 	return [out sortedArrayUsingSelector:@selector(compare:)];
 }
+// Are the files as the choice wants them (iCleaner Pro: the root helper's renaming is through)? The others' off, its own on where they are installed.
+static BOOL MSBChoiceFilesStand(NSString *choice, NSString *value) {
+	for (NSString *l in MSBOtherChoiceLibraries(choice, value)) if (MSBLibraryPresent(l, @"dylib")) return NO;
+	for (NSString *l in MSBDExLibs(choice, value)) if (!MSBLibraryPresent(l, @"dylib") && MSBLibraryPresent(l, @"disabled")) return NO;
+	return YES;
+}
 static NSArray<NSString *> *MSBOtherEngineLibraries(NSString *engine) { return MSBOtherChoiceLibraries(@"windowEngine", engine); }
+// The root helper is asked 0.4 s after a pick, as ever, so that quick picks are one question -- and at once when Settings is left or Respring Now is pressed: the
+// question went unasked with Settings closed right after the switch, and the old engine loaded once more (694). When it was asked: gMSBEnginesAsked.
+static BOOL gMSBEnginesToAsk; static uint64_t gMSBEnginesAsked;
+static void MSBEnginesPost(void) {
+	if (!gMSBEnginesToAsk) return;
+	gMSBEnginesToAsk = NO; gMSBEnginesAsked = MSBDEnginesNow();
+	notify_post(MSBD_ENGINES_APPLY);
+}
+static void MSBAskEngines(void) {
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ for (NSString *n in @[UIApplicationWillResignActiveNotification, UIApplicationWillTerminateNotification]) [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *x) { MSBEnginesPost(); }]; });
+	gMSBEnginesToAsk = YES;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBEnginesPost(); });
+}
+// Respring Now where the helper has to be through first (Enable Windowing, Status Bar Style): its word (EnginesApply.h), and with iCleaner Pro the engines' files
+// as `engine` wants them (698; "" none, nil: not looked at). 4 s at most, `least` at least.
+static void MSBRespring(void);
+static void MSBRespringAfterEngines(double least, NSString *engine) {
+	MSBEnginesPost();
+	uint64_t asked = gMSBEnginesAsked;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		[NSThread sleepForTimeInterval:least];
+		for (int i = 0; asked && i < 40 && !(MSBDEnginesDoneSince(asked) && (!engine || MSBChoiceFilesStand(@"windowEngine", engine))); i++) [NSThread sleepForTimeInterval:0.1];
+		dispatch_async(dispatch_get_main_queue(), ^{ MSBRespring(); });
+	});
+}
 // Every change we make to Choicy's lists is RECORDED (kMSBChoicyChanges: list -> entry -> "added"/"removed", the net effect of all our changes), so
 // that if Mac Status Bar is ever switched off without being removed, MacSettings' root helper (sshtoggled) can undo exactly our changes and nothing
 // else -- only where an entry is still as we left it; everything the user changes in Choicy is theirs (2026-09-24).
@@ -653,7 +686,7 @@ MSBD_LINE_SWITCH_METHODS
 		[self reloadSpecifiers];
 		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:on ? @"The stock status bar turns on after a respring." : @"The Mac status bar comes back after a respring." preferredStyle:UIAlertControllerStyleAlert];
 		[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBRespring(); });   // (SpringBoard gives the engine its settings back first)
+			MSBRespringAfterEngines(0.4, nil);   // (SpringBoard gives the engine its settings back first, and the helper is through)
 		}]];
 		[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
 		[self presentViewController:alert animated:YES completion:nil];
@@ -695,7 +728,7 @@ MSBD_LINE_SWITCH_METHODS
 		}
 	} else if (MSBiCleanerInstalled() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) {
 		// MacSettings' root helper does iCleaner's renaming (it reads the style from our preferences itself; see sshtoggled/main.m)
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ notify_post("com.besiktasliseba.msb.engines.apply"); });
+		MSBAskEngines();
 		if (want != loaded) {
 			title = @"Respring to Switch Control Center";
 			message = want ? @"BigSurCenter loads again after a respring." : [NSString stringWithFormat:@"BigSurCenter stops loading after a respring, and the %@ Control Center is used.", name];
@@ -716,6 +749,7 @@ MSBD_LINE_SWITCH_METHODS
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
 	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		if (!viaHelper) { MSBRespring(); return; }
+		MSBEnginesPost();
 		// (iCleaner Pro: the helper renames within a moment; wait for it, at most 3 s, before the respring -- off the main thread, as LineSwitch.h)
 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 			for (int i = 0; i < 30 && MSBLibraryPresent(@"BigSurCenter", @"dylib") != want; i++) [NSThread sleepForTimeInterval:0.1];
@@ -754,7 +788,7 @@ MSBD_LINE_SWITCH_METHODS
 		}
 	} else if (MSBiCleanerInstalled() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) {
 		// MacSettings' root helper does iCleaner's renaming (it reads the style from our preferences itself; see sshtoggled/main.m)
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ notify_post("com.besiktasliseba.msb.engines.apply"); });
+		MSBAskEngines();
 		if (want != loaded) {
 			title = @"Respring to Switch Banners";
 			message = want ? [@"Destra loads again after a respring." stringByAppendingString:destraOn ? @"" : destraOff]
@@ -776,6 +810,7 @@ MSBD_LINE_SWITCH_METHODS
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
 	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		if (!viaHelper) { MSBRespring(); return; }
+		MSBEnginesPost();
 		// (iCleaner Pro: the helper renames within a moment; wait for it, at most 3 s, before the respring -- off the main thread, as LineSwitch.h)
 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 			for (int i = 0; i < 30 && MSBLibraryPresent(kMSBDDestraLib, @"dylib") != want; i++) [NSThread sleepForTimeInterval:0.1];
@@ -1911,7 +1946,7 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		MSBSetStockBarStored(on);
 		// (the helper applies engine exclusivity for the new style before the respring: in stock mode the chosen engine loads even with windowing
 		// switched off in Mac mode, and back in Mac mode that switch counts again -- sshtoggled ChosenEngine)
-		if (MSBDGateWanted() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) notify_post("com.besiktasliseba.msb.engines.apply");
+		if (MSBDGateWanted() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) { gMSBEnginesToAsk = YES; MSBEnginesPost(); }
 		if (!on && MSBDGuardNoteEndsOnChange()) {   // (back to Mac after the crash guard picked Stock: its note goes, as a switch change ends it; LineSwitch.h)
 			CFPreferencesSetValue(CFSTR(MSBD_GUARD_ACTION_KEY), NULL, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 			CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -2041,11 +2076,12 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if (!MSBDGateWanted()) return;   // (untested iPadOS / safe mode: the rows are greyed; nothing may change Choicy or the engines -- LineSwitch.h)
 	BOOL helper = access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0;
 	if ([[specifier propertyForKey:@"key"] isEqual:@"windowingEnabled"]) {
-		if (helper) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ notify_post("com.besiktasliseba.msb.engines.apply"); });
+		if (helper) MSBAskEngines();
 		BOOL on = [value boolValue];   // (the respring is offered like every other change that needs one)
 		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:on ? @"Windowing turns on after a respring." : @"Windowing turns off after a respring." preferredStyle:UIAlertControllerStyleAlert];
 		[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBRespring(); });   // (after the helper's 0.4 s)
+			id stored = on ? CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("windowEngine"), kMSBBarDomain)) : @"";
+			MSBRespringAfterEngines(0.2, helper && !MSBChoicyInstalled() && MSBiCleanerInstalled() && [stored isKindOfClass:[NSString class]] ? stored : nil);
 		}]];
 		[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
 		[self presentViewController:alert animated:YES completion:nil];
@@ -2060,7 +2096,7 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if (windowingOff) return;
 	NSString *engine = value;
 	NSDictionary *names = @{@"aerial": @"Aerial", @"milkyway": @"MilkyWay4", @"zetsu": @"Zetsu", @"stagemanager": @"Stage Manager"};
-	NSString *title = nil, *message = nil; BOOL offerRespring = NO, offerICleaner = NO;
+	NSString *title = nil, *message = nil; BOOL offerRespring = NO, offerICleaner = NO, viaHelper = NO;
 	if (MSBChoicyInstalled()) {
 		if (MSBChoicyApplyEngine(engine)) {
 			NSMutableOrderedSet *others = [NSMutableOrderedSet orderedSet];   // (engine names, not library names: MilkyWay3SubModule is part of MilkyWay4)
@@ -2073,11 +2109,11 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		}
 	} else if (MSBiCleanerInstalled() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) {
 		// MacSettings' root helper does iCleaner's renaming for us (it re-reads the choice from our preferences itself; see sshtoggled/main.m)
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ notify_post("com.besiktasliseba.msb.engines.apply"); });
+		MSBAskEngines();
 		title = @"Respring to Switch Engines";
 		message = [NSString stringWithFormat:@"Only %@ will load after a respring.", names[engine] ?: engine];
 		if (MSBEngineState(engine) == 1) message = [message stringByAppendingFormat:@" %@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own.", MSBEngineNameVersion(engine)];
-		offerRespring = YES;
+		offerRespring = viaHelper = YES;
 	} else if (MSBiCleanerInstalled()) {
 		NSMutableArray *on = [NSMutableArray array];
 		for (NSString *l in MSBOtherEngineLibraries(engine)) if (MSBLibraryPresent(l, @"dylib")) [on addObject:l];
@@ -2111,7 +2147,15 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		}
 	}
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBRespring(); }]];
+	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		if (!viaHelper) { MSBRespring(); return; }
+		MSBEnginesPost();
+		// (iCleaner Pro: as the Control Center Style's -- the helper is asked 0.4 s after the pick; a respring before it has renamed loads the old engine again)
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			for (int i = 0; i < 30 && !MSBChoiceFilesStand(@"windowEngine", engine); i++) [NSThread sleepForTimeInterval:0.1];
+			dispatch_async(dispatch_get_main_queue(), ^{ MSBRespring(); });
+		});
+	}]];
 	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:@"Open iCleaner Pro" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"icleaner://"] options:@{} completionHandler:nil];
 	}]];
@@ -2157,8 +2201,12 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	[self msb_updateHomeRows:YES];   // (back on the page: what Home does now -- a switch or the pointer may have changed elsewhere)
 	[self msb_prewarmMaybeChanged];   // (Prewarm Apps where the prewarm block is armed now)
 	[self msb_tailspinMaybeChanged];   // (Keep Tailspin Off where the root helper found it doing something now)
-	PSSpecifier *sizes = [self specifierForID:@"APP_WINDOW_SIZES"];   // (1.8.8: back from App Window Sizes, its count as stored now)
-	if (sizes) [self reloadSpecifier:sizes animated:NO];
+	// (1.8.8: back from App Window Sizes, its count as stored now; and the two switches that Optimize Performance has too: turned there, they stood as before, and a tap to
+	//  put one right turned it back, 694)
+	for (NSString *i in @[@"APP_WINDOW_SIZES", @"PREWARM_APPS", @"KEEP_TAILSPIN_OFF"]) {
+		PSSpecifier *row = [self specifierForID:i];
+		if (row) [self reloadSpecifier:row animated:NO];
+	}
 }
 - (void)viewDidDisappear:(BOOL)animated {
 	[super viewDidDisappear:animated];

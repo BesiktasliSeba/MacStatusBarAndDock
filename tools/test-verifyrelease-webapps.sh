@@ -33,27 +33,30 @@ variant same
 # (a release build's package step makes every text .plist / .strings binary: Theos's convert_xml_plist.sh under FINALPACKAGE; published 1.9.0's
 #  ents-*.plist are binary, the staging's XML -- 315's first form of the check failed the real 1.9.0 package on them)
 variant rel; for f in "$W/s-rel"/ents-*.plist; do plutil -convert binary1 "$f" || exit 1; done
+for f in "$W/s-rel/Template.app/en.lproj"/*.strings; do [ -f "$f" ] || { echo "FAIL  no words in the template's en.lproj"; exit 1; }; plutil -convert xml1 "$f" || exit 1; done   # (and its words in another form, the same ones)
+variant word; wf=$(ls "$W/s-word/Template.app/en.lproj"/*.strings | head -1); plutil -insert msbdtestkey -string "another word" "$wf" || exit 1
 variant ent; plutil -replace com\.apple\.private\.security\.no-sandbox -bool NO "$W/s-ent/ents-app.plist" 2>/dev/null || plutil -insert msbd-test-key -bool YES "$W/s-ent/ents-app.plist" || exit 1; plutil -convert binary1 "$W/s-ent/ents-app.plist" || exit 1
 variant js; printf ' ' >> "$W/s-js/0-webapps.js"
 variant tpl; printf 'x' >> "$W/s-tpl/Template.app/Info.plist"
 variant extra; mkdir -p "$W/s-extra/Template.app/Frameworks/GeckoView.framework"; cp "$W/share/GeckoView" "$W/s-extra/Template.app/Frameworks/GeckoView.framework/GeckoView"
 variant gone; rm "$W/s-gone/GeckoView"
 variant link; rm "$W/s-link/ents-app.plist"; ln -s ../../../../../../../tmp/x "$W/s-link/ents-app.plist"
-for v in same rel ent js tpl extra gone link; do mk $v || { echo "FAIL  making the $v package"; exit 1; }; done
+for v in same rel word ent js tpl extra gone link; do mk $v || { echo "FAIL  making the $v package"; exit 1; }; done
 run() {   # <gate>: the checks; 0 when all pass
   local f=0 out
   out=$(section "$1" same)
   if echo "$out" | grep -q "ok: the Web Apps share is this tree's staging" && ! echo "$out" | grep -q NO-GO; then echo "PASS  the share as the tree stages it: ok"
   else echo "FAIL  the share as the tree stages it: not ok ($(echo $out | head -c 300))"; f=1; fi
   out=$(section "$1" rel)
-  if echo "$out" | grep -q "ok: the Web Apps share is this tree's staging" && ! echo "$out" | grep -q NO-GO; then echo "PASS  the share as a release build packs it (its plists binary): ok"
-  else echo "FAIL  the share as a release build packs it (its plists binary): not ok ($(echo $out | head -c 300))"; f=1; fi
+  if echo "$out" | grep -q "ok: the Web Apps share is this tree's staging" && ! echo "$out" | grep -q NO-GO; then echo "PASS  the share as a release build packs it (its plists and its words in another form): ok"
+  else echo "FAIL  the share as a release build packs it (its plists and its words in another form): not ok ($(echo $out | head -c 300))"; f=1; fi
   chk() {   # <name> <what> <line it must print>
     out=$(section "$G_RUN" "$1")
     if echo "$out" | grep -q -F "$3"; then echo "PASS  $2: NO-GO"; else echo "FAIL  $2: not caught ($(echo $out | head -c 300))"; f=1; fi
   }
   G_RUN=$1
   chk ent "an entitlements plist with other contents (binary, as packed)" "NO-GO: WebApps/ents-app.plist: not this tree's staging's file"
+  chk word "one word more in the template's .strings" "$(basename "$wf"): not this tree's staging's file"
   chk js "0-webapps.js changed by one byte" "NO-GO: WebApps/0-webapps.js: not this tree's staging's file"
   chk tpl "a Template.app file changed" "NO-GO: WebApps/Template.app/Info.plist: not this tree's staging's file"
   chk extra "a Frameworks folder the staging leaves out (a Mach-O)" "NO-GO: WebApps/Template.app/Frameworks/GeckoView.framework/GeckoView: not a file of this tree's staging"

@@ -60,10 +60,10 @@ check "a downgrade to a version before 1.8.0 (the prerm's --giveback-styles): ou
    && grep -q 'strcmp(argv\\[1\\], \"--restore-msb-off\") != 0 && strcmp(argv\\[1\\], \"--giveback-styles\") != 0) return 0;' $H"
 check "  ... the partial give-back: ExclusiveChoice.h's, Choicy and the record written as mobile, the record kept (never deleted: Settings would make one from its old copy)" \
   "awk '/^static void GiveBackChoicyEntriesOf/,/^}/' $H > \$W/gbe && grep -q 'NSArray \\*log = MSBDExChoicyUndoOnly(cur, record, libs);' \$W/gbe \
-   && grep -q 'AsMobile(^BOOL{ return \\[cur writeToFile:@CHOICYPREFS atomically:YES\\]; });' \$W/gbe && grep -q 'notify_post(\"com.opa334.choicyprefs/ReloadPrefs\");' \$W/gbe \
+   && grep -q 'if (!AsMobile(^BOOL{ return \\[cur writeToFile:@CHOICYPREFS atomically:YES\\]; })) {' \$W/gbe && grep -q 'notify_post(\"com.opa334.choicyprefs/ReloadPrefs\");' \$W/gbe \
    && grep -q 'AsMobile(^BOOL{ return \\[record writeToFile:@CHOICYRECORD atomically:YES\\]; });' \$W/gbe && ! grep -q 'unlink' \$W/gbe"
 check "safe mode and an untested iPadOS (not meant to run): our Choicy entries for every library of the table given back too, as the iCleaner Pro renames (review 7)" \
-  "awk '/^static void ApplyEngines\\(NSString \\*reason\\)/,/^}/' $H > \$W/ae && awk '/if \\(!TweakMeantToRun\\(\\)\\) \\{/{t=NR} /GiveBackAll\\(off\\);/{g=NR} /if \\(ChoicyInstalled\\(status\\)\\) GiveBackChoicyEntriesOf\\(MSBDExAllLibs\\(\\), off\\);/{c=NR} /return;/{if (c && !r) r=NR} END{exit !(t && g > t && c > g && r > c)}' \$W/ae"
+  "awk '/^static void ApplyEngines\\(NSString \\*reason\\)/,/^}/' $H > \$W/ae && awk '/if \\(!TweakMeantToRun\\(\\) && !ReadyForNextStart\\(asked\\)\\) \\{/{t=NR} /GiveBackAll\\(off\\);/{g=NR} /if \\(ChoicyInstalled\\(status\\)\\) GiveBackChoicyEntriesOf\\(MSBDExAllLibs\\(\\), off\\);/{c=NR} /return;/{if (c && !r) r=NR} END{exit !(t && g > t && c > g && r > c)}' \$W/ae"
 check "the engines' default (EngineToKeep, nothing picked) asks ExclusiveChoice.h's reader, Choicy's settings and our record from its paths -- no copy of the rule of its own left (1.8.1 item 3)" \
   "awk '/^static NSString \\*EngineToKeep\\(NSString \\*status, BOOL \\*windowing, BOOL \\*picked\\) \\{/,/^}/' $H > \$W/etk && [ -s \$W/etk ] \
    && grep -q 'return MSBDExEngineCanBeDefault(lib, choicy, record, renamed, Exists(' \$W/etk \

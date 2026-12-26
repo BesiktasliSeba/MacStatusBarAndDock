@@ -67,7 +67,7 @@ static BOOL DMGlobeVolumePress(UIPress *p) __attribute__((noinline));
 static void DMGlobeVolumeRelease(UIPress *p) __attribute__((noinline));
 static BOOL DMGlobeVolumePress(UIPress *p) {
     UIKey *key = p.key;
-    BOOL chord = key && ((unsigned long long)key.modifierFlags & GLOBE_FLAG) && (key.keyCode == OPTION_KEYCODE || key.keyCode == CONTROL_KEYCODE);
+    BOOL chord = key && ((unsigned long long)key.modifierFlags & GLOBE_FLAG) && !(key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift)) && (key.keyCode == OPTION_KEYCODE || key.keyCode == CONTROL_KEYCODE);   // (with Command or Shift held it is the start of another shortcut, 657)
     // (Window Tiling Keys offered: the chord waits for its key's release, and any other key -- the arrow of Globe-Control-Left -- ends it: ModifierTap.h)
     // (the other chord key held too -- Globe-Control-Option -- told by this press's own flags: no tap of either, however often it is handed over)
     int tap = MSBDModTapDown(&gTap, key ? (int)key.keyCode : 0, chord, key && MSBDModTapOtherHeld((int)key.keyCode, (unsigned long long)key.modifierFlags), gDefer);

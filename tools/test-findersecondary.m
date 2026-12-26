@@ -116,6 +116,15 @@ static void KReset(void) {
     [gW msbd_setTestDragLifted:NO];
 }
 
+// A finger that holds: the window's own press recognizer as it begins and ends, at a place of the test's.
+@interface KHold : UILongPressGestureRecognizer { @public UIGestureRecognizerState kState; UIView *kView; CGPoint kAt; } @end
+@implementation KHold
+- (UIGestureRecognizerState)state { return kState; }
+- (UIView *)view { return kView; }
+- (CGPoint)locationInView:(UIView *)v { return [kView convertPoint:kAt toView:v]; }
+@end
+static void KHoldNow(KHold *h, UIGestureRecognizerState s) { h->kState = s; ((void (*)(id, SEL, id))objc_msgSend)(gW, NSSelectorFromString(@"dm_dragPress:"), h); }
+
 static void KCrashed(int sig) {
     void *f[48]; int n = backtrace(f, 48);
     fprintf(stderr, "CRASH signal %d in step: %s\n", sig, gKStep);
@@ -334,6 +343,27 @@ int main(void) {
         c = [gW contextMenuInteraction:KMenuOf(list) configurationForMenuAtLocation:CGPointMake(120, 20)];
         [gW msbd_setTestMenuByHold:NO];
         KCheck(c != nil && gKShown.count == 0, @"  ... the hold's own ask still gets the menu's configuration, and opens nothing by itself");
+
+        // 15. the folder changes while the finger holds (a copy, a download, an archive unpacking into it, 817)
+        KSTEP("15. the folder changes during a hold");
+        gMSBDTestShowMenuFn = KShowMenuHook;
+        for (int i = 0; i < 4; i++) {
+            KReset(); [gW msbd_setTestItems:items]; list.kRows = 3;
+            KHold *h = [[KHold alloc] initWithTarget:nil action:nil]; h->kView = list; h->kAt = i == 3 ? CGPointMake(300, 400) : CGPointMake(120, 20);
+            [gW setValue:[NSValue valueWithCGPoint:[list convertPoint:h->kAt toCoordinateSpace:list.window.screen.coordinateSpace]] forKey:@"dragDown"];
+            KHoldNow(h, UIGestureRecognizerStateBegan);
+            DMFinderItem *came = KItem(@"Arrived.zip", NO);
+            if (i == 1) { [gW msbd_setTestItems:[@[came] arrayByAddingObjectsFromArray:items]]; list.kRows = 4; }   // (it stands where the held one stood)
+            if (i == 2) { [gW msbd_setTestItems:@[items[1], items[2]]]; list.kRows = 2; }                             // (the held one is gone)
+            if (i == 3) { [gW msbd_setTestItems:[items arrayByAddingObjectsFromArray:@[came, came, came, came, came, came, came, came, came]]]; list.kRows = 12; }
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.7]];
+            NSArray *sel = [gW msbd_testSel].array, *rows = KShownTitles(0);
+            if (i == 0) KCheck(gKShown.count == 1 && [sel isEqual:@[items[0].path]] && KHasAll(rows, fileRows), @"a finger holds a file: the file's menu, the file selected");
+            if (i == 1) KCheck(gKShown.count == 1 && [sel isEqual:@[items[0].path]] && KHasAll(rows, fileRows), [NSString stringWithFormat:@"  ... another file came in under the finger meanwhile: the menu is about the file that was held (%@)", [sel.firstObject lastPathComponent]]);
+            if (i == 2) KCheck(gKShown.count == 0 && sel.count == 0, [NSString stringWithFormat:@"  ... the held file is gone: no menu, not the next file's (%@)", [sel.firstObject lastPathComponent] ?: @"none"]);
+            if (i == 3) KCheck(gKShown.count == 1 && sel.count == 0 && [rows containsObject:@"New Folder"], [NSString stringWithFormat:@"  ... the empty space was held and a file came there: the folder's menu (%@)", [sel.firstObject lastPathComponent] ?: @"none"]);
+            KHoldNow(h, UIGestureRecognizerStateEnded);
+        }
         printf("%d PASS, %d FAIL, %d SKIP\n", gKPasses, gKFails, gKSkips);
         fflush(stdout);
         _exit(gKFails > 98 ? 98 : gKFails);

@@ -655,7 +655,13 @@ check(rc == 0 and ids() == [] and F1 in record()["retired"] and not [p for p in 
 open(os.path.join(W, "ldid.rc"), "w").write("1")
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
 check(rc == 1 and "signed" in out and ids() == [] and not [n for n in os.listdir(APPS) if "local.webapp" in n], "ldid fails: refused, nothing left (%s)" % out)
+check(not os.path.exists(ENG), "  ... nor the engine that came for it: 294 MB without a web app whose removal takes it along (708)")
 os.remove(os.path.join(W, "ldid.rc"))
+os.rename(r("/var/jb/usr/bin/ldid"), r("/var/jb/usr/bin/ldid.away"))
+n0 = len(http_lines())
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+check(rc == 1 and "package ldid" in out and ids() == [] and len(http_lines()) == n0 and not os.path.exists(ENG), "ldid is not installed: said before anything is fetched (%s)" % out)
+os.rename(r("/var/jb/usr/bin/ldid.away"), r("/var/jb/usr/bin/ldid"))
 open(os.path.join(W, "uicache.rc"), "w").write("3")
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
 U1 = ids()[0] if ids() else "local.webapp.bbbbbbbbbbbbbbbb"
@@ -796,6 +802,22 @@ except subprocess.TimeoutExpired:
 check(rc == 0 and t1 - t0 < 18 and arc != 0 and not os.path.exists(ENG) and ids() == [] and not webapp_bundles(),
       "W12: uninstall-all during a slow download ends it and finishes in %.1f s (add rc %s; %s; engine %s, apps %s)" % (t1 - t0, arc, out,
       sorted(os.listdir(ENG)) if os.path.isdir(ENG) else "gone", webapp_bundles()))
+# 692: an update's refresh during a download the same: ended after ~10 s, not waited out (Sileo stood at "Configuring")
+write_test(url=URL.replace("/e.tipa", "/slow/e.tipa"))
+pa = subprocess.Popen([BIN, "add", "https://en.wikipedia.org", "Wikipedia"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+for _ in range(100):
+    if os.path.exists(STATE) and plist(STATE).get("phase") == "downloading":
+        break
+    time.sleep(0.1)
+t0 = time.time()
+rc, out = run("refresh")
+t1 = time.time()
+try:
+    arc = pa.wait(timeout=30)
+except subprocess.TimeoutExpired:
+    pa.kill(); arc = "still running"
+check(rc == 0 and t1 - t0 < 18 and arc not in (0, "still running"), "692: an update's refresh during a slow download ends it and finishes in %.1f s (add rc %s; %s)" % (t1 - t0, arc, out))
+run("uninstall-all")
 # W6: an add whose last steps take long (a slow uicache) gives Settings a sign of life at least every 20 s (its rule while not downloading)
 write_test()
 open(os.path.join(W, "uicache.sleep"), "w").write("24")
@@ -944,6 +966,39 @@ rc, out = run("set", "local.webapp.ffffffffffffffff", "keepRunning", "on")
 check(rc == 1 and "isn't on this iPad" in out, "WA4: refused: an id that isn't in the record (%s)" % out)
 rc, out = run("set", s1, "blockTrackers", "off")
 check(rc == 0 and site_mode().get("BlockTrackers") == "off" and entry_of(s1).get("blockTrackers") == "off", "WA4: block trackers off")
+# 570: Notifications and Badges is in the bundle's own dictionary (our MSBDWebApp beside the template's stamp), never in the record: the versions before
+# it refuse a record with a key they do not know, and every web app with it
+def ours():
+    return plist(b1 + "/Info.plist").get("MSBDWebApp")
+rec0 = open(RECORD, "rb").read() if "RECORD" in globals() else json.dumps(record(), sort_keys=True, default=str)
+def rec_now():
+    return open(RECORD, "rb").read() if "RECORD" in globals() else json.dumps(record(), sort_keys=True, default=str)
+check(ours() == {"template": STAMP}, "570: a new app: the switch is off, no key (%s)" % ours())
+check(plist(b1 + "/Info.plist").get("SBAppUsesLocalNotifications") is True, "570: every web app tells iPadOS that it may notify (without it iPadOS keeps no answer)")
+ino0, n0 = os.stat(exe1).st_ino, len(log_of("ldid.log"))
+rc, out = run("set", s1, "notifications", "on")
+check(rc == 0 and out == "ok" and ours() == {"template": STAMP, "notifications": True} and rec_now() == rec0, "570: on: in the web app's bundle, the record is as it was (%s, %s)" % (out, ours()))
+check(os.stat(exe1).st_ino != ino0 and len(log_of("ldid.log")) == n0 + 1 and site_mode().get("BlockTrackers") == "off", "570: the executable signed again on a copy; the other settings stay")
+rc, out = run("set", s1, "notifications", "on")
+check(rc == 0 and out == "ok" and len(log_of("ldid.log")) == n0 + 1, "570: on again: ok, nothing signed")
+run("set", s1, "keepRunning", "on")
+check(ours().get("notifications") is True and site_mode().get("KeepRunning") is True, "570: another setting keeps the switch")
+rc, out = run("rename", s1, "Wiki")
+check(rc == 0 and ours().get("notifications") is True, "570: a new name keeps the switch (%s)" % out)
+run("rename", s1, "Wikipedia"); run("set", s1, "keepRunning", "off")
+open(os.path.join(W, "ldid.rc"), "w").write("1")
+rc, out = run("set", s1, "notifications", "off")
+os.remove(os.path.join(W, "ldid.rc"))
+check(rc == 1 and "can't be changed" in out and ours().get("notifications") is True and rec_now() == rec0 and not os.path.exists(exe1 + ".new"), "570: a signing failure: still on, nothing half changed (%s)" % out)
+open(SHARE + "/Template.stamp", "w").write("0badc0de0badc0de\n")
+rc, out = run("refresh")
+check(rc == 0 and out == "ok 1 rebuilt, 0 failed" and ours() == {"template": "0badc0de0badc0de", "notifications": True}, "570: refresh (package upgrade) keeps the switch (%s, %s)" % (out, ours()))
+open(SHARE + "/Template.stamp", "w").write(STAMP + "\n")
+run("refresh")
+rc, out = run("set", s1, "notifications", "off")
+check(rc == 0 and ours() == {"template": STAMP} and rec_now() == rec0, "570: off: no key again (%s)" % ours())
+rc, out = run("set", s1, "notifications", "yes")
+check(rc == 1 and "isn't a web app setting" in out, "570: refused: a value that isn't on/off (%s)" % out)
 open(os.path.join(W, "ldid.rc"), "w").write("1")
 rc, out = run("set", s1, "blockTrackers", "strict")
 os.remove(os.path.join(W, "ldid.rc"))

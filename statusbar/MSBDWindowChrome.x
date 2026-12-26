@@ -511,12 +511,13 @@ static BOOL DMLightsOnTV(UIView *c) {
     NSArray *vis = nil;
     if (!gLightMagnify) why = @"switched off";
     else if (gGALightsInert) why = @"Guided Access";
-    else if (touch.type != UITouchTypeDirect) why = @"not a finger";
+    else if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) why = @"not a finger";
     else if (DMDesktopPointerTouch(touch, nil)) why = @"not a finger (pointer)";   // (a click on a light is the light's own click, as before)
     else if (DMLightsOnTV(c)) why = @"the display's cursor: the light's own click";
     else if (!c || !c.window || !c.userInteractionEnabled) why = @"no window";
 #if MSBD_LIGHT_LATCH_SHIPPED
     else if ([self latchOnPill:touch]) why = @"the big lights take it";   // (348: latched, and the touch is on the pill: its own press, on the window)
+    else if (self.outer && !MSBDLightLatchIsOut(&_ll)) why = @"a pill is out";   // (held out by the pointer: a second one left the first on the screen for good, 693)
 #endif
     else if ((vis = [self visibleLights]).count < 2) why = @"fewer than two lights shown";
     else {
@@ -529,6 +530,9 @@ static BOOL DMLightsOnTV(UIView *c) {
     return why == nil;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+#if MSBD_LIGHT_LATCH_SHIPPED
+    if (g == self.latchPress && self.outer) return NO;   // (a finger's pill came out while the pointer was held: one at a time)
+#endif
     if (g != self.press) return YES;   // (348: the hold's press and the latched pill's log their own begin)
     DMLog([NSString stringWithFormat:@"[lights] magnify: the press may begin (in %@)", NSStringFromClass([self.container.window class])]);
     return YES;
@@ -650,7 +654,7 @@ static BOOL DMLightsOnTV(UIView *c) {
         [d addSubview:g];
         [self.outer addSubview:d];
         [self.bigDots addObject:d];
-        [self.dotAlphas addObject:@(real.alpha < 0.01 ? 1.0 : real.alpha)];   // (0: an earlier pill still going: the light's own is 1)
+        [self.dotAlphas addObject:@1.0];   // (the light's own; what it shows now is the press's 0.7, a cell of the bar, or 0, an earlier pill still going: the bar's light stayed pale after a long press)
     }
     [space addSubview:self.outer];
     [self collapse:self.outer pill:self.pill big:self.bigDots];
@@ -1140,7 +1144,7 @@ static void DMLightMagnifyAttach(UIView *container, NSArray<UIControl *> *button
         press.minimumPressDuration = 0.0;
         press.allowableMovement = CGFLOAT_MAX;
         press.cancelsTouchesInView = YES;   // (the light's own tap is cancelled: the pill decides what the lift does)
-        press.allowedTouchTypes = @[@(UITouchTypeDirect)];   // (a pointer's click comes as type 0 too: -gestureRecognizer:shouldReceiveTouch: refuses it)
+        press.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypePencil)];   // (a pointer's click comes as type 0 too: -gestureRecognizer:shouldReceiveTouch: refuses it)
         press.delegate = m;
         m.press = press;
         [container addGestureRecognizer:press];
@@ -1151,7 +1155,7 @@ static void DMLightMagnifyAttach(UIView *container, NSArray<UIControl *> *button
         hold.minimumPressDuration = kMSBDLightLatchHold;
         hold.allowableMovement = kMSBDLightLatchSlop;
         hold.cancelsTouchesInView = YES;
-        hold.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypeIndirectPointer)];
+        hold.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypePencil), @(UITouchTypeIndirectPointer)];
         hold.delegate = m;
         m.latchPress = hold;
         [container addGestureRecognizer:hold];
@@ -1391,7 +1395,7 @@ static int DMLightLatchSkipped(void) { static int s = -1; if (s < 0) s = MSBDCra
     tap.minimumPressDuration = 0.0;
     tap.allowableMovement = CGFLOAT_MAX;
     tap.cancelsTouchesInView = YES;
-    tap.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypeIndirectPointer)];
+    tap.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypePencil), @(UITouchTypeIndirectPointer)];   // (the space takes every touch on the pill: the Pencil's did nothing at all, 693)
     tap.delegate = self;
     UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(latchHovered:)];
     hover.delegate = self;
@@ -2178,11 +2182,11 @@ static void DMOpenWindowMenu(UIButton *btn) {
         return;
     }
     BOOL enabled = (DMActiveEngine() != DMEngineNone || DMSMEngine()) && DMActiveApp() != nil && !otherBar;
-    if (enabled && DMBarFrontTVFills(DMExternalScreenOf(btn))) enabled = NO;   // (Zetsu: its windows are the iPad's -- a layout would take the app off that display)
+    if (enabled && DMBarFrontTVForeign(DMExternalScreenOf(btn))) enabled = NO;   // (any engine but Stage Manager: its windows are the iPad's -- a layout would take the app off that display)
     // (B69 review: such a bar names another app than the active one -- Finder on a display with no window, the other engines' TV app --, so the rows
     //  about the active app's own windows are not offered there either, as with no app: Move to Other Display, Bring All to Front, the list of its
     //  windows. Send All to Back, the swaps and the switches are the desktop's, as before)
-    BOOL aboutActive = !otherBar;
+    BOOL aboutActive = !otherBar && !DMBarFrontTVForeign(DMExternalScreenOf(btn));   // (nor on a display an app fills: the windows are the iPad's, 680)
     if (enabled && DMAppNeedsFullScreen([DMActiveApp() bundleIdentifier])) enabled = NO;   // a full-screen-only app: its window layouts are greyed out
     NSArray *sections = @[
         @[ @[@"Fill Screen", @"fill"], @[@"Center", @"center"] ],
@@ -2406,8 +2410,20 @@ static void DMTitleTapNative(DMNativeWindow *w, NSString *why) {
     if (action == kMSBDTitleZoom && gTitleDoubleTap == kMSBDTitleNeverSet) { [w zoom]; return; }   // (never set: its own zoom, the desktop and back, as before -- its green light's)
     if (action == kMSBDTitleMinimize) { [w minimize]; return; }
     if (action != kMSBDTitleFill && action != kMSBDTitleZoom) return;
+#if MSBD_EXT15
+    // (a window on another display: that display's desktop is the one it fills or zooms in, 652. The iPad's size was taken there)
+    __attribute__((cleanup(MSBDDisplayWinScopeOut), unused)) int onDisplay = DM_DISPDESK ? MSBDDisplayWinScopeIn(w) : 0;
+#endif
     CGRect fill = DMLayoutFrameInArea(@"fill", DMNativeDesktop(), [UIScreen mainScreen].bounds.size);
     BOOL zoom = action == kMSBDTitleZoom;
+#if MSBD_EXT15
+    if (onDisplay && !zoom) {   // (Fill there keeps the frame of before itself: a second double tap goes back to it)
+        BOOL there = MSBDWinNear(w.frame, fill);
+        MSBDDisplayWinPlace(w, there ? @"previous" : @"fill");
+        DMLog([NSString stringWithFormat:@"[titlebar] %@: %@ on the display %@", why, w.title ?: @"our window", there ? @"back from Fill" : @"at Fill"]);
+        return;
+    }
+#endif
     CGRect target = zoom ? MSBDTitleZoomFrame(w.frame, fill, w.minSize) : fill;   // (Zoom: its shape kept, as far as it fits)
     if (CGRectIsNull(target)) return;
     BOOL atTarget = MSBDWinNear(w.frame, target);

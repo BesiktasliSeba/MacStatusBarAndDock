@@ -83,6 +83,8 @@ MSBD_INTERNAL BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open);
 MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid);
 MSBD_INTERNAL dispatch_block_t MSBDMemoryQuitCalledOff(NSString *bid);
 MSBD_INTERNAL const void *MSBDMemoryMenuTextKey(void);
+MSBD_INTERNAL const void *MSBDMemoryMenuIconKey(void);     // (its item in a bar and its button there, for the bar's lists of its own things)
+MSBD_INTERNAL const void *MSBDMemoryMenuButtonKey(void);
 MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg);
 
 MSBD_INTERNAL void MSBDSpotlightBridgeInit(void);

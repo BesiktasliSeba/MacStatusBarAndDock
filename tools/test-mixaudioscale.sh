@@ -34,7 +34,7 @@ run() {   # $1 MixAudio.x, $2 MixAudioScale.h (may be missing), $3 work dir, $4 
   sc "  ... in a release build no stream format is read on the input scope (the app's format): only the DEBUG trace reads it" \
      "! clang -E -P -x c -DDEBUG=0 $d/notify.inc 2>/dev/null | grep -q 'kAudioUnitScope_Input' && clang -E -P -x c -DDEBUG=1 $d/notify.inc 2>/dev/null | grep -q 'kAudioUnitScope_Input' && [ \$(grep -c 'kAudioUnitScope_Input' $X) = 1 ]"
   sc "the app's own AudioUnitSetProperty of a stream format makes the unit's format be read again" \
-     "grep -q 'if (prop == kAudioUnitProperty_StreamFormat) { MAUnitState \\*st = MAStateFor(unit); if (st) MSBDMixScaleForget(&st->scale); }' $X"
+     "awk '/if \\(prop == kAudioUnitProperty_StreamFormat\\) \\{/ && !a {a=NR} a && !b && /pthread_mutex_lock\\(&gMAUnitsLock\\);/{b=NR} b && !c && /MAUnitState \\*st = MAStateFor\\(unit\\);/{c=NR} c && !d && /if \\(st\\) MSBDMixScaleForget\\(&st->scale\\);/{d=NR} END{exit !(a && b == a+1 && c == b+1 && d == c+1)}' $X"
   sc "a route change makes every unit's format be read again (an observer in the start, not in excluded processes)" \
      "grep -B1 'addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil usingBlock:^(NSNotification \\*n) { MAForgetUnitFormats(); }];' $X | grep -q 'if (!MAExcludedProcess())' && awk '/^%ctor \\{/,/^}/' $X | grep -q 'MAForgetUnitFormats'"
   sc "a new unit starts at full level with no format read (MSBD_MIX_SCALE_STATE_INIT); voice-processing units still never get the notification" \
@@ -66,6 +66,6 @@ if [ -z "$MA_X" ] && [ -z "$MA_H" ]; then
   mtf "an untouched buffer keeps the last gain (the next one jumps down)" h 's/        s->lastGain = 1.0f;   \/\/ \(this buffer/        \/\/ (this buffer/'
   mtf "the ramp per sample, not per frame (interleaved channels apart)" h 's/x\[c\] \*= g;/x[c] *= g + step * (float)c \/ (float)channels;/'
   mtf "no route-change observer" x 's/\n    if \(!MAExcludedProcess\(\)\)   \/\/ \(the output units.*?MAForgetUnitFormats\(\); \}\];//s'
-  mtf "the format not read again after the app sets one" x 's/if \(st\) MSBDMixScaleForget\(&st->scale\); \}/if (st) (void)st; }/'
+  mtf "the format not read again after the app sets one" x 's/\n        if \(st\) MSBDMixScaleForget\(&st->scale\);//'
 fi
 [ $rc = 0 ] && echo "test-mixaudioscale: all checks pass" || { echo "test-mixaudioscale: checks FAILED"; exit 1; }

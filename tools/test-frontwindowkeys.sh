@@ -33,7 +33,7 @@ site "DMFrontWindowTakesKeys: the rule decides, a hardware keyboard and a window
 keeps=$(fn "$S" 'static BOOL DMSpringBoardKeepsKeys(void) {')
 miss=""
 for w in '!DMScreenOnAndUnlocked()' 'DMSwitcherVisible()' 'DMCoverSheetShown()' 'gMSWOpen' 'DMControlCenterActive()' 'DMSpotlightShown()' 'DMLibraryVisible()' \
-         'gOverlay' 'gMenuWindow && !gMenuWindow.hidden' 'gDockMenuOpen' 'DMDesktopTypingNow()' 'MSBDCoreDesktopHasKeysNow()' '"MSBDDownloadsPanelShown"'; do
+         'gOverlay' 'gMenuWindow && !gMenuWindow.hidden' 'gDockMenuOpen' 'DMDesktopTypingNow()' 'MSBDCoreDesktopHasKeysNow()' '"MSBDDownloadsPanelShown"' 'DMNativeActiveApp()' 'MSBDCoreDeskSBTextInputTypingBut(nil, nil)'; do
   printf '%s\n' "$keeps" | grep -qF -- "$w" || miss="$miss $w"
 done
 [ -z "$miss" ]; site "SpringBoard keeps the keys for: the screen off or locked, the App Switcher, Cover Sheet, the Mac Switcher, Control Center, Spotlight, the App Library, our menus and dialogs, the Dock's menu, the desktop's typing and selection, the Downloads panel${miss:+ (missing:$miss)}" $?

@@ -158,8 +158,8 @@ static BOOL EnsureKeyboardClient(void) {
 }
 // Automatic keyboard brightness, given back (1.3.7, audit L-12): the backlight keys switch it off at their first use (manual levels need that),
 // which used to last for good -- switching the keys off in Settings left the Magic Keyboard on manual. Now the switch-off is noted (only when it
-// was on), and when the keys are off -- switched off, or at SpringBoard's start -- it is switched back on and the note cleared. (Removing the
-// package cannot give it back: nothing of ours runs then.)
+// was on), and when the keys are off -- switched off, or at SpringBoard's start -- it is switched back on and the note cleared. A removal too: the root
+// helper tells the SpringBoard that still runs us (sshtoggled --uninstall, 708).
 #define kAutoTakenOffKey CFSTR("autoBrightnessTakenOff")
 static BOOL AutoTakenOff(void) {
     CFPreferencesAppSynchronize(kPrefsDomain);
@@ -260,10 +260,18 @@ static BOOL KeyEventAPIPresent(void) {
         unsigned short code = [key _keyCode];
 
         // Shift + = / Shift + -: screen brightness, in every process (swallowed so nothing is typed), unless it is one of your own shortcuts
-        if ((code == KEY_EQUALS || code == KEY_MINUS) && (flags & SHIFT_FLAG) && !(flags & (CONTROL_FLAG | OPTION_FLAG | COMMAND_FLAG | GLOBE_FLAG)) && !ScreenKeysOff()
-            && !MSBDKCScreenKeyYours(YoursState(), code)) {
-            if ([key _isKeyDown]) notify_post(code == KEY_EQUALS ? kScreenUp : kScreenDown);
-            return;
+        // (its way up goes where its way down went: with fast typing, a = followed by a capital, Shift was held at the way up only, and the app never saw
+        //  the key let go, 696)
+        if (code == KEY_EQUALS || code == KEY_MINUS) {
+            static unsigned taken;   // (which of the two was taken at its way down)
+            unsigned bit = code == KEY_EQUALS ? 1 : 2;
+            BOOL down = [key _isKeyDown], ours = down ? (flags & SHIFT_FLAG) && !(flags & (CONTROL_FLAG | OPTION_FLAG | COMMAND_FLAG | GLOBE_FLAG)) && !ScreenKeysOff()
+                                                        && !MSBDKCScreenKeyYours(YoursState(), code) : (taken & bit) != 0;
+            taken = down && ours ? taken | bit : taken & ~bit;
+            if (ours) {
+                if (down) notify_post(code == KEY_EQUALS ? kScreenUp : kScreenDown);
+                return;
+            }
         }
 
         // Shift + Option / Shift + Control: keyboard backlight, seen by SpringBoard
@@ -274,7 +282,7 @@ static BOOL KeyEventAPIPresent(void) {
             // (Window Tiling Keys offered: the chord at its key's release, as a tap -- the key down waits, swallowed as before; another key ends it, and
             //  with both chord keys held -- this event's flags -- neither is a tap, however often the event is handed over: ModifierTap.h)
             if (gDeferChords) {
-                BOOL chord = (flags & SHIFT_FLAG) && (code == OPTION_KEYCODE || code == CONTROL_KEYCODE);
+                BOOL chord = (flags & SHIFT_FLAG) && !(flags & (COMMAND_FLAG | GLOBE_FLAG)) && (code == OPTION_KEYCODE || code == CONTROL_KEYCODE);
                 if ([key _isKeyDown]) {
                     if (MSBDModTapDown(&gChordTap, code, chord, MSBDModTapOtherHeld(code, flags), YES) == kMSBDModTapWait) { Debug(@"[key] Shift+Option/Control down: waits for its release (Window Tiling Keys offered)"); return; }
                 } else if (MSBDModTapUp(&gChordTap, code) == kMSBDModTapActOnRelease) {
@@ -286,7 +294,8 @@ static BOOL KeyEventAPIPresent(void) {
             }
             // (on the key going down only: Option's or Control's release -- Shift still held, flags without that key, so not a duplicate --
             //  stepped the backlight a second time, two steps per press; 17.5.1, 24 Oct)
-            if (!isDuplicate && (flags & SHIFT_FLAG) && [key _isKeyDown]) {
+            // (nor with Command or Globe held: the start of another shortcut, 657)
+            if (!isDuplicate && (flags & SHIFT_FLAG) && !(flags & (COMMAND_FLAG | GLOBE_FLAG)) && [key _isKeyDown]) {
                 if (code == OPTION_KEYCODE) {
                     Debug(@"[key] Shift+Option -> keyboard backlight up");
                     AdjustKeyboardBacklight(BACKLIGHT_STEP);
@@ -367,6 +376,8 @@ static void PublishSwitches(void) {
     BKFollowSwitches();   // (the key hook where a switch is on already; else at its first "on")
     if (!InSpringBoard()) return;
     static int upToken = 0, downToken = 0, prefsToken = 0;
+    static int removingToken = 0;
+    notify_register_dispatch("com.besiktasliseba.brightnesskeytweak/removing", &removingToken, dispatch_get_main_queue(), ^(int t) { GiveBackAutoBrightness(); });
     notify_register_dispatch(kPrefsChanged, &prefsToken, dispatch_get_main_queue(), ^(int t) { PublishSwitches(); if (BacklightKeysOff()) GiveBackAutoBrightness(); });
     PublishSwitches();
     static int keysToken = 0, usedToken = 0, yoursToken = 0;   // (Window Tiling Keys: offered or not, and each key that ran -- no tap for the chord it began with)

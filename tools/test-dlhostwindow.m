@@ -4,7 +4,10 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+@interface UIScreen : NSObject + (UIScreen *)mainScreen; + (NSArray *)screens; @end   // (both displays are there all the time; unplugged: test-dlunplug)
+@implementation UIScreen + (UIScreen *)mainScreen { static UIScreen *s; if (!s) s = [UIScreen new]; return s; } + (NSArray *)screens { return @[[self mainScreen]]; } @end
 @interface UIWindow : NSObject
+@property (nonatomic, strong) UIScreen *screen;
 @property (nonatomic) CGFloat windowLevel;
 @property (nonatomic, copy) NSString *name;
 @end
@@ -24,7 +27,7 @@ static void DMLog(NSString *s) { (void)s; }
 @property (nonatomic, strong) id panel;
 @property (nonatomic, weak) UIWindow *hostWindow;
 @property (nonatomic) CGFloat savedLevel;
-@property (nonatomic) BOOL presentedDockOurselves;
+@property (nonatomic) BOOL presentedDockOurselves, hostRaised, hostExternal;
 - (void)raiseHostWindow:(UIWindow *)window;
 - (void)restoreHostWindowIfIdle;
 @end

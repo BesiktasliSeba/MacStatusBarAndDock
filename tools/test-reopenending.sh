@@ -163,7 +163,7 @@ fi
 [ "$SRC" = .. ] || exit 0
 mut() {   # folder, file, old line part, new
   mkdir -p "$1/statusbar" "$1/common"
-  cp ../common/QuitPurge.h "$1/common/"; for f in MSBDForceQuit.x MSBDSystemUtilities.m MSBDLegacyEngines.x MSBDStageManager.x MSBDAppMenusHost.x MSBDWindowCore.x MSBDStagePlacement.x MSBDStageDesktops.x Ext15Desktop.m SBLaunchRule.h; do cp "../statusbar/$f" "$1/statusbar/"; done
+  cp ../common/QuitPurge.h ../common/CommandKey.h "$1/common/"; for f in MSBDForceQuit.x MSBDSystemUtilities.m MSBDLegacyEngines.x MSBDStageManager.x MSBDAppMenusHost.x MSBDWindowCore.x MSBDStagePlacement.x MSBDStageDesktops.x Ext15Desktop.m SBLaunchRule.h; do cp "../statusbar/$f" "$1/statusbar/"; done
   python3 -I - "$1/$2" "$3" "$4" <<'PY'
 import sys
 p, a, b = sys.argv[1:4]; s = open(p, encoding="utf-8").read()
@@ -198,7 +198,7 @@ m "quit again while the old window is slow: opens by itself" statusbar/MSBDSyste
 m "tapped again while the old window is slow: opened twice" statusbar/MSBDSystemUtilities.m ' && !waitsForWindow)' ')'
 m "a click during Relaunch's wait for the old window: opened twice" statusbar/MSBDSystemUtilities.m 'waitsForWindow = gMemRelaunchWaiting[bid] != nil;' 'waitsForWindow = gMemOpenHeld[bid] && gMemRelaunchWaiting[bid];'
 m "the end is over while Aerial still lets the old window go: clicks lost" statusbar/MSBDSystemUtilities.m 'if (!relaunch && ending && !gMemOpenHeld[bid]' 'if (0 && !relaunch && ending && !gMemOpenHeld[bid]'
-m "opened, quit and opened within 4 s: full screen" statusbar/MSBDForceQuit.x '    [gWindowLaunchUntil removeObjectForKey:bundleID];' '    // removed'
+m "opened, quit and opened within 4 s: full screen" statusbar/MSBDForceQuit.x '    [gWindowLaunchUntil removeObjectForKey:bundleID];   // (the open before this quit' '    // (the open before this quit'
 m "a link goes to the process that ends" statusbar/MSBDWindowCore.x ' || MSBDMemoryOpenIsHeld(bundleID)) {   // (a fresh launch' ') {   // (a fresh launch'
 m "a Spotlight result goes to the process that ends" statusbar/MSBDWindowCore.x ' || MSBDMemoryOpenIsHeld(bundleID)) {   // (a window coming up' ') {   // (a window coming up'
 m "Relaunch's open instead of the kept one: full screen" statusbar/MSBDSystemUtilities.m 'if (held) { DMPrewarmQuitClear(bid); held(); return; }' '(void)held;'

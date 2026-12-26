@@ -1319,7 +1319,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMActivateOnTouch(UIEvent *event) {
     DM_FEATURE_MARK("sm-activate-on-touch");
     if (MSBDGuidedAccessActive()) { gSMPendingTouch = nil; gSMPendingBundle = nil; return; }   // (Guided Access: no other window comes forward, 1.3.7 audit M-7)
     for (UITouch *x in event.allTouches) {
-        if (x.type != UITouchTypeDirect) continue;
+        if (x.type != UITouchTypeDirect && x.type != UITouchTypePencil) continue;   // (the Pencil too: its tap on a window behind left that one behind, 693)
         if (x.phase == UITouchPhaseBegan && !gSMPendingTouch) {
             if (!gSMBars.count) return;
             UIScreen *screen = x.window.screen ?: [UIScreen mainScreen];
@@ -1598,10 +1598,10 @@ MSBD_STAGE_MODULE_SHARED void DMSMChrome(UIView *card) {
     // (a window's card in iPadOS's App Switcher keeps its title bar, scaled with the card, as a window keeps its title bar in Mission Control on a
     //  Mac (1.8.1 item 7, KT: the cards had none, and the bars came back with a jump on the way out of the App Switcher). There it is the card's:
     //  a tap on it opens the card (no light acts), and the resize grips go. Debug /tmp/msb-sm-cards-nobar: no bar on the cards, as before)
-    BOOL scaled = NO;
+    BOOL scaled = NO, full = NO;
     if (want) {   // (full screen: no title bar, like a Mac window in full screen)
         CGAffineTransform tr = card.transform;
-        BOOL full = DMSMCardIsFullSize(card);   // (both sides: a full-width window -- Top Half -- is still a window)
+        full = DMSMCardIsFullSize(card);   // (both sides: a full-width window -- Top Half -- is still a window)
         // (scaled in its display's App Switcher only: a background window Stage Manager shrinks is still a window with its bar and grips; 1.8.7:
         //  the card's own display's switcher, not the last event of any -- DMSMCardInSwitcher)
         scaled = (fabs(tr.a - 1.0) > 0.02 || fabs(card.layer.presentationLayer.transform.m11 - 1.0) > 0.05) && DMSMCardInSwitcher(card);
@@ -1613,6 +1613,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMChrome(UIView *card) {
         bar.hidden = YES;
         DMSMPlaceGrips(card, nil, NO);
         if (wasShown) DMSMShapeCard(card, nil);
+        // (its lights went with its title bar: the menu bar has them now, DMSMKeepsTitleBar)
+        if (wasShown && full) dispatch_async(dispatch_get_main_queue(), ^{ for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden) [fg setNeedsLayout]; });
         return;
     }
     BOOL wasShown = bar && !bar.hidden;

@@ -14,7 +14,7 @@ X0=${CB_X:-../common/ExclusiveChoice.h}; M0=${CB_SSH_M:-../macsettings/sshtoggle
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function of a file, from its first line
 
 compiled() {   # $1 ExclusiveChoice.h, $2 main.m, $3 quiet: the scenarios built on them and run; 0 when every check passes
-  local d=$W/c$RANDOM; mkdir -p "$d/dir"; cp "$1" "$d/ExclusiveChoice.h"
+  local d=$W/c$RANDOM; mkdir -p "$d/dir"; cp "$1" "$d/ExclusiveChoice.h"; cp ../common/ChoicyLets.h "$d/"
   { grep -F 'static BOOL IsRegular(NSString *path) {' "$2"; grep -F 'static BOOL Exists(NSString *path) {' "$2"
     fn "$2" 'static NSInteger ChoicyMode(NSDictionary *sb) {'; fn "$2" 'static BOOL MacStatusBarSwitchedOff(NSString *status, NSString **how) {'; } > "$d/cut.inc"
   if ! clang -fobjc-arc -fobjc-arc-exceptions -Wall -Wno-unused-function -I"$d" -DCB_X="\"$d/ExclusiveChoice.h\"" -DCB_DIR="\"$d/dir\"" \

@@ -1,5 +1,6 @@
 // DownloadPlaceMove.h -- Save Downloads To (F64): the move of one finished download, file operations only (Foundation; tested on a Mac with real files by
-// tools/test-downloadplace.sh). Which file and which folder: common/DownloadPlace.h and Finder's rules (statusbar/MSBDNativeWindowFinder.m), before this.
+// tools/test-downloadplace.sh). For the app that moves its own file (appbridge/DownloadPlaceBridge.m), with the app's own rights and nobody else's.
+// SpringBoard, which may do more than the app, moves through folders it holds open: DMFinderPlaceDownload in statusbar/MSBDNativeWindowFinder.m.
 // The rule behind every line: at each moment there is one whole copy of the download under a name the user can see.
 //  - On the same volume it is a rename that never replaces anything (RENAME_EXCL: a file that took the name a moment ago makes it try the next one).
 //  - To another volume (a USB drive), or where the file's own folder doesn't allow the rename, it is a copy under a hidden name, written to the disk,

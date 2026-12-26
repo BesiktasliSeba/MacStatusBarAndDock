@@ -32,7 +32,10 @@ PROGRAMS = {   # each root program: its folder, the files it starts from (the Ma
     'msbdeject': ('ejecthelper', ('main.m',)),
     'msbdtvpointer': ('tvpointerhelper', ('main.c',)),
 }
-NOT_ROOT = {}   # name -> why it never runs as root
+NOT_ROOT = {   # name -> why it never writes as root
+    'msbdarchive': 'started by the root helper, it gives root up for good before it opens, reads or writes anything (archivehelper/main.m Run; '
+                   'tools/test-archivehelper.sh checks that order and that nothing in main or before that step writes)',
+}
 SCRIPTS = ('layout/DEBIAN/preinst', 'layout/DEBIAN/postinst', 'layout/DEBIAN/prerm', 'layout/DEBIAN/postrm')
 USER = re.compile(r'^(/private)?(/var/jb)?/var/mobile(/|$)|^~|^/var/jb/var/mobile')
 ROOT = re.compile(r'^(/private)?(/var/jb)?/(usr|bin|sbin|etc|Library|Applications|System|basebin|var/(lib|log|run|root|db|cache))(/|$)|^/dev/null$')

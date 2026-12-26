@@ -11,7 +11,7 @@ if [ -n "${FM_SB_X:-}" ]; then X0="$FM_SB_X"; else mkdir -p "$W/sb0"; { awk '/^\
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
 line() { awk -v h="$2" 'index($0, h) == 1 {print; exit}' "$1"; }
 
-X_FN=('static DMRow *DMFinderRow(' 'static void DMOpenFinderFileMenu(UIButton *btn) {' 'static void DMOpenFinderViewMenu(UIButton *btn) {'
+X_FN=('static DMFinderWindow *DMFinderFrontForBar(UIView *bar) {' 'static DMRow *DMFinderRow(' 'static void DMOpenFinderFileMenu(UIButton *btn) {' 'static void DMOpenFinderViewMenu(UIButton *btn) {'
       'static void DMOpenFinderEditMenu(UIButton *btn, DMFinderWindow *f) {' 'static void DMOpenGoMenu(UIButton *btn) {')
 X_TITLES='    BOOL finderTitles = '
 
@@ -46,7 +46,7 @@ run() {   # $1 StatusBar.x, $2 MSBDNativeWindowFinder.m, $3 work dir, $4 quiet
   } > "$d/fm-sbx.inc"
   if [ "$M" != "$M0" ]; then
     mkdir -p "$d/statusbar"; ln -s "$(cd ../common && pwd)" "$d/common"
-    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/Finder*.h ../statusbar/ArchiveChannel.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     m11_o="$d/m11.o"

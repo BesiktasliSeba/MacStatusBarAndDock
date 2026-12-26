@@ -81,6 +81,7 @@ if [ -z "$RSD_H" ]; then
     if [ $r -gt 0 ] && [ $r -lt 99 ]; then echo "PASS  caught: $1 ($r check(s) fail)"; else echo "FAIL  not caught: $1 ($r)"; rc=1; fi
   }
   k=0
+  mtf "another card's finger drops it (682, up to 1.9.5.2)" 's/    if \(gRStripCardDrag && !\[c\.key isEqualToString:gRStripCardDrag\.key\]\) \{[^\n]*\n//'
   mtf "the dragged card let go by the layout (its view off the window: UIKit cancels the drag inside its begin, the first 1.8.8.4 device pass)" 's/    if \(!c \|\| \(gRStripCardDrag && \[k isEqualToString:gRStripDraggingKey \?: \@""\]\)\) return;/    if (!c) return;/'
   mtf "the layout's signature without the card a drag holds out (after the drop the held card stays, hidden, with the same cards left)" 's/ gap %d held %\@", sc\.width, sc\.height, usable\.x, usable\.y, usable\.w, usable\.h, gRStripRight, gRStripGapAt, gRStripCardDrag \? gRStripDraggingKey : \@"-"\];/ gap %d", sc.width, sc.height, usable.x, usable.y, usable.w, usable.h, gRStripRight, gRStripGapAt];/'
   mtf "a hide cutting a card drag short after the cards that step aside are gathered (the held card stays out, shown, for the handle)" 's/(    if \(show == MSBDRStripHidden\) \{ if \(gRStripCardDrag\) DMRStripCardDragReturn\(\[NSString stringWithFormat:\@"the strip steps aside: %\@", why\], NO\); \}\n)(    UIWindow \*w = gRStripWindow;\n    NSMutableArray<DMRStripCard \*> \*cards = \[NSMutableArray array\];\n    for \(NSString \*k in gRStripItems\) \{[^\n]*\n)/$2$1/'

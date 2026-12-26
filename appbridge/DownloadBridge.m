@@ -141,6 +141,9 @@ static void MABDLSafariRecordDone(id dl, NSURL *completedURL) {
     }];
 }
 
+#ifndef MABDL_LIFE
+#define MABDL_LIFE 5.0   // (s: a sign of life while a download runs, as Files' below. SpringBoard forgets a report after 15 s: one that stalled so long lost its bar and its x, 700)
+#endif
 static void MABDLSafariFlushNow(void) {
     if (!MABDLWatchIsOn()) {
         unlink(MABDLPlistPath().fileSystemRepresentation);
@@ -251,6 +254,13 @@ static void MABDLSafariFlushNow(void) {
 
     MABDLWritePayload(items);
 
+    static BOOL lifePlanned = NO;
+    BOOL running = NO;
+    for (NSDictionary *i in items) if ([i[@"state"] isEqualToString:@"active"]) running = YES;
+    if (running && !lifePlanned) {
+        lifePlanned = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MABDL_LIFE * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ lifePlanned = NO; MABDLSafariFlushNow(); });
+    }
     // (one next round at a time, 1.9.5.2: each flush planned its own, so with a second download still running the rounds multiplied)
     static BOOL roundPlanned = NO;
     if ((anyWaitingImport || gSafariRecentDone.count > 0) && !roundPlanned) {
@@ -546,6 +556,8 @@ static void MABDLInstallSafariHooks(void) {
                     MABDLSafariRecordDone(note.object, cu);
                 }
             }
+            // (resumed after it failed or was stopped: it counts again. Once on the silent list it stayed there, with no progress and no bounce, 649)
+            if ([note.name isEqualToString:@"_SFDownloadDidStartNotification"] && note.object) [gSafariSilentIDs removeObject:MABDLSafariID(note.object)];
             MABDLSafariNoteObject(note.object, YES);
         }];
     }

@@ -48,6 +48,9 @@ static inline void MSBDMenuKeySetBit(uint64_t set[2], int code, int on) {
 static inline int MSBDMenuKeyIsHeld(const MSBDMenuKeyHeld *h, int code) { return MSBDMenuKeyBit(h->held, code); }
 static inline void MSBDMenuKeySetHeld(MSBDMenuKeyHeld *h, int code, int on) { MSBDMenuKeySetBit(h->held, code, on); }
 static inline int MSBDMenuKeyIsApps(const MSBDMenuKeyHeld *h, int code) { return MSBDMenuKeyBit(h->app, code); }
+// The keyboard left the app (another app, SpringBoard, no window with the keys): nothing is down any more. The release of a key held then never comes here, and
+// its next press was swallowed, or Esc over a menu went to the app (693).
+static inline void MSBDMenuKeyForget(MSBDMenuKeyHeld *h) { h->held[0] = h->held[1] = h->app[0] = h->app[1] = 0; }
 enum { MSBDMenuKeyPass = 0, MSBDMenuKeyTake = 1, MSBDMenuKeyClose = 2 };
 #define kMSBDKeyModsShortcut ((1LL << 18) | (1LL << 19) | (1LL << 20))   // Control, Option, Command (UIKeyModifierFlags)
 // What the app does with a key event: pass it on (MSBDMenuKeyPass), keep it from the app (MSBDMenuKeyTake), or keep it and close the menu

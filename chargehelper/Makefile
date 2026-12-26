@@ -15,6 +15,7 @@ include $(THEOS)/makefiles/common.mk
 TOOL_NAME = msbdcharge
 msbdcharge_FILES = main.m
 msbdcharge_CFLAGS = -Wall -fobjc-arc
+msbdcharge_LDFLAGS = -Wl,-exported_symbol,__mh_execute_header   # (its functions' names stay out of the package)
 msbdcharge_FRAMEWORKS = Foundation CoreFoundation IOKit
 msbdcharge_CODESIGN_FLAGS = -f -s - --entitlements entitlements.plist --generate-entitlement-der
 msbdcharge_INSTALL_PATH = /usr/libexec

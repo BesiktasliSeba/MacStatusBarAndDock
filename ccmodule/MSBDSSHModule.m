@@ -57,6 +57,15 @@ static void MSBDSSHLog(NSString *what) {   // (debug builds, with /tmp/macstatus
 #define MSBDSSHLog(...) do {} while (0)
 #endif
 
+// Is the iPad locked? As SpringBoard says it, which this control runs in: 1, 0, or -1 when it does not say (another iPadOS build).
+static int MSBDSSHLockedNow(void) {
+    Class c = objc_getClass("SBLockScreenManager");
+    SEL shared = NSSelectorFromString(@"sharedInstance"), locked = NSSelectorFromString(@"isUILocked");
+    id m = [c respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(c, shared) : nil;
+    if (![m respondsToSelector:locked]) return -1;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(m, locked) ? 1 : 0;
+}
+
 static const CGFloat kSSHInfoHeight = 58.0, kSSHInfoReasonHeight = 38.0;   // (the expanded module's lines under Apple's header: the address and the command; the reason, two lines, above them when there is one)
 
 // Those lines: laid out for the size Apple's menu gives them (its custom content view)
@@ -97,6 +106,7 @@ static const CGFloat kSSHInfoHeight = 58.0, kSSHInfoReasonHeight = 38.0;   // (t
     MSBDSSHInfoView *_info;
     int _stateToken;
     BOOL _pending; int _want; MSBDSSHState _before; unsigned _request;   // (the request this control is waiting for an answer to)
+    unsigned _tap;                                                        // (the newest tap's number)
     NSString *_reason; CFAbsoluteTime _reasonAt;                          // (the last switch that did not happen, and when)
 }
 
@@ -137,8 +147,9 @@ static const CGFloat kSSHInfoHeight = 58.0, kSSHInfoReasonHeight = 38.0;   // (t
     BOOL on = [self showsOn];
     [self setSelected:on];
     [self setSubtitle:on ? @"On" : @"Off"];
-    char addr[INET_ADDRSTRLEN + 8]; MSBDSSHAddress(addr, sizeof(addr));
-    _info.addressLine.text = addr[0] ? [NSString stringWithFormat:@"Address: %s", addr] : @"No network address";
+    BOOL open = MSBDSSHMayUse(MSBDSSHLockedNow());   // (Control Center opens over the Lock Screen too: no address there, 729)
+    char addr[INET_ADDRSTRLEN + 8] = {0}; if (open) MSBDSSHAddress(addr, sizeof(addr));
+    _info.addressLine.text = !open ? @"Unlock this iPad to see its address" : addr[0] ? [NSString stringWithFormat:@"Address: %s", addr] : @"No network address";
     _info.commandLine.text = on && addr[0] ? [NSString stringWithFormat:@"ssh mobile@%s", addr] : @"";
     BOOL recent = _reason && CFAbsoluteTimeGetCurrent() - _reasonAt < 60.0;
     _info.reasonLine.text = recent ? _reason : @"";
@@ -150,9 +161,27 @@ static const CGFloat kSSHInfoHeight = 58.0, kSSHInfoReasonHeight = 38.0;   // (t
     button.accessibilityValue = on ? @"On" : @"Off";
 }
 
-// A tap: SSH the other way, through the one logic (the wish, the helper); the control shows the wish until the helper answers.
+// A tap: SSH the other way. On a locked iPad only after Control Center's own question for the unlock was answered: somebody who holds the iPad could switch SSH over the
+// Lock Screen (729; the menu bar's SSH menu does not open there either). Closed without an answer: nothing happens.
 - (void)buttonTapped:(id)sender forEvent:(UIEvent *)event {
     int want = ![self showsOn];
+    unsigned tap = ++_tap; uint64_t at = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);   // (goes on while the iPad sleeps)
+    if (MSBDSSHMayUse(MSBDSSHLockedNow())) { [self askHelperFor:want]; return; }
+    id ctx = [self respondsToSelector:@selector(contentModuleContext)] ? [self contentModuleContext] : nil;
+    SEL unlock = NSSelectorFromString(@"requestAuthenticationWithCompletionHandler:");   // (16.7.7 to 18.5: it answers with a BOOL, on any thread)
+    if (![ctx respondsToSelector:unlock]) { [self failed:MSBDSSHLockedReason() want:want]; return; }
+    MSBDSSHLog(@"tapped on a locked iPad: asking for the unlock first");
+    __weak typeof(self) weakSelf = self;
+    void (^answer)(BOOL) = ^(BOOL unlocked) { if (unlocked) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf unlockedForTap:tap at:at want:want]; }); };
+    ((void (*)(id, SEL, id))objc_msgSend)(ctx, unlock, answer);
+}
+// A yes counts for the newest tap only, and within a minute of it: a question closed long ago and answered by some later unlock switches nothing (760).
+- (void)unlockedForTap:(unsigned)tap at:(uint64_t)at want:(int)want {
+    if (tap != _tap || clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - at > 60ull * NSEC_PER_SEC) { MSBDSSHLog(@"unlocked for an older tap, or too late: nothing is switched"); return; }
+    [self askHelperFor:want];
+}
+// ... through the one logic (the wish, the helper); the control shows the wish until the helper answers.
+- (void)askHelperFor:(int)want {
     MSBDSSHLog([NSString stringWithFormat:@"tapped: asking for %@", want ? @"on" : @"off"]);
     if (!MSBDSSHInstalled()) { [self failed:MSBDSSHReason(kMSBDSSHResultNotInstalled, want) want:want]; return; }
     if (!MSBDEjectHelperRunning()) { [self failed:MSBDSSHNoHelperReason() want:want]; return; }

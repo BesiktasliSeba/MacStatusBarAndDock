@@ -38,7 +38,7 @@
 #define NSStringFromCGPoint(p) NSStringFromPoint(NSPointFromCGPoint(p))
 
 typedef struct { BOOL down, begun, drags; } XPress;
-static XPress gPress; static CGPoint gPressMoved; static BOOL gPressCancelled;
+static XPress gPress; static CGPoint gPressMoved; static BOOL gPressCancelled; static void XScrollDrop(void) {} static void XBannerLeft(NSString *why) { (void)why; }   // (test-tvscrollpress, test-ext15banner)
 static BOOL gOnTV, gCarryAway, gLeaveUnderBar, gStayCarried, gTVLocked, gFileDrag; static CFTimeInterval gLeftAt, gVisitT0, gFDQueryAt; static int gVisitEvents, gVisitWarps, gVisitBridged, gVisitNotSent, gVisitHard, gFDProposal = -1;
 static UIView *gShield, *gTVPanel, *gTVPanelScroll, *gTVRoot, *gTVCursor, *gFDTile, *gFDBadge, *gSpotResults; static Win *gTVWindow; static id gPanelFocusLock; static Lock *gSpotFocusLock; static UITextField *gSpotField; static NSArray *gSpotItems;
 static NSString *gFDName, *gFDBundle, *gUnder; static CGPoint gTVCursorPos, gFDFrom; static NSMutableDictionary *gTVApps;

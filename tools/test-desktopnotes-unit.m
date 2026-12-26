@@ -49,6 +49,7 @@ void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old) {
 - (void)zoom {}
 - (UIView *)dm_titleArea { return nil; }   // (174: the base's, a window that draws its own frame names its own)
 - (BOOL)dm_isChrome:(UIView *)v { (void)v; return NO; }
+- (BOOL)dm_comesLast { return NO; }
 @end
 
 @implementation DMNativeWindow (Sheet)
@@ -349,6 +350,8 @@ MSBD_INTERNAL NSError *MSBDCoreDeskFinderRemove(NSString *p) { (void)p; return n
 MSBD_INTERNAL void MSBDCoreDeskFinderSetDesktopPlace(NSString *p, NSString *place) { (void)p; (void)place; }
 MSBD_INTERNAL void MSBDCoreDeskFinderSetOrigin(NSString *p, NSString *origin) { (void)p; (void)origin; }
 MSBD_INTERNAL NSArray<NSString *> *MSBDCoreDeskFinderShareApps(void) { return @[]; }
+MSBD_INTERNAL NSArray<UIMenuElement *> *MSBDCoreDeskFinderCompressRows(NSArray<DMFinderItem *> *items, DMFinderWindow *w) { (void)items; (void)w; return @[]; }
+MSBD_INTERNAL BOOL MSBDCC_DMBannerTyping(void); MSBD_INTERNAL BOOL MSBDCC_DMBannerTyping(void) { return NO; }
 MSBD_INTERNAL void MSBDCoreDeskFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from) { (void)items; (void)bundle; (void)from; }
 MSBD_INTERNAL void MSBDCoreDeskFinderShowMenuIn(UIView *host, UIMenu *menu, CGPoint screenPoint) { (void)host; (void)menu; (void)screenPoint; }
 MSBD_INTERNAL BOOL MSBDCoreDeskFinderTaken(NSString *p) { (void)p; return NO; }

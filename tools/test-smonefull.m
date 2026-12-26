@@ -38,6 +38,19 @@ static id gFrontStage;
 static id DMSMFrontStage(void) { return gFrontStage; }
 static NSString *gFrontKey;
 static NSString *DMSMFrontWindowKey(void) { return gFrontKey; }
+// a window's card, and its title bar on it
+@interface UIView : NSObject
+@property (nonatomic) BOOL hidden, covers; @property (nonatomic, strong) UIView *bar;
+@end
+@implementation UIView
+@end
+static NSMutableDictionary<NSString *, UIView *> *gCards;   // (key -> its card; none: not drawn)
+static const void *kSMBarKey = &kSMBarKey;
+static UIView *DMSMCardFor(NSString *key) { return gCards[key]; }
+static BOOL DMSMCardIsFullSize(UIView *card) { return card.covers; }
+static id TAssociated(UIView *card, const void *k) { return k == kSMBarKey ? card.bar : nil; }
+#define objc_getAssociatedObject TAssociated
+static UIView *Card(BOOL covers, BOOL bar, BOOL barHidden) { UIView *c = [UIView new]; c.covers = covers; if (bar) { c.bar = [UIView new]; c.bar.hidden = barHidden; } return c; }
 static NSMutableArray<NSArray *> *gDismissed;   // (@[stage, keep] per DMSMDismissOtherFullScreen call)
 static void DMSMDismissOtherFullScreen(id stage, NSString *keep) { [gDismissed addObject:@[stage, keep ?: @""]]; }
 #include SMOF_EXTRACT
@@ -107,6 +120,21 @@ int main(void) {
         CHECK([DMSMFullScreenKeyIn(S(orders[0], tie)) isEqualToString:kNotes] && [DMSMFullScreenKeyIn(S(orders[1], tie)) isEqualToString:kNotes], "the same time: the smaller key in both orders");
 #endif
         CHECK(DMSMFullScreenKeyIn(S(@[kNotes, kClock], @{ kNotes: A(NO, 1), kClock: A(NO, 2) })) == nil, "no full-screen window: nil");
+#if MSBD_SM_ONE_FULLSCREEN_SHIPPED
+        // full screen by its attributes, but it keeps the iPad's shape on the TV (a game): its title bar stays, with its lights
+        NSDictionary *game = @{ kSafari: A(YES, 12), kNotes: A(YES, 11), kClock: A(NO, 10) };
+        TStage *tv = S(@[kSafari, kNotes, kClock], game); gFrontStage = tv; gFrontKey = kSafari;
+        gCards = [@{ kSafari: Card(NO, YES, NO) } mutableCopy];
+        CHECK([DMSMFullScreenKeyIn(tv) isEqualToString:kNotes] && !DMSMFrontIsFullScreen(), "a full-screen app in the iPad's shape on the TV, its title bar shown: a window, no lights in the bar too");
+        gCards[kSafari] = Card(YES, YES, NO);
+        CHECK([DMSMFullScreenKeyIn(tv) isEqualToString:kSafari] && DMSMFrontIsFullScreen(), "... it covers the display now (its title bar goes with this layout): lights in the bar");
+        gCards[kSafari] = Card(NO, YES, YES);
+        CHECK(DMSMFrontIsFullScreen(), "... no title bar shown on it: lights in the bar, never none at all");
+        gCards[kSafari] = Card(NO, NO, NO);
+        CHECK(DMSMFrontIsFullScreen(), "... a card that never had a title bar: the same");
+        gCards = nil;
+        CHECK(DMSMFrontIsFullScreen(), "... no card drawn: what its attributes say");
+#endif
         CHECK(DMSMFullScreenKeyIn(S(@[], @{})) == nil && DMSMFullScreenKeyIn(nil) == nil, "an empty stage, no stage: nil");
 
 #if MSBD_SM_ONE_FULLSCREEN_SHIPPED

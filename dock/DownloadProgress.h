@@ -270,7 +270,7 @@ __attribute__((visibility("default"))) int MSBDDownloadsIsWatchedPath(const char
 __attribute__((visibility("default"))) uint64_t MSBDDownloadsFinderBegin(const char *displayName, const char *destFolder, const char *destPath, int64_t totalBytes, _Atomic int *cancelFlagPtr) {
     static _Atomic uint32_t seq = 1;
     uint32_t n = atomic_fetch_add(&seq, 1);
-    NSString *name = displayName ? [NSString stringWithUTF8String:displayName] : @"Copy";
+    NSString *name = (displayName ? [NSString stringWithUTF8String:displayName] : nil) ?: @"Copy";
     NSString *folder = destFolder ? DMDLNormPath([NSString stringWithUTF8String:destFolder]) : @"";
     NSString *dpath = destPath ? DMDLNormPath([NSString stringWithUTF8String:destPath]) : @"";
     NSString *idStr = [NSString stringWithFormat:@"finder-%u-%@", n, name];
@@ -340,10 +340,9 @@ __attribute__((visibility("default"))) void MSBDDownloadsFinderEnd(uint64_t hash
     dispatch_async(DMDLEngineQueue(), ^{
         if (status == 0) {
             MSBDDLWaveNoteTaskEnded(&gDLWave, total, /*wasCancelled=*/0);
-            if (name.length) {
+            NSString *stem = MSBDDLStemOf(name);
+            if (stem) {
                 if (!gDLRecentCompletedStems) gDLRecentCompletedStems = [NSMutableDictionary dictionary];
-                size_t sl = MSBDDLStemLength(name.UTF8String);
-                NSString *stem = sl > 0 ? [[name substringToIndex:sl] lowercaseString] : [name lowercaseString];
                 gDLRecentCompletedStems[stem] = @(CACurrentMediaTime());
             }
             if (fPath.length) {
@@ -522,12 +521,11 @@ static void DMDLReadBridgePlistsOnQueue(BOOL *completedEdgeOut, BOOL *chosenComp
                     char normBuf[256];
                     const char *cleanC = name.UTF8String;
                     if (MSBDDLClassifyFilename(cleanC, /*allowICloudStub=*/1, normBuf, sizeof(normBuf), NULL) && normBuf[0]) cleanC = normBuf;
-                    NSString *cleanName = cleanC ? [NSString stringWithUTF8String:cleanC] : name;
-                    size_t sl = MSBDDLStemLength(cleanName.UTF8String);
-                    NSString *stem = sl > 0 ? [[cleanName substringToIndex:sl] lowercaseString] : [cleanName lowercaseString];
-                    NSNumber *prevStemAt = gDLRecentCompletedStems[stem];
+                    NSString *cleanName = (cleanC ? [NSString stringWithUTF8String:cleanC] : nil) ?: name;   // (a very long one, cut in the middle of a letter: as it came)
+                    NSString *stem = MSBDDLStemOf(cleanName);
+                    NSNumber *prevStemAt = stem ? gDLRecentCompletedStems[stem] : nil;
                     BOOL alreadyBounced = prevStemAt && (nowMono - prevStemAt.doubleValue) < 4.0;
-                    gDLRecentCompletedStems[stem] = @(nowMono);
+                    if (stem) gDLRecentCompletedStems[stem] = @(nowMono);
 
                     if (path.length) {
                         struct stat fst;
@@ -727,14 +725,13 @@ static void DMDLUpdateVnodeFolderOnQueue(NSString *folder, NSDictionary *meta, C
         }
 
         if (v == MSBDDLVnodeCompletedBounce) {
-            size_t sl = MSBDDLStemLength(vf.displayName.UTF8String);
-            NSString *stem = sl > 0 ? [[vf.displayName substringToIndex:sl] lowercaseString] : [vf.displayName lowercaseString];
-            NSNumber *recentSup = gDLRecentCompletedStems[stem];
+            NSString *stem = MSBDDLStemOf(vf.displayName);
+            NSNumber *recentSup = stem ? gDLRecentCompletedStems[stem] : nil;
             BOOL alreadyBounced = recentSup && (now - recentSup.doubleValue) < MSBD_DL_DEDUP_BOUNCE_SEC;
             if (!alreadyBounced) {
                 if (bounceOut) *bounceOut = YES;
                 if (!gDLRecentCompletedStems) gDLRecentCompletedStems = [NSMutableDictionary dictionary];
-                gDLRecentCompletedStems[stem] = @(now);
+                if (stem) gDLRecentCompletedStems[stem] = @(now);
             }
             if (vf.chosenSource && panelRefreshOut) *panelRefreshOut = YES;
         }
@@ -770,6 +767,17 @@ static void DMDLUpdateVnodeFolderOnQueue(NSString *folder, NSDictionary *meta, C
     }
 }
 
+static void DMDLRebuildDirWatchesOnQueue(void);
+static NSSet<NSString *> *gDLHiddenThen;   // (the apps hidden with Face ID as the folders were chosen)
+// An app hidden (or shown again) since the folders were chosen: chosen again, so a hidden browser's downloads are not watched any more (654).
+static void DMDLHiddenAppsFollowOnQueue(void) {
+    if (!gDLHiddenThen || [gDLHiddenThen isEqualToSet:MSBDSystemHiddenApps()]) return;
+    DMDLRebuildDirWatchesOnQueue();
+    DMDLSnapshotStale();   // (the kept list and the Mac style's pile too)
+}
+// Nobody says that an app was hidden: with no download running nothing looked, and the newest file of the browser just hidden stayed on the Dock's icon, with
+// its picture (680). Looked at with the icon's next drawing and as the screen comes on.
+static void DMDLHiddenAppsLook(void) { dispatch_async(DMDLEngineQueue(), ^{ if (gDLWatchWanted) DMDLHiddenAppsFollowOnQueue(); }); }
 // ---- Master Evaluation Step on gDLQueue ----
 static void DMDLQueueEvaluate(NSString *reason) {
     (void)reason;
@@ -788,6 +796,7 @@ static void DMDLQueueEvaluate(NSString *reason) {
         return;
     }
 
+    DMDLHiddenAppsFollowOnQueue();
     CFTimeInterval now = CACurrentMediaTime();
     BOOL wantBounce = NO;
     BOOL wantPanelRefresh = NO;
@@ -890,7 +899,7 @@ static void DMDLQueueEvaluate(NSString *reason) {
         if (pPath.length && !MSBDDLClassifyFilename(rawName.UTF8String, /*allowICloudStub=*/1, dispBuf, sizeof(dispBuf), &isPart)) {
             continue;
         }
-        NSString *pName = dispBuf[0] ? [NSString stringWithUTF8String:dispBuf] : rawName;
+        NSString *pName = (dispBuf[0] ? [NSString stringWithUTF8String:dispBuf] : nil) ?: rawName;
         NSString *pFolder = pPath.length ? pPath.stringByDeletingLastPathComponent : @"";
         if (pPath.length) {
             [activePaths addObject:pPath];
@@ -1039,6 +1048,7 @@ static void DMDLRebuildDirWatchesOnQueue(void) {
     if (!gDLFolderBaselines) gDLFolderBaselines = [NSMutableDictionary dictionary];
 
     NSMutableDictionary<NSString *, NSDictionary *> *wantMeta = [NSMutableDictionary dictionary];
+    NSSet<NSString *> *hidden = gDLHiddenThen = MSBDSystemHiddenApps();
     if (gDLWatchWanted) {
 #if DEBUG
         NSString *dbg = [[NSString stringWithContentsOfFile:@"/tmp/dockmag-dlfolder" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -1073,6 +1083,7 @@ static void DMDLRebuildDirWatchesOnQueue(void) {
             // 2. Unpicked browsers' explicit <container>/Documents/Downloads folders ONLY (never fallback <container>/Documents!)
             //    Gives unknown/unpicked sources a temporary stack row while downloading that disappears when done.
             for (NSArray<NSString *> *b in DMBrowserList()) {
+                if ([hidden containsObject:b[0]]) continue;   // (D54: nor its name; DMSources leaves it out of the chosen ones)
                 NSURL *container = DMDataContainer(b[0]);
                 if (!container) continue;
                 NSString *dlSub = DMDLNormPath([[container.path stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:@"Downloads"]);
@@ -1106,6 +1117,12 @@ static void DMDLRebuildDirWatchesOnQueue(void) {
             dispatch_source_cancel(gDLDirWatches[oldDir]);
             [gDLDirWatches removeObjectForKey:oldDir];
             [gDLFolderBaselines removeObjectForKey:oldDir];
+            for (NSString *raw in [gDLVnodeActive.allKeys copy]) {   // (a download running there: its row goes too, nothing would end it any more)
+                DMDownloadVnodeFile *vf = gDLVnodeActive[raw];
+                if (![vf.folderPath isEqualToString:oldDir]) continue;
+                if (vf.fileSource) { dispatch_source_cancel(vf.fileSource); vf.fileSource = nil; }
+                [gDLVnodeActive removeObjectForKey:raw];
+            }
         }
     }
 
@@ -1159,6 +1176,8 @@ static void DMDLEnsureObserversInstalled(void) {
         DMDLAttachSubscribersOnQueue();
         DMDLQueueEvaluate(@"app bridge dlprogress notification");
     });
+    static int blankTok = NOTIFY_TOKEN_INVALID;
+    notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &blankTok, dispatch_get_main_queue(), ^(int t) { uint64_t dark = 0; if (notify_get_state(t, &dark) == NOTIFY_STATUS_OK && !dark) DMDLHiddenAppsLook(); });
     MSBDOnMemoryPressure(^{
         dispatch_async(DMDLEngineQueue(), ^{
             [gDLAppContainers removeAllObjects];

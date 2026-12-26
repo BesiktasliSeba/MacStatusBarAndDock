@@ -52,6 +52,7 @@ static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGF
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
 #import "MSBDTilePlace.h"
+#include "../common/StateWriter.h"
 #import "../common/VersionGate.h"
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
@@ -651,7 +652,7 @@ static long DMWantedSceneOrientation(long current) {
     if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16) return 1;
     CGSize screen = [UIScreen mainScreen].bounds.size;
     BOOL screenLandscape = screen.width > screen.height, sceneLandscape = current == 3 || current == 4;
-    if (current != 1 && !sceneLandscape) return current;   // (an unknown value is left alone)
+    if (current != 1 && current != 2 && !sceneLandscape) return current;   // (an unknown value is left alone; 2 is upright too, held upside down: taken for unknown, a window stayed upright and small in landscape, 678)
     if (screenLandscape && sceneLandscape && !DMTestFlag("/tmp/msw-nohalfturn")) { long side = DMLandscapeSide(); return side == 3 || side == 4 ? side : current; }   // (the half turn; the flag: the old way, a debug comparison)
     if (screenLandscape == sceneLandscape) return current;
     if (!screenLandscape) return 1;
@@ -669,8 +670,8 @@ static NSString *DMBundleOfSceneID(id scene);   // (defined with the scene ident
 // (bit 1 << orientation); 0 = none declared or not readable (not cached then). Cached per app.
 static unsigned long DMAppDeclaredOrientations(NSString *bundleID) {
     if (!bundleID.length) return 0;
-    static NSMutableDictionary<NSString *, NSNumber *> *cache;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    static NSMutableDictionary<NSString *, NSNumber *> *cache; static unsigned gen;
+    if (!cache || gen != MSBDAppsGen()) { gen = MSBDAppsGen(); cache = [NSMutableDictionary dictionary]; }
     NSNumber *known = cache[bundleID];
     if (known) return known.unsignedLongValue;
     NSURL *url = nil; @try { url = [DMProxyForBundle(bundleID) valueForKey:@"bundleURL"]; } @catch (id e) {}
@@ -3009,8 +3010,7 @@ static void DMSaveWindowState(void) {
     NSDictionary *state = [saving copy];
     if ([state isEqualToDictionary:gLastWindowState]) return;
     gLastWindowState = state;
-    NSString *path = DMWindowStatePath();
-    dispatch_async(DMWindowStateWriter(), ^{ [state writeToFile:path atomically:YES]; });
+    MSBDStateWrite(DMWindowStateWriter(), state, DMWindowStatePath(), ^BOOL{ return gLastWindowState == state; });
 }
 // App Window Sizes' code that runs from DMLoadPrefs (the read and the forget on change, both engines' stores), each with a range of its own in the
 // release crash map, under the piece's sym rule (noinline). Inlined into DMLoadPrefs, a crash in it was taken for the section DMLoadPrefs sits in
@@ -3040,7 +3040,7 @@ static void DMForgetSavedLastFrame(NSString *bundle) {
         NSDictionary *state = DMForgetSavedLastFrameIn(gLastWindowState, b);
         if (!state) return;
         gLastWindowState = state;
-        dispatch_async(DMWindowStateWriter(), ^{ [state writeToFile:path atomically:YES]; });
+        MSBDStateWrite(DMWindowStateWriter(), state, path, ^BOOL{ return gLastWindowState == state; });
         DMLog([NSString stringWithFormat:@"[appsize] %@: its place in the saved window state forgotten", b]);
         return;
     }
@@ -3132,13 +3132,21 @@ static void DMRestoreUnveilAll(NSString *why) {
     [CATransaction commit];
     DMLog([NSString stringWithFormat:@"[restore] %lu window(s) shown: %@", (unsigned long)veiled.count, why]);
 }
+MSBD_INTERNAL void MSBDWindowStateFlush(void);
+MSBD_INTERNAL void MSBDWindowStateFlush(void) { DMSaveWindowState(); dispatch_sync(DMWindowStateWriter(), ^{}); }   // (before a respring)
+MSBD_INTERNAL void MSBDRestoreShow(NSString *bundleID);   // (Command-Tab, the Mac Switcher, Spotlight, and an icon in the restore's first seconds: that window is seen, 705)
 void DMNoteOpenedBeforeRestore(NSString *bundleID) {
+    MSBDRestoreShow(bundleID);
     extern BOOL gWindowSaveOnFlag(void);
+    // (its window first, also once the restore is over: one that draws slowly waits unseen for up to 20 s more, and a tap on its icon brought the unseen window
+    //  forward, 692)
     if (!bundleID.length || gWindowSaveOnFlag()) return;   // (the restore is over)
     if (!gOpenedBeforeRestore) gOpenedBeforeRestore = [NSMutableSet set];
     [gOpenedBeforeRestore addObject:bundleID];
     [gRestoreHidden removeObject:bundleID];   // (tapped while it was being brought back: its window is not kept invisible)
-    for (UIView *v in gRestoreVeiled.allObjects) if ([DMStageBundle(v) isEqualToString:bundleID]) {   // (nor waits for the others)
+}
+MSBD_INTERNAL void MSBDRestoreShow(NSString *bundleID) {
+    if (bundleID.length) for (UIView *v in gRestoreVeiled.allObjects) if ([DMStageBundle(v) isEqualToString:bundleID]) {   // (nor waits for the others)
         DMRestoreUnveil(v);
         DMLog([NSString stringWithFormat:@"[restore] %@ opened by the user while it was brought back: shown now", bundleID]);
     }
@@ -3587,6 +3595,10 @@ static void DMRestoreWindows(int attempt) {
     if (access(DMWindowStatePath().fileSystemRepresentation, F_OK) != 0) { DMMSWRecordsBeforeRestore(nil); gWindowSaveOn = YES; return; }   // (nothing saved: nothing to wait for)
     id lockMgr = DMSBManager("SBLockScreenManager");
     BOOL locked = [lockMgr respondsToSelector:NSSelectorFromString(@"isUILocked")] && ((BOOL (*)(id, SEL))objc_msgSend)(lockMgr, NSSelectorFromString(@"isUILocked"));
+    // (dark, or behind the Lock Screen of an iPad without a passcode, which SpringBoard does not call locked: every saved app was started there, 677. As
+    //  Stage Manager's restore asks it)
+    BOOL asleep = !locked && (gDMScreenOff || DMCoverSheetShown());
+    if (asleep) locked = YES;
     if (locked || gOverlay) {   // wait for the unlock (the state file is read only after it)
         // (performance audit P7: no file read while waiting, no polling with the screen off -- the lock-state and screen notifications wake it,
         // plus a 2 s look while the screen is on, for 20 min from the last of them. Then the looks rest, not the restore: gWindowSaveOn stays off,
@@ -3600,7 +3612,8 @@ static void DMRestoreWindows(int attempt) {
             notify_register_dispatch("com.apple.springboard.lockstate", &tokLock, dispatch_get_main_queue(), ^(int t) { if (waitStart && !gWindowSaveOn && !gRestoringWindows) { waitStart = CACurrentMediaTime(); generation++; DMRestoreWindows(0); } });
             notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &tokBlank, dispatch_get_main_queue(), ^(int t) { if (waitStart && !gWindowSaveOn && !gRestoringWindows) { waitStart = CACurrentMediaTime(); generation++; DMRestoreWindows(0); } });
         }
-        if (MSBDRestoreLooksAgain(locked, gDMScreenOff, now - waitStart)) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), again);
+        // (asleep, not locked: two more looks right after a note, which can come a moment before the screen counts as on)
+        if (MSBDRestoreLooksAgain(locked, gDMScreenOff, now - waitStart) || (asleep && now - waitStart < 5.0)) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((asleep && !gDMScreenOff && now - waitStart < 5.0 ? 0.25 : 2.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), again);   // (unlocked, and only the Lock Screen still slides away: no note tells of its end, and 2 s of an empty desktop came after every respring, WIN-1)
         else if (!gDMScreenOff) DMLog(@"[restore] still locked after 20 min: looked at again when the iPad wakes or is unlocked");
         return;
     }
@@ -3814,12 +3827,14 @@ static void DMKeyboardFocusFollowsFrontWindow(void) {
 // (385). Only with a hardware keyboard, with the window shown (not for the Stage Manager engine: its windows are SpringBoard's own). YES when asked.
 #include "FrontWindowKeys.h"
 MSBD_INTERNAL BOOL MSBDCoreDesktopHasKeysNow(void);   // (StatusBar.x: the desktop was clicked last, or a name or a note is typed on it)
+MSBD_INTERNAL BOOL MSBDCoreDeskSBTextInputTypingBut(UIWindow *skip, UIResponder *except);   // (StatusBar.x: a text field of SpringBoard's has the typing)
 static BOOL DMSpringBoardKeepsKeys(void) {   // (something of SpringBoard's own has the hardware keys now: left with it)
     static BOOL (*downloads)(void); static BOOL looked = NO;   // (the Dock's Downloads panel holds them while it is open: dock/Downloads.m, found with dlsym)
     if (!looked) { looked = YES; downloads = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDDownloadsPanelShown"); }
     return !DMScreenOnAndUnlocked() || DMSwitcherVisible() || DMCoverSheetShown() || gMSWOpen || DMControlCenterActive() || DMSpotlightShown()
         || DMLibraryVisible() || gOverlay || (gMenuWindow && !gMenuWindow.hidden) || gDockMenuOpen || DMDesktopTypingNow() || MSBDCoreDesktopHasKeysNow()
-        || (downloads && downloads());
+        || (downloads && downloads())
+        || DMNativeActiveApp() || MSBDCoreDeskSBTextInputTypingBut(nil, nil);   // (a banner's reply, a folder's name: the desktop gave its keys back for the click there, and the window in front took them, 696)
 }
 static BOOL DMFrontWindowTakesKeys(NSString *active, NSSet<NSString *> *behind, NSString *why) {
     if (!active.length || DMSMEngine() || !DMHardwareKeyboardAttached()) return NO;

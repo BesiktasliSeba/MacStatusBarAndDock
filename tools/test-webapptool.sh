@@ -135,7 +135,7 @@ anyredirect() { sed 's/if (!MSBDWebEngineRedirectOK(gPin.url, req.URL, self.redi
 followlinks() { sed 's/int n = openat(fd, c.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);/int n = openat(fd, c.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);/'; }
 oneanswer() { sed 's/NSString \*p = R(MSBDWebAppAnswerPath(rid));/NSString *p = R(@kMSBDWebAppAnswerFile);/'; }
 noprune() { sed 's/^    MSBDWebAppAnswersPrune(\[p stringByDeletingLastPathComponent\], \[\[NSDate date\] timeIntervalSince1970\]);//'; }
-waitdownload() { sed 's/if (lk >= 0 \&\& \[verb isEqualToString:@"uninstall-all"\]) TakeLockForRemoval(lk);//'; }
+waitdownload() { sed 's/if (lk >= 0 \&\& (\[verb isEqualToString:@"uninstall-all"\].*TakeLockForRemoval(lk);//'; }
 nobeat() { sed 's/{ @autoreleasepool { Alive(); } }/{ }/'; }
 # 316 (314d W6-F1): a running app ended promptly, the delete's sign of life for the whole verb (nobeat above)
 fixedwait() { sed 's/    if (!mine.count || ProcessesGone(bundle, kWAEndGrace)) return ended;/    if (!mine.count) return ended; sleep(3); if (ProcessesGone(bundle, 0)) return ended;/'; }
@@ -180,6 +180,14 @@ mtf "WA4: a failed setting leaves the record changed" noputrecord
 runningregistered() { sed 's/    if (AppRunsFrom(physical, 0)) {/    if (0) {/'; }
 pendingwhilerunning() { sed 's/if (AppRunsFrom(physical, 3.0)) {/if (0) {/'; }
 pendingkept() { sed 's/^        if (rc == 0) { unlink(pending.fileSystemRepresentation); IconShownNote(appID); }$/        if (rc == 0) { IconShownNote(appID); }/'; }
+dropswitch() { sed 's/^    BOOL notifies = iconsFrom \&\& .*$/    BOOL notifies = NO;/'; }
+nokey() { sed 's/^    info\[@"SBAppUsesLocalNotifications"\] = @YES;$//'; }
+alwayssigns() { sed 's/ \&\& notifies == MSBDWebAppInfoNotifies(info)) return @"ok";/ \&\& !own) return @"ok";/'; }
+nochange() { sed 's/^    if (own) info\[@kMSBDWebAppOwnKey\] = MSBDWebAppOwnSetting(info\[@kMSBDWebAppOwnKey\], notifies);$//'; }
+mtf "570: a rebuild (update, new name) drops the switch" dropswitch
+mtf "570: a web app iPadOS keeps no notification answer for" nokey
+mtf "570: the same value signs again" alwayssigns
+mtf "570: the switch is said ok and not written" nochange
 mtf "WA4: a refresh drops Keep Running" nosettings
 mtf "WA4: the running app's executable signed in place" inplace
 mtf "WA5: a deleted web app's desktop icon kept" noalias

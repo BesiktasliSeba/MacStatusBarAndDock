@@ -74,7 +74,7 @@ r=0; "$W/now/t" || r=1
 mut() {   # folder, then file, old, new, ...
   local d=$1; shift
   mkdir -p "$d/statusbar" "$d/common"
-  cp ../common/QuitPurge.h "$d/common/"; for f in MSBDForceQuit.x MSBDSystemUtilities.m MSBDWindowCore.x MSBDStagePlacement.x MSBDStageModel.x; do cp "../statusbar/$f" "$d/statusbar/"; done
+  cp ../common/QuitPurge.h ../common/CommandKey.h "$d/common/"; for f in MSBDForceQuit.x MSBDSystemUtilities.m MSBDWindowCore.x MSBDStagePlacement.x MSBDStageModel.x; do cp "../statusbar/$f" "$d/statusbar/"; done
   python3 -I - "$d/statusbar" "$@" <<'PY'
 import sys
 d, rest = sys.argv[1], sys.argv[2:]

@@ -16,6 +16,7 @@
 #include "../common/VersionGate.h"
 #include "../common/CrashGuard.h"
 #include "../common/DeviceGate.h"
+#include "../common/KeysLetGo.h"
 #include "../common/PrewarmQuitSet.h"   // (only its path in C: the prewarm block's quit set, below)
 #include "../common/BundledPath.h"      // (MSBDBundledProcess / MSBDAppExtension: which processes get the app-side parts, Mac-tested)
 #include "../common/MacPointerStatus.h"   // (1.8.8.2, GitHub #17: in pointeruid, the word that MacPointer is not loaded there, and why)
@@ -206,7 +207,8 @@ __attribute__((constructor)) static void MSBDLoad(void) {
 #endif
     if ((kind & kSpringBoard) && MSBDGateWanted()) MSBDCrashGuardStart();   // (may switch "Enable Anyway" off, or the safe mode on)
     if (kind & kSpringBoard) MSBDGuardNoticeLoad();   // (the guard's one-time notice, also when it turned the tweak off: loader/CrashNotice.m)
-    int rowsOnly = kind && !MSBDVersionAllowed((kind & kSpringBoard) != 0);   // (untested without "Enable Anyway", or the crash guard's safe mode)
+    int noRoom = (kind & kSpringBoard) && MSBDGuardNoRoom();   // (the disk is full: the guard has no mark, so nothing it could not turn off again is loaded)
+    int rowsOnly = noRoom ? !MSBDGateSay(0) : kind && !MSBDVersionAllowed((kind & kSpringBoard) != 0);   // (untested without "Enable Anyway", or the crash guard's safe mode. No room: said to the other programs too, their parts went in without the ones here, 681)
     unsigned loaded = 0;
     int coreLoaded = 0;   // (MacStatusBarCore in SpringBoard: the part that keeps the prewarm quit set)
 #if !MSBD_LINE_DOCK
@@ -260,7 +262,7 @@ __attribute__((constructor)) static void MSBDLoad(void) {
     // The prewarm block (dasd) refuses the apps in the quit set's file, and the status bar part keeps that file (StatusBar.x, common/PrewarmQuitSet.h).
     // A SpringBoard without that part -- the crash guard's safe mode or step 1b, an untested iPadOS without Enable Anyway -- keeps no set: the file
     // goes, and dasd (which looks at it at every prewarm) refuses nothing until the part runs again and writes it from the set it kept.
-    if ((kind & kSpringBoard) && !coreLoaded) quitSetGone = unlink(kMSBDPrewarmQuitSetFile) == 0;
+    if ((kind & kSpringBoard) && !coreLoaded) { quitSetGone = unlink(kMSBDPrewarmQuitSetFile) == 0; MSBDKeysLetGo(); }   // (nor does anybody run what the apps keep its keys for)
 #else
     (void)coreLoaded;
 #endif

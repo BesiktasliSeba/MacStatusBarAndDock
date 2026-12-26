@@ -38,6 +38,7 @@
 @end
 static NSString *const UIScreenDidConnectNotification = @"UIScreenDidConnectNotification";
 static NSString *const UIScreenDidDisconnectNotification = @"UIScreenDidDisconnectNotification";
+static NSString *const UIScreenModeDidChangeNotification = @"UIScreenModeDidChangeNotification";
 static NSString *const UISceneWillConnectNotification = @"UISceneWillConnectNotification";
 static NSString *const UISceneDidDisconnectNotification = @"UISceneDidDisconnectNotification";
 

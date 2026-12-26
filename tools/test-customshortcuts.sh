@@ -27,7 +27,7 @@ check "SpringBoard: the shortcuts from its own presses and its key commands (as 
    && grep -q 'MSHookMessageEx(sb, @selector(keyCommands), (IMP)DMCSKeyCommands, (IMP \*)&o_CSKeyCommands);' \$W/fn && ! grep -q 'selector(sendEvent:)\|%hook UIApplication' $C \
    && fn 'static void DMCSLoad(void) {' $C && grep -q 'if (gCSSwitch && usable.count && DMCSInstall()) DMCSMakeKeyCommands();' \$W/fn"
 check "  ... taken only with the switch on, KeyPilot not installed, a rule to run and Settings not recording; a press of none of them handed on as it came" \
-  "grep -q 'static BOOL DMCSWanted(void) { return MSBDCSWantedNow(gCSSwitch, gCSKeyPilot, (unsigned)gCSRules.count, DMCSRecording()); }' $C \
+  "grep -q 'static BOOL DMCSWanted(void) { return MSBDCSWantedNow(gCSSwitch, gCSKeyPilot, (unsigned)gCSRules.count, DMCSRecording()) && !MSBDGuidedAccessActive(); }' $C \
    && grep -q 'return switchOn && !keyPilot && count > 0 && !recording;' $R \
    && fn 'static void DMCSPressesBegan(id self, SEL _cmd, NSSet<UIPress \*> \*presses, UIPressesEvent \*event) {' $C && grep -q 'if (presses.count && DMCSWanted()) {' \$W/fn \
    && grep -q 'if (others.count == presses.count) { o_CSPressesBegan(self, _cmd, presses, event); return; }' \$W/fn"
@@ -85,7 +85,7 @@ check "  ... the count counts (1.8.6 i05: the last rule off or deleted stayed pu
    && grep -q 'DMCSStateSet(&gCSRuleTokens\[i\], name, packed\[i\]);' \$W/fn && grep -q 'uint64_t packed\[kMSBDCSMaxRules\] = {0};' \$W/fn && grep -q 'lastRS = rs; lastCount = n; published = YES;' \$W/fn"
 check "  ... the apps' wanted state is SpringBoard's run gate (1.8.6 i05): one answer, DMCSAppsTaken, published and asked at each run; no keyboard check of its own in the run" \
   "grep -q '^static BOOL DMCSAppsTaken(void) { return MSBDCSAppsWanted(DMCSWanted(), DMCSKeyboard()); }' $C && grep -q 'return taken && keyboard;' $R \
-   && fn 'static void DMCSPublishStates(void) {' $C && grep -q 'uint64_t wanted = DMCSAppsTaken() ? 1 : 0;' \$W/fn && ! grep -q 'DMCSWanted()' \$W/fn \
+   && fn 'static void DMCSPublishStates(void) {' $C && grep -q 'uint64_t wanted = DMCSAppsTaken() && !DMBeingSwitchedOff() ? 1 : 0;' \$W/fn && ! grep -q 'DMCSWanted()' \$W/fn \
    && fn 'static void DMCSRunFromApp(unsigned i) {' $C && ! grep -q 'DMHardwareKeyboardAttached\|DMCSWanted()' \$W/fn \
    && fn 'static BOOL DMCSKeyboard(void) {' $C && grep -q 'return DMHardwareKeyboardAttached();' \$W/fn \
    && awk '/#if DEBUG/{d=1} d&&/msb-fakekb/{ok=1} /#endif/{d=0} END{exit !ok}' \$W/fn && [ \$(grep -c 'msb-fakekb' $C) = 2 ] \
@@ -127,7 +127,7 @@ check "The app forgets the shortcut keys held when it loses the keyboard: resign
   "fn 'static void MABCSStart(void) {' $B && grep -q 'addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:mq usingBlock:^(NSNotification \*n) { MABCSKeyboardGone(); }' \$W/fn \
    && grep -q 'addObserverForName:UISceneWillDeactivateNotification object:nil queue:mq usingBlock:^(NSNotification \*n) { MABCSKeyboardGone(); }' \$W/fn \
    && grep -q 'addObserverForName:UIWindowDidResignKeyNotification' \$W/fn && grep -q 'if (!MABCSAppHasKeyWindow()) MABCSKeyboardGone();' \$W/fn \
-   && grep -q '^static void MABCSKeyboardGone(void) { MSBDCSKeyForget(&gMABCSHeld); }' $B"
+   && grep -q '^static void MABCSKeyboardGone(void) { MSBDCSKeyForget(&gMABCSHeld); MSBDMenuKeyForget(&gMABMenuHeld); }' $B"
 check "  ... the key commands kept for apps without our bridge, made sturdier: tried again while SpringBoard's application is not up, a skipped registration logged, their flags masked" \
   "fn 'static void DMCSPublish(void) {' $C && grep -q 'dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{ pending = NO; DMCSPublish(); });' \$W/fn \
    && grep -q 'if (tries >= 60)' \$W/fn && grep -q '} else DMLog(@\"\[shortcuts\] -_updateSerializableKeyCommandsForResponder: differs here' \$W/fn \

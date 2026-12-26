@@ -404,6 +404,7 @@ static void PublishSwitch(void) {
     }
     if (token != NOTIFY_TOKEN_INVALID) notify_set_state(token, enabled ? 1 : 0);
     gTMSwitch.value = enabled ? 1 : 0;   // (SpringBoard's own copy at once; the apps' at the post)
+    if (!enabled && gMuted) { gMuted = NO; SetSoundMuted(NO); }   // (switched off while muted: the sound comes back. Control Center's bell changes the ringer alone, and with the switch off nothing let the sound follow it: silent until a volume key, 694)
     notify_post(kEnabledState);
     TMFollowSwitch();
 }

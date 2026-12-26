@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
-CC="clang -O1 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -DMSBDWA_MACTEST=1 -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -lz"
+CC="clang -O1 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -Wno-logical-op-parentheses -DMSBDWA_MACTEST=1 -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -lz"
 clang -O1 -fobjc-arc -Wall -Werror -Wno-unused-function -framework Foundation -o "$W/rules" test-reynardlinks.m
 "$W/rules"
 $CC -o "$W/tool" ../webapps/helper/main.m

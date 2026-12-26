@@ -16,6 +16,7 @@ static NSString *NSStringFromCGPoint(CGPoint p) { return [NSString stringWithFor
 @interface XWin : NSObject @property (readonly) id screen; @end
 @implementation XWin - (id)screen { return nil; } @end
 static XRoot *gTVRoot; static XWin *gTVWindow; static id gTVCursor;
+static void XScrollDrop(void) {}   // (test-tvscrollpress)
 static BOOL gStayCarried, gOnTV = YES, gCarryAway, gPressCancelled; static CGPoint gTVCursorPos; static int gHoverTrace; static CFTimeInterval gEnteredAt, gShieldHeardAt;
 static int gVisitEvents, gVisitWarps, gVisitBridged, gVisitNotSent, gVisitHard, gPSWarps, gPSWarpDrops, gClicks; static CGPoint gBox, gBoxFrom;
 static double gClock = 1000;

@@ -184,6 +184,10 @@ static void MABWAHostSyncInputCapabilities(BOOL forcePush) {
     ((void (*)(id, SEL, id, id, id))objc_msgSend)(gWARuntimeGecko, selDispatch, @"GeckoView:SetDefaultPrefs", prefs, nil);
 }
 
+// (570: WebAppNotify.m sends one message over the same line; nil before the engine listens)
+id MABWAHostRuntimeGecko(void);
+id MABWAHostRuntimeGecko(void) { return gWARuntimeActivated ? gWARuntimeGecko : nil; }
+
 static id (*oWARuntimeDispatcher)(id, SEL);
 static void (*oWAWrapperAttach)(id, SEL, id);
 static void (*oWAWrapperActivate)(id, SEL);

@@ -34,7 +34,7 @@ sites() {   # $1 dir with common/ statusbar/
   sc "a pick in a bar menu: the blink when the rule says, else the close as before" \
     "printf 2>/dev/null '%s\n' \"\$ct\" | grep -qF 'if (gDMRowsHost != kDMRowsHostMenu) return DMCCTCloseThen(action);' && printf 2>/dev/null '%s\n' \"\$ct\" | grep -qF 'if (MSBDMenuBlinks(row != nil, YES, gOverlay != nil && [row isDescendantOfView:gOverlay], MSBReduceMotion())) { DMRowBlinkThenClose(row, action); return; }' && printf 2>/dev/null '%s\n' \"\$ct\" | grep -qF 'DMRow *row = gDMRowFiring;'"
   sc "  ... the blink: the menu takes no touch, the row off, then on, then the menu closes (if still the same) and the command runs once it is gone" \
-    "printf 2>/dev/null '%s\n' \"\$blink\" | tr -d '\n' | sed 's/  */ /g' | grep -qF 'UIView *o = gOverlay; o.userInteractionEnabled = NO; [row msbd_setBlink:kMSBDRowLookOff]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOff * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [row msbd_setBlink:kMSBDRowLookOn]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOn * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gOverlay == o) DMCloseOverlay();' && printf 2>/dev/null '%s\n' \"\$blink\" | grep -qF 'dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), action);'"
+    "printf 2>/dev/null '%s\n' \"\$blink\" | tr -d '\n' | sed 's/  */ /g' | grep -qF '== (IMP)DMMenuWindowHitTest) o.userInteractionEnabled = NO; else { UIView *still = [[UIView alloc] initWithFrame:o.bounds]; [o addSubview:still]; } gDMBlinkFrom = o; gDMSwitchKeptFrom = nil; gDMSwitchKeptTitle = nil;' && printf 2>/dev/null '%s\n' \"\$blink\" | tr -d '\n' | sed 's/  */ /g' | grep -qF '[row msbd_setBlink:kMSBDRowLookOff]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOff * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [row msbd_setBlink:kMSBDRowLookOn]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOn * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gDMBlinkFrom == o) gDMBlinkFrom = nil; if (gOverlay == o) DMCloseOverlay();' && printf 2>/dev/null '%s\n' \"\$blink\" | grep -qF 'dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), action);'"
   sc "test-menubarheight's DMRow range still found (its exact first line)" "grep -qx '@implementation DMRow' $M"
   return $n
 }
@@ -74,8 +74,7 @@ mut ccblinks $M '    if (gDMRowsHost != kDMRowsHostMenu) return DMCCTCloseThen(a
         DMRow *row'
 mut noblink $M '{ DMRowBlinkThenClose(row, action); return; }' '{ }'
 mut nrm $M 'gOverlay != nil && [row isDescendantOfView:gOverlay], MSBReduceMotion()))' 'gOverlay != nil && [row isDescendantOfView:gOverlay], 0))'
-mut touchable $M '    o.userInteractionEnabled = NO;
-    [row msbd_setBlink:kMSBDRowLookOff];' '    [row msbd_setBlink:kMSBDRowLookOff];'
+mut touchable $M ' == (IMP)DMMenuWindowHitTest) o.userInteractionEnabled = NO;' ' == (IMP)DMMenuWindowHitTest) ;'
 mut onlyon $M '    [row msbd_setBlink:kMSBDRowLookOff];
     dispatch_after' '    [row msbd_setBlink:kMSBDRowLookOn];
     dispatch_after'

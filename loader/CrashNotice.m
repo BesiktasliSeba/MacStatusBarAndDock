@@ -32,6 +32,7 @@ static UIWindow *gNoticeWindow;
 static BOOL gNoticeDone = NO;
 static int gNoticePolls = 0, gNoticeLockToken = 0;
 static NSDictionary *gNoticeRecord;
+static BOOL gNoticeNoRoom;   // (nothing was loaded because the disk is full: CrashGuard.h MSBDGuardNoRoom; there is no record then)
 
 static void NoticeLog(NSString *line) {
 #if DEBUG
@@ -136,7 +137,18 @@ static void NoticeOpenSettings(void) {
     if ([app respondsToSelector:launch]) ((BOOL (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, @"com.apple.Preferences", NO);
     else [app openURL:[NSURL URLWithString:@"prefs:"] options:@{} completionHandler:nil];
 }
+static void NoticeShowNoRoom(void) {
+    gNoticeDone = YES;
+    UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 10.0);
+    gNoticeWindow = w;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"MacStatusBar&Dock Is Off"
+        message:@"The storage of this iPad is full. With no space left its crash protection cannot work, so nothing was loaded.\n\nFree up some space in Settings > General > iPad Storage, then respring." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { NoticeClose(@"OK", NO); }]];
+    [w.rootViewController presentViewController:a animated:YES completion:nil];
+    NoticeLog(@"shown: no room on the disk");
+}
 static void NoticeShow(void) {
+    if (gNoticeNoRoom) { NoticeShowNoRoom(); return; }
     int action = MSBDExplainAction();
     BOOL untested = !MSBDVersionTested();
     NSString *message = MSBDGuardExplanation(action, untested, YES);
@@ -201,6 +213,8 @@ static void NoticePoll(void) {
 
 __attribute__((constructor)) static void MSBDCrashNoticeInit(void) {
     @autoreleasepool {
+        gNoticeNoRoom = getenv(MSBD_GUARD_NO_ROOM_ENV) != NULL;
+        if (gNoticeNoRoom) { dispatch_async(dispatch_get_main_queue(), ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ NoticePoll(); }); }); return; }
         gNoticeRecord = MSBDCrashRecord();
         if (!gNoticeRecord || [gNoticeRecord[@"shown"] boolValue]) return;
         NoticeLog([NSString stringWithFormat:@"loaded: record of action %@", gNoticeRecord[@"action"]]);

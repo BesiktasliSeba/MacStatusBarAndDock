@@ -53,6 +53,9 @@ MacStatusBar&Dock
 ├── Eject helper (msbdeject, a small program the root helper starts)
 │   └── ejects a USB drive or SD card for Finder's Eject and the Dock's Trash, which SpringBoard isn't allowed to do
 │
+├── Archive helper (msbdarchive, a small program the root helper starts for each archive)
+│   └── reads and makes archives for Finder with libarchive, without root and in a process of its own
+│
 ├── Charge helper (msbdcharge, a launch daemon of its own, running only while a Charge Limit or Run on Power Adapter is set)
 │   └── holds charging at the limit or at the level of the plug-in, lets the iPad use its battery down to the limit, and gives charging back to iPadOS when both are off or the tweak is removed
 │
@@ -74,7 +77,7 @@ MacStatusBar&Dock
     └── gives the engines' settings back when the tweak is removed or switched off, and has SpringBoard lower a stored Auto-Lock of 2 hours then
 ```
 
-Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` table), except the Control Center modules above, which Control Center loads itself, and the eject, charge and pointer helpers, programs of their own.
+Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` table), except the Control Center modules above, which Control Center loads itself, and the archive, eject, charge and pointer helpers, programs of their own.
 
 ## Where things are
 
@@ -88,6 +91,8 @@ Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` ta
 | `spotlight/` | The Spotlight extras |
 | `prewarmblock/` | Prewarm Apps |
 | `popupguard/` | MacPopupGuard |
+| `archivehelper/` | Finder's archive helper (`msbdarchive`) |
+| `third_party/` | libarchive (BSD license) for the archive helper, liblzma's headers and KeyPilot's license |
 | `ejecthelper/` | The eject helper (`msbdeject`), which the root helper runs for Finder's Eject and the Dock's Trash |
 | `chargehelper/` | The charge helper (`msbdcharge`) for Charge Limit and Run on Power Adapter |
 | `tvpointerhelper/` | The pointer helper (`msbdtvpointer`) for a turned external display |

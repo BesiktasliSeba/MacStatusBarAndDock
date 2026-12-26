@@ -118,11 +118,13 @@ static long long DMSMRoleOr(id stage, id item, long long dflt) {
 }
 static id DMSMEntityForStageItem(id stage, id item) { (void)stage; return item; }   // (the window's own scene: here its item)
 static NSString *DMSMEntityKey(id entity) { return DMSMItemKey(entity); }
-static id DMSMStageDisplayIdentity(id stage) { return stage ? @"main" : nil; }
+static id gTVOnly;
+static id DMSMStageDisplayIdentity(id stage) { return !stage ? nil : stage == gTVOnly ? @"tv" : @"main"; }
 static BOOL DMSMIsMainIdentity(id identity) { return !identity || [identity isEqual:@"main"]; }
+static int gSMIPadDesktopScope = 0;   // (more than 0: the iPad's own stage is worked on, whatever is in front)
 static TStage *gTVStage;   // (a window on another display in front: its stage is the one that is worked on)
 static BOOL gHome = NO, gSwitcher = NO, gFit = NO;   // (the Home Screen in front; the App Switcher up; Fit to Window on)
-static id DMSMWorkingStage(void) { return gTVStage ?: gStage; }   // (also at the Home Screen: the last stage used, hidden then)
+static id DMSMWorkingStage(void) { return gSMIPadDesktopScope > 0 ? gStage : gTVStage ?: gStage; }   // (also at the Home Screen: the last stage used, hidden then)
 static id DMSMIPadStageShown(void) { return gHome ? nil : gStage; }
 static BOOL DMSMSizeRefitPending(double *placedTop) { (void)placedTop; return NO; }
 static id DMSMAttrsRefitTop(id attrs, NSString *who, BOOL old24, BOOL sized, double placedTop) { (void)attrs; (void)who; (void)old24; (void)sized; (void)placedTop; return nil; }
@@ -169,11 +171,14 @@ static CGRect TWhole(TAttrs *a, CGSize scr) {
     CGPoint c = CGPointMake(a.center.x * scr.width, a.center.y * scr.height);
     return CGRectMake(c.x - pts.width / 2.0, c.y - pts.height / 2.0 - kSMBarH, pts.width, pts.height + kSMBarH);
 }
+static const CGSize kTV = {1920, 1080}; static BOOL gHomeCards;   // (cards of the hidden stage that are still there)
 static NSDictionary<NSString *, NSValue *> *DMSMOpenWindowFrames(void) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     CGSize scr = [UIScreen mainScreen].bounds.size;
-    if (gHome || gTVStage) return out;   // (no card of the iPad's stage: hidden, or not the stage that is worked on)
-    for (NSString *it in gStage.items) if (((TAttrs *)gStage.items[it]).policy != 2) out[DMSMItemKey(it)] = [NSValue valueWithCGRect:TWhole(gStage.items[it], scr)];   // (a full-size card is no window: DMSMWindowKeysOn)
+    TStage *work = DMSMWorkingStage();
+    if (gHome && work == gStage && !gHomeCards) return out;   // (no card of the iPad's stage: hidden)
+    if (work == gTVStage) scr = kTV;
+    for (NSString *it in work.items) if (((TAttrs *)work.items[it]).policy != 2) out[DMSMItemKey(it)] = [NSValue valueWithCGRect:TWhole(work.items[it], scr)];   // (a full-size card is no window: DMSMWindowKeysOn)
     return out;
 }
 // the rest of the world: still, nothing in the way
@@ -316,7 +321,7 @@ static void Fresh(CGSize shape) {
     gEngine = NO; DMSMWatchTurn(); gEngine = YES;   // (the watcher's own memory of the screen, as when the engine goes off and on)
     gSMTurnFrames = nil; gSMTurnPlaced = nil; gSMTurnLayout = nil; gSMTurnLayoutWritten = nil; gSMBehindDock = [NSMutableSet set];
     gStage = [TStage new]; gStage.items = [NSMutableDictionary dictionary]; gSMPreZoom = nil;
-    gTVStage = nil; gHome = gSwitcher = gFit = NO; gSMFitSlots = nil;
+    gTVStage = gTVOnly = nil; gHome = gHomeCards = gSwitcher = gFit = NO; gSMFitSlots = nil; gSMIPadDesktopScope = 0;
     [gQueue removeAllObjects]; [gLog removeAllObjects]; gRequests = 0; gLastPlan = nil;
     [UIScreen mainScreen].bounds = CGRectMake(0, 0, shape.width, shape.height);
     DMSMWatchTurn();   // (the first look: the screen as it is)
@@ -540,11 +545,32 @@ int main(void) { @autoreleasepool {
     }
     Fresh(kPort);
     Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
-    gTVStage = [TStage new]; gTVStage.items = [NSMutableDictionary dictionary];
+    gTVStage = gTVOnly = [TStage new]; gTVStage.items = [NSMutableDictionary dictionary];
     { TAttrs *a = [(TAttrs *)gStage.items[Item(kTips)] dup]; a.policy = 2; gTVStage.items[Item(kTips)] = a; }
     gRequests = 0;
     TurnSB(kLand);
-    Expect(gRequests == 0 && ((TAttrs *)gTVStage.items[Item(kTips)]).policy == 2, [NSString stringWithFormat:@"a TV's window in front, full screen there: not touched by the iPad's turn (%d request(s))", gRequests]);
+    Expect(((TAttrs *)gTVStage.items[Item(kTips)]).policy == 2 && Policy(kTips) == 0, [NSString stringWithFormat:@"a TV's window in front, full screen there: not touched by the iPad's turn; the iPad's own is a window again (%d request(s))", gRequests]);
+    // (647: a window on the TV in front, in a place of its own there; the iPad has its own window)
+    static NSString *const kTVApp = @"com.example.tv";
+    for (int home = 0; home < 3; home++) {   // (the iPad shows its window; it is at its Home Screen; the same with the hidden stage's card still there)
+        Fresh(kPort);
+        CGRect mine = CGRectMake(100, 700, 500, 420);
+        Put(kTips, mine); Still(); TurnSB(kLand); CGRect land = CGRectMake(700, 200, 500, 420); Put(kTips, land); Still(); TurnSB(kPort);   // (the iPad's window has a place in both shapes)
+        Expect(Near(Frame(kTips), mine), @"(the iPad's window has a place in both shapes)");
+        CGRect tv = CGRectMake(1300, 300, 560, 600);
+        { TAttrs *a = [(TAttrs *)gStage.items[Item(kTips)] dup]; a.ref = CGRectMake(0, 0, kTV.width, kTV.height); a.type = 0; a.norm = CGSizeMake(tv.size.width / kTV.width, (tv.size.height - kSMBarH) / kTV.height);
+          a.center = CGPointMake(CGRectGetMidX(tv) / kTV.width, (CGRectGetMidY(tv) + kSMBarH / 2) / kTV.height); gTVStage = gTVOnly = [TStage new]; gTVStage.items = [@{Item(kTVApp): a} mutableCopy]; }
+        gHome = home > 0; gHomeCards = home == 2;
+        CGRect tvWas = [DMSMOpenWindowFrames()[kTVApp] CGRectValue]; TAttrs *before = gTVStage.items[Item(kTVApp)];
+        Still(); BOOL noted = gSMTurnFrames[kTVApp] != nil || gSMTurnLayout[kTVApp] != nil; gRequests = 0; gLastPlan = nil;
+        TurnSB(kLand);
+        BOOL tvAsked = NO; for (NSArray *row in gLastPlan) if ([DMSMItemKey(row[0]) isEqualToString:kTVApp]) tvAsked = YES;
+        Expect(!noted && !tvAsked && gTVStage.items[Item(kTVApp)] == before && !CGRectIsEmpty(tvWas), [NSString stringWithFormat:@"a TV's window in front%@, the iPad turns: that window is not noted as the iPad's and stays where it is (%@)", home ? @", the iPad at its Home Screen" : @"", R(tvWas)]);
+        gTVStage = gTVOnly = nil;
+        if (!home) Expect(Near(Frame(kTips), land), [NSString stringWithFormat:@"  ... and the iPad's own window is back where it was in this shape (%@)", R(Frame(kTips))]);
+        else Expect(gRequests == 0, [NSString stringWithFormat:@"  ... and nothing of the iPad's is asked for (%d request(s)%@)", gRequests, home == 2 ? @"; its hidden window's card still there" : @""]);
+        Expect(gSMIPadDesktopScope == 0, @"  ... the iPad's scope is over with the turn");
+    }
     Fresh(kPort);
     Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
     NewStage(kTips); Tick(0.2); Tick(0.3); gRequests = 0;   // (iPadOS's own menu: Enter Full Screen, half a second before the turn)

@@ -41,6 +41,7 @@ static const void *kAppButtonKey = &kAppButtonKey, *kFileButtonKey = &kFileButto
 static const void *kGoButtonKey = &kGoButtonKey, *kWinButtonKey = &kWinButtonKey, *kDispButtonKey = &kDispButtonKey, *kAudioButtonKey = &kAudioButtonKey;
 static const void *kSSHButtonKey = &kSSHButtonKey, *kVPNButtonKey = &kVPNButtonKey, *kWiFiButtonKey = &kWiFiButtonKey, *kSpotButtonKey = &kSpotButtonKey;
 static const void *kClockButtonKey = &kClockButtonKey, *kBattButtonKey = &kBattButtonKey, *kCCButtonKey = &kCCButtonKey;
+static const void *kMemMenuButtonKey = &kMemMenuButtonKey;   // (1.9.5.3: the Memory Monitor's button, one of our controls too)
 static const void *kAirPodsButtonKey = &kAirPodsButtonKey;   // (1.8.8.1: the AirPods menu's button over iPadOS's AirPods item, one of our controls)
 static const void *kPill16KBButtonKey = &kPill16KBButtonKey, *kPill16MicButtonKey = &kPill16MicButtonKey;   // (1.9.2: the keyboard and dictation buttons beside the status icons, our controls)
 static char gAMButtonKeys[7];

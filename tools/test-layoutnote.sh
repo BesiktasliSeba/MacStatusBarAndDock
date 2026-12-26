@@ -134,7 +134,7 @@ check "Stage Manager: the layouts written with the state file when they change, 
    && ! grep -qE '\[gSMTurnLayout (copy\] \?: @\{\}|mutableCopy\] \?:)' $S"
 check "review findings 1, 3, 4: the writer writes the notes as memory has them (no look at the stages of its own), made on the main thread (a call from another thread sent there), written on a serial queue" \
   "write | grep -qF 'if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ DMSMStateWrite(); }); return; }' && write | grep -qF 'gSMTurnLayoutWritten = [DMSMTurnLayouts() copy];' \
-   && write | grep -qF 'dispatch_async(DMSMStateWriteQueue(), ^{ [out writeToFile:path atomically:YES]; });' && ! write | grep -qE 'DMSMRecentStages|DMSMKeysGone|DMSMStageItemsMap'"
+   && write | grep -qF 'MSBDStateWrite(DMSMStateWriteQueue(), out, path, ^BOOL{ return mine == writes; });' && ! write | grep -qE 'DMSMRecentStages|DMSMKeysGone|DMSMStageItemsMap'"
 check "review findings 1, 2: a closed window's records go with it, memory and the file together -- after the start (where the minimized marks of gone windows go), when the stages show it closed (nothing moving), at its app's force quit, past 64" \
   "fn $H 'static void DMSMRestoreDesktopTick(void) {' | awk '/DMSMMinimizedDrop\(gone\);/{a=NR} /gSMTurnStartSettled = YES;/{b=NR} /if \(notesHere\) DMSMTurnForget\(DMSMFitClosedKeys\(\[NSSet setWithArray:DMSMTurnLayouts\(\).allKeys\], notesHere, nil\), @\"after the start\"\);/{c=NR} END{exit !(a && b && c && a < b && b < c)}' \
    && grep -qF 'if (!turnPending && !DMSwitcherVisible() && !gMSWSwitching && !DMSMGestureLive() && !DMSMWorkspaceBusy()) DMSMTurnForgetClosed();' $S \

@@ -123,6 +123,8 @@ MSBD_EXPORT NSSet<NSString *> *MSBDAppsBeingQuit(void);
 MSBD_EXPORT BOOL MSBDFinderStackItemMenu(NSString *path, CGPoint sp, UIView *from, dispatch_block_t open, dispatch_block_t closeStack);
 // EXPORT: MacStatusBarCore MSBDFinderStackMenuIsOpen main
 MSBD_EXPORT BOOL MSBDFinderStackMenuIsOpen(void);
+// EXPORT: MacStatusBarCore MSBDMenuIsOpen main
+MSBD_EXPORT BOOL MSBDMenuIsOpen(void);
 // EXPORT: MacStatusBarCore MSBDDockHomeBarHome main
 MSBD_EXPORT int MSBDDockHomeBarHome(void);
 // EXPORT: MacStatusBarCore MSBDDockLevelAfterKeyboard main
@@ -139,6 +141,8 @@ MSBD_EXPORT void MSBDFinderDragMoveTo(CGPoint sp, BOOL option);
 MSBD_EXPORT void MSBDFinderDragEndAt(CGPoint sp, BOOL drop, BOOL option);
 // EXPORT: MacStatusBarCore MSBDForceQuitApp main
 MSBD_EXPORT void MSBDForceQuitApp(NSString *bundleID);
+// EXPORT: MacStatusBarCore MSBDForceQuitReady main
+MSBD_EXPORT BOOL MSBDForceQuitReady(void);
 // EXPORT: MacStatusBarCore MSBDHomeScreenBusy main
 MSBD_EXPORT BOOL MSBDHomeScreenBusy(void);
 // EXPORT: MacStatusBarCore MSBDCCMacTileHost main

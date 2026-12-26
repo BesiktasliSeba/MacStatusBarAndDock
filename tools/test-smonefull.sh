@@ -21,7 +21,8 @@ fi
 fnb() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }   # (a definition, not a prototype)
 one() { grep -m1 "^$2" "$1"; }   # (a one-line definition)
 extract() {   # extract <M08> <M13> <out> <shipped 0|1>
-    { fnb "$1" "static NSString *DMSMFullScreenKeyIn(id stage) {"
+    { fnb "$1" "static BOOL DMSMKeepsTitleBar(NSString *key) {"
+      fnb "$1" "static NSString *DMSMFullScreenKeyIn(id stage) {"
       one "$1" "static NSString \*DMSMFullScreenKey(void) { return DMSMFullScreenKeyIn(DMSMFrontStage()); }"
       fnb "$1" "static BOOL DMSMFrontIsFullScreen(void) {"
       [ "$4" = 1 ] && fnb "$2" "static void DMMSWSMDismissOtherFullScreen(NSArray<NSArray \*> \*wins, NSString \*keep) {"
@@ -56,6 +57,7 @@ wiring() {   # wiring <hdr> <M08> <M13> [q]: 0 when every call site is as design
     chk 'printf "%s\n" "$ASK" | grep -qF "if (here.count && DMSMAttrsFullScreen(src[2])) DMMSWSMDismissOtherFullScreen(here, rec);"' "Mac Switcher bring-here (SpringBoard's transition): every stage of the desktop"
     chk 'printf "%s\n" "$BRING" | grep -qF "if (DMSMAttrsFullScreen(map[mine])) {" && printf "%s\n" "$BRING" | grep -qF "DMSMDismissOtherFullScreen(desk, key);"' "engine's own join: a full-screen window brought forward sends the other away"
     chk 'printf "%s\n" "$FWD" | grep -qF "if (!fullItem && DMSMAttrsFullScreen(map[it]) && [DMSMItemKey(it) isEqualToString:full]) fullItem = it;"' "Send All to Back / Bring All to Front: the stage's full-screen window itself"
+    chk 'fnb "$m8" "static void DMSMChrome(UIView *card) {" | grep -qF "if (wasShown && full) dispatch_async(dispatch_get_main_queue(), ^{ for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden) [fg setNeedsLayout]; });"' "a window that comes to cover its display: its title bar goes and the menu bar is laid out for its lights"
     chk 'grep -q "^#include \"SMOneFullScreen.h\"" "$m8" && grep -q "^#include \"SMOneFullScreen.h\"" "$m13"' "both modules include SMOneFullScreen.h"
     return $bad
 }
@@ -76,6 +78,9 @@ mtf later-wins     h   's/if \(t != bestT\) return t > bestT;/if (t != bestT) re
 mtf no-tiebreak    h   's/return \[k compare:bestK\] == NSOrderedAscending;/return NO;/'
 mtf arrives-new-only h 's/return \(!hasOwnRecord && !windowed\) \|\| attrsFullScreen;/return (!hasOwnRecord \&\& !windowed);/'
 mtf keyin-first    m08 's/if \(MSBDSMFullPickBetter\(t, k, bestT, best\)\) \{ best = k; bestT = t; \}/if (!best \&\& MSBDSMFullPickBetter(t, k, bestT, best)) { best = k; bestT = t; }/'
+mtf shape-ignored  m08 's/if \(!k.length \|\| DMSMKeepsTitleBar\(k\)\) continue;/if (!k.length) continue;/'
+mtf by-size-only   m08 's/return bar && !bar.hidden && !DMSMCardIsFullSize\(card\);/return (bar || card) \&\& !DMSMCardIsFullSize(card);/'
+mtf by-bar-only    m08 's/return bar && !bar.hidden && !DMSMCardIsFullSize\(card\);/return bar \&\& !bar.hidden;/'
 mtf first-stage    m13 's/for \(id st in stages\) DMSMDismissOtherFullScreen\(st, keep\);/if (stages.count) DMSMDismissOtherFullScreen(stages.firstObject, keep);/'
 mtf no-keep        m13 's/ \|\| DMSMKeyCovers\(keep, w\[3\]\)\) continue;/) continue;/'
 mtf join-old       m13 's/if \(written && others.count && MSBDSMJoinArrivesFullScreen\(mine != nil, windowed, attrs && DMSMAttrsFullScreen\(attrs\)\)\) \{/if (written \&\& others.count \&\& !mine \&\& !windowed) {/' wiring

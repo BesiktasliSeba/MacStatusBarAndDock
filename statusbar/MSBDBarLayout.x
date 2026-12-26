@@ -1011,7 +1011,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         DMSBDiagStep(@"b-narrow");
         // A copy that has collapsed (an app card being dismissed, say) must not leave our
         // views behind at their old positions, or a stale app name lingers that nobody updates.
-        const void *keys[] = { kSSHIconKey, kSSHButtonKey, kVPNIconKey, kVPNButtonKey, kWiFiIconKey, kWiFiButtonKey, kBattButtonKey, kAirPodsButtonKey, kCCIconKey, kCCButtonKey, kCCPillKey, kMuteIconKey, kPill16KBIconKey, kPill16KBButtonKey, kPill16MicIconKey, kPill16MicButtonKey, kLogoKey, kButtonKey, kPillKey, kAppLabelKey, kAppButtonKey, kAppPillKey, kDateProxyKey, kClockButtonKey, kSpotIconKey, kSpotButtonKey, kEditLabelKey, kEditButtonKey, kEditPillKey, kGoLabelKey, kGoButtonKey, kGoPillKey, kWinLabelKey, kWinButtonKey, kWinPillKey, kDispLabelKey, kDispButtonKey, kDispPillKey, kAudioLabelKey, kAudioButtonKey, kAudioPillKey, kBackgroundKey, kLightsKey , kFileLabelKey, kFileButtonKey, kFilePillKey, kViewLabelKey, kViewButtonKey, kViewPillKey, DM_AM_LABELS, DM_AM_BUTTONS, DM_AM_PILLS };
+        const void *keys[] = { kMemMenuIconKey, kMemMenuButtonKey, kSSHIconKey, kSSHButtonKey, kVPNIconKey, kVPNButtonKey, kWiFiIconKey, kWiFiButtonKey, kBattButtonKey, kAirPodsButtonKey, kCCIconKey, kCCButtonKey, kCCPillKey, kMuteIconKey, kPill16KBIconKey, kPill16KBButtonKey, kPill16MicIconKey, kPill16MicButtonKey, kLogoKey, kButtonKey, kPillKey, kAppLabelKey, kAppButtonKey, kAppPillKey, kDateProxyKey, kClockButtonKey, kSpotIconKey, kSpotButtonKey, kEditLabelKey, kEditButtonKey, kEditPillKey, kGoLabelKey, kGoButtonKey, kGoPillKey, kWinLabelKey, kWinButtonKey, kWinPillKey, kDispLabelKey, kDispButtonKey, kDispPillKey, kAudioLabelKey, kAudioButtonKey, kAudioPillKey, kBackgroundKey, kLightsKey , kFileLabelKey, kFileButtonKey, kFilePillKey, kViewLabelKey, kViewButtonKey, kViewPillKey, DM_AM_LABELS, DM_AM_BUTTONS, DM_AM_PILLS };
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
             ((UIView *)objc_getAssociatedObject(fg, keys[i])).hidden = YES;
         DMLAHidePills(fg);   // (the Live Activities' pills too)
@@ -1232,7 +1232,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         lights.scale = k;   // (its cells and dots: own sizes, the windows' lights stay)
         BOOL noWindows = DMActiveEngine() == DMEngineNone && !DMSMEngine();
         lights.greenHidden = noWindows;
-        lights.greenDisabled = DMAppNeedsFullScreen([frontApp bundleIdentifier]) || DMBarFrontTVFills(DMExternalScreenOf(fg));   // (no window of Zetsu's on an extended display; on iPadOS 15 barTV is our own desktop there, with its zoom)
+        lights.greenDisabled = DMAppNeedsFullScreen([frontApp bundleIdentifier]) || DMBarFrontTVFills(DMExternalScreenOf(fg));   // (no engine's window on an extended display, but Stage Manager's; on iPadOS 15 barTV is our own desktop there, with its zoom)
         lights.barKey = (barTV || barWay != kMSBDBarFrontActive) ? barKey : nil;   // (B69 C: another display's front -- its own window, by its key; nil: the active window's, as before)
         lightsL = CGRectMake(CGRectGetMaxX(lf) + (kAppGap - 4.0) * k, 0, kLightCell * k * (noWindows ? 2.0 : 3.0), barH);
         lights.frame = DMBarRect(fg, rtl, lightsL);
@@ -1577,8 +1577,12 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     // (1.8.9.7: iPadOS's multitasking dots in this bar -- no window engine --: the titles go on past them, like a Mac's past its camera housing;
     //  common/DotsNotch.h, DMDotsNotchFor. No dots, every engine user: none, the titles as before)
     gDMNotchNow = DMDotsNotchFor(fg, rtl, k);
+    // (a very long name took the whole bar, 702: then it is cut to its share, MSBDBarNameEnd. But only where that gives one more menu its place: a name was cut
+    //  beside empty room, 1.9.5.3's own fault. So the titles are laid out with the whole name first, below. With the dots always its share: it stays before them)
+    CGFloat nameEnd = MSBDBarNameEnd(&gDMNotchNow, titlesStart, titleMaxRight, 120.0 * k);
+    int namePass = gDMNotchNow.n > 0 ? 2 : 0, nameWhole = 0;
     CGFloat appRight = DMLayoutTitle(fg, rtl, kAppLabelKey, kAppButtonKey, kAppPillKey, appName, UIFontWeightBold, timeFont,
-                                     timeCentre.y, titlesStart, titleMaxRight,
+                                     timeCentre.y, titlesStart, namePass ? nameEnd : titleMaxRight,
                                      ^(UIButton *b) { DMLog(@"[appbutton] tapped"); DMOpenAppMenu(b); });
     BOOL finderTitles = !barTV && DMFinderNamedInBar() && appRight > 0;   // (our Finder in front, a Finder window or its Quick Look: File and View too, like a Mac's Finder;
                                                                   //  not for TextEdit, Activity Monitor or Display Settings, our other windows -- audit M7 of 1.8.7.2)
@@ -1609,6 +1613,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         if (DMDispMenuWanted()) amReserve += MAX(DMAMTitleWidth(@"Display", timeFont), kTitleMinShown) + amGap;
         if (gAudioTabShown) amReserve += MAX(DMAMTitleWidth(@"Audio", timeFont), kTitleMinShown) + amGap;
     }
+titlesAgain:
     if (appRight > 0) {
         leftEnd = appRight;
         CGFloat editStart = appRight + kTitleGap * k;
@@ -1713,6 +1718,22 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     if (!viewShown) {
         ((UIView *)objc_getAssociatedObject(fg, kViewLabelKey)).hidden = YES;
         ((UIView *)objc_getAssociatedObject(fg, kViewButtonKey)).hidden = YES;
+    }
+    if (namePass < 2 && appRight > (namePass ? 0.0 : nameEnd)) {   // (a name longer than its share: how many of the menus after it stand there whole?)
+        int whole = (int)amShown.count, want = (int)MIN(amWant.count, (NSUInteger)kMSBDAppMenuSlots);
+        BOOL window = DMActiveEngine() != DMEngineNone || DMSMEngine() || DMNativeActiveApp();
+        const void *ours[] = { kEditLabelKey, kGoLabelKey, window ? kWinLabelKey : NULL, DMDispMenuWanted() ? kDispLabelKey : NULL, gAudioTabShown ? kAudioLabelKey : NULL, finderTitles ? kFileLabelKey : NULL, finderTitles || desktopView ? kViewLabelKey : NULL };
+        for (unsigned i = 0; i < sizeof ours / sizeof ours[0]; i++) if (ours[i]) {
+            UILabel *l = objc_getAssociatedObject(fg, ours[i]); want++;
+            if (l && !l.hidden && l.bounds.size.width + 0.5 >= l.intrinsicContentSize.width) whole++;
+        }
+        BOOL cut = !namePass && whole < want, back = namePass && whole <= nameWhole;
+        namePass = cut ? 1 : 2; nameWhole = whole;
+        if (cut || back) {
+            appRight = DMLayoutTitle(fg, rtl, kAppLabelKey, kAppButtonKey, kAppPillKey, appName, UIFontWeightBold, timeFont, timeCentre.y, titlesStart, cut ? nameEnd : titleMaxRight, ^(UIButton *b) { DMOpenAppMenu(b); });
+            [amShown removeAllObjects]; viewShown = NO;
+            goto titlesAgain;
+        }
     }
     // (Scroll Menus That Don't Fit, 1.8.8.2: where the rule above left the app's last menus out, the titles between its name and our Go are a strip
     //  that scrolls instead, ours right after it (1.8.9.5) -- statusbar/MenuStrip.h; anywhere else it changes nothing)
@@ -1863,6 +1884,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
 // A Dock icon's menu is a _UIContextMenuContainerView added to SBFloatingDockWindow; it is removed when the menu closes.
 @interface _UIContextMenuContainerView : UIView
 @end
+static __weak UIView *gDockMenuFrom, *gHomeMenuFrom;   // whose menu it is: the end of any other one (an app's, a menu of ours, the one before) leaves the mark
 %group MSBDMenuBarMain
 %hook _UIContextMenuContainerView
 - (void)didMoveToWindow {
@@ -1871,20 +1893,21 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     UIWindow *w = ((UIView *)self).window;
     if (w && gCtxAskedAt > 0) { DMLog([NSString stringWithFormat:@"[ctxperf] menu on screen %.0f ms after it was asked (%@)", (CACurrentMediaTime() - gCtxAskedAt) * 1000.0, NSStringFromClass([w class])]); gCtxAskedAt = 0; }
     if (w && [NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) {
-        gDockMenuWindow = w;   // (before the levels: our native windows go just under this window, DMNativeFrontLevel)
+        gDockMenuWindow = w; gDockMenuFrom = self;   // (before the levels: our native windows go just under this window, DMNativeFrontLevel)
         if (!gDockMenuOpen) { gDockMenuOpen = YES; DMLog(@"[lights] dock menu opened: windows go under the Dock"); }
         DMApplyWindowLevel();
-    } else if (!w && gDockMenuOpen) {
-        gDockMenuOpen = NO; gDockMenuWindow = nil;
+    } else if (!w && gDockMenuOpen && gDockMenuFrom == self) {
+        gDockMenuOpen = NO; gDockMenuWindow = nil; gDockMenuFrom = nil;
         DMLog(@"[lights] dock menu closed: windows back to normal");
         DMApplyWindowLevel();
     }
     // A Home Screen icon's menu (in SBHomeScreenWindow, under the windows): the windows fade while it is open (DMSyncWindowFade)
     if (w && [NSStringFromClass([w class]) isEqualToString:@"SBHomeScreenWindow"]) {
+        gHomeMenuFrom = self;
         if (!gHomeMenuOpen) { gHomeMenuOpen = YES; DMLog(@"[lights] Home Screen icon menu opened: windows fade away"); }
         dispatch_async(dispatch_get_main_queue(), ^{ DMSyncWindowFade(); });
-    } else if (!w && gHomeMenuOpen) {
-        gHomeMenuOpen = NO;
+    } else if (!w && gHomeMenuOpen && gHomeMenuFrom == self) {
+        gHomeMenuOpen = NO; gHomeMenuFrom = nil;
         DMLog(@"[lights] Home Screen icon menu closed: windows come back");
         dispatch_async(dispatch_get_main_queue(), ^{ DMSyncWindowFade(); });
     }
@@ -1913,7 +1936,7 @@ static BOOL DMPointOverOurControl(UIView *bar, UIGestureRecognizer *g) {
     if (btn && CGRectContainsPoint(btn.frame, p)) return YES;   // (the logo: also while it is fading in)
     UIView *lightsView = objc_getAssociatedObject(fg, kLightsKey);
     if (lightsView && !lightsView.hidden && CGRectContainsPoint(lightsView.frame, p)) return YES;
-    const void *keys[] = { kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kSSHButtonKey,
+    const void *keys[] = { kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kMemMenuButtonKey,
                            kVPNButtonKey, kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS };   // (the battery: our menu, not Control Center, while Battery Menu is on)
 #if DEBUG
     if (DMTestFlag("/tmp/msb-bar-apple-actions")) {   // (tests: the set before 1.7.1 -- the clock and the icons left to iPadOS's region actions)
@@ -2030,6 +2053,7 @@ MSBD_MENU_BAR_SHARED UIView *DMBarControlAtScreenPoint(CGPoint p) {
         if (lightsView && !lightsView.hidden && CGRectContainsPoint(lightsView.frame, q)) return lightsView;
         const void *keys[] = { kButtonKey, kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kAirPodsButtonKey,
                                kVPNButtonKey, kWiFiButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS };
+        { UIButton *mem = objc_getAssociatedObject(fg, kMemMenuButtonKey); if (mem && !mem.hidden && mem.alpha > 0.05 && CGRectContainsPoint(mem.frame, q)) return mem; }   // (the Memory Monitor's, 652)
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             UIButton *b = objc_getAssociatedObject(fg, keys[i]);
             if (b && !b.hidden && b.alpha > 0.05 && CGRectContainsPoint(b.frame, q)) return b;
@@ -2058,7 +2082,7 @@ static BOOL DMOurStatusIconsEdge(CGFloat *edge, BOOL *rtl) {
         CGRect bar = [fg convertRect:fg.bounds toCoordinateSpace:main.coordinateSpace];
         if (bar.origin.y > 1.0 || bar.size.width < W - 1.0) continue;   // (the menu bar at the top of the screen: not a window card's strip, not Control Center's copy)
         BOOL r = DMBarRTL(fg); BOOL any = NO; CGFloat best = r ? -CGFLOAT_MAX : CGFLOAT_MAX;
-        const void *keys[][2] = { {kSSHIconKey, kSSHButtonKey}, {kVPNIconKey, kVPNButtonKey}, {kMuteIconKey, NULL}, {kWiFiIconKey, kWiFiButtonKey}, {kAirPodsButtonKey, NULL}, {kPill16KBIconKey, kPill16KBButtonKey}, {kPill16MicIconKey, kPill16MicButtonKey} };
+        const void *keys[][2] = { {kSSHIconKey, kSSHButtonKey}, {kMemMenuIconKey, kMemMenuButtonKey}, {kVPNIconKey, kVPNButtonKey}, {kMuteIconKey, NULL}, {kWiFiIconKey, kWiFiButtonKey}, {kAirPodsButtonKey, NULL}, {kPill16KBIconKey, kPill16KBButtonKey}, {kPill16MicIconKey, kPill16MicButtonKey} };
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             UIView *icon = objc_getAssociatedObject(fg, keys[i][0]);
             if (!icon || icon.hidden || icon.alpha < 0.05 || icon.window != w) continue;
@@ -2156,8 +2180,12 @@ static NSString *DMPointOnOneDots(UIView *aff, CGPoint p) {   // (nil: p is on t
     //  touches: a tap on the Window menu's title over them was left to them and no menu opened, 1.3.4 logic test P2; iPadOS 18 also fades them out a
     //  few seconds after each touch)
     if (!dots || dots.hidden || dots.alpha < 0.01) return dots ? @"dots invisible" : @"no dots subview";
-    CGRect f = [dots convertRect:dots.bounds toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
-    CGRect area = CGRectMake(CGRectGetMidX(f) - 36.0, 0.0, 72.0, MAX(34.0, CGRectGetMaxY(f)));
+    CGRect f = [dots convertRect:dots.bounds toCoordinateSpace:(w.screen ?: [UIScreen mainScreen]).coordinateSpace];   // (that display's own: measured on the iPad's, a display's dots were somewhere else as soon as the iPad stood upright, 680)
+    // (dots up in the bar: from the screen's edge on. Dots below it -- Slide Over's, a little lower, those of a
+    //  window further down -- have their 34 pt and no more: the title drawn above them is the bar's, and a click on it did nothing)
+    CGFloat top = MAX(0.0, CGRectGetMidY(f) - 17.0), bar = w.screen && w.screen != [UIScreen mainScreen] ? DMTVBarHeight() : DMMenuBarHeight();
+    if (CGRectGetMinY(f) >= bar) top = MAX(top, bar);   // (wholly below the bar: the titles are drawn across it, DMDotsNotchFor, and all of it is theirs, 698)
+    CGRect area = CGRectMake(CGRectGetMidX(f) - 36.0, top, 72.0, MAX(34.0, CGRectGetMaxY(f)) - top);
     return CGRectContainsPoint(area, p) ? nil : @"elsewhere";
 }
 // Every app on screen has its own dots (Split View: two; Slide Over: the app over the other one's), so each one seen is asked -- not only the last
@@ -2167,14 +2195,16 @@ static BOOL DMPointOnMultitaskingDots(UIView *fromView, CGPoint point) {
     NSMutableArray<UIView *> *views = [NSMutableArray arrayWithArray:gDotsViews.allObjects ?: @[]];
     if (gDotsAffordance && ![views containsObject:gDotsAffordance]) [views addObject:gDotsAffordance];
     if (!views.count) return DMDotsNo(@"no dots view seen yet");
-    CGPoint p = [fromView convertPoint:point toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
+    UIScreen *here = DMExternalScreenOf(fromView);
+    CGPoint p = [fromView convertPoint:point toCoordinateSpace:(here ?: [UIScreen mainScreen]).coordinateSpace];
     NSString *why = nil;
     for (UIView *aff in views) {
+        if (DMExternalScreenOf(aff) != here) continue;   // (each display's bar and its own dots: the places are counted alike on both)
         NSString *no = DMPointOnOneDots(aff, p);
         if (!no) return YES;
         if (!why || ![no isEqualToString:@"elsewhere"]) why = no;
     }
-    return DMDotsNo(why);
+    return DMDotsNo(why ?: @"no dots on this display");
 }
 
 %group MSBDMenuBarMain

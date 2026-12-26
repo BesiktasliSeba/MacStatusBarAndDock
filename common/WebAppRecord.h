@@ -41,6 +41,8 @@
 #define kMSBDWebAppAnswerPrefix "webapp-answer-"                            // + the request's id: one answer file per request (314)
 static const double kMSBDWebAppAnswerLife = 600.0;                          // (an answer file older than this is deleted by the next writer)
 #define kMSBDWebAppIconInbox    "/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapp-icons"
+#define kMSBDWebAppOwnKey       "MSBDWebApp"                                // (a web app's Info.plist: our own dictionary, { template, notifications })
+#define kMSBDWebAppNotifyKey    "notifications"
 static const NSUInteger kMSBDWebAppRecordMaxApps = 64;
 static const off_t kMSBDWebAppRecordMaxBytes = 256 * 1024;
 // A request is good this long when the root helper reads it (its age, not its work: the first add downloads the engine, 114 MB, which can take
@@ -190,18 +192,33 @@ static inline NSArray<NSString *> *MSBDWebAppPrewarmPrune(NSArray<NSString *> *s
 }
 
 // ---- the per-app settings (WA4) -------------------------------------------------------------------------------------------------------------
-// A setting the `set` verb takes: keepRunning "on" | "off", blockTrackers "standard" | "strict" | "off".
+// A setting the `set` verb takes: keepRunning "on" | "off", blockTrackers "standard" | "strict" | "off", notifications "on" | "off".
 static inline BOOL MSBDWebAppSettingValid(id key, id value) {
     if (![key isKindOfClass:[NSString class]] || ![value isKindOfClass:[NSString class]]) return NO;
     if ([key isEqual:@"keepRunning"]) return [value isEqual:@"on"] || [value isEqual:@"off"];
     if ([key isEqual:@"blockTrackers"]) return [value isEqual:@"standard"] || [value isEqual:@"strict"] || [value isEqual:@"off"];
+    if ([key isEqual:@kMSBDWebAppNotifyKey]) return [value isEqual:@"on"] || [value isEqual:@"off"];
     return NO;
+}
+// (570) Notifications and Badges is kept in the web app's own bundle, in the dictionary our tool writes into its Info.plist beside the template's
+// stamp, and never in the record: a version from before it refuses a record with a key it does not know, and every web app with it. YES only for
+// a true boolean; anything else is off.
+static inline BOOL MSBDWebAppInfoNotifies(id info) {
+    id ours = [info isKindOfClass:[NSDictionary class]] ? info[@kMSBDWebAppOwnKey] : nil;
+    id v = [ours isKindOfClass:[NSDictionary class]] ? ours[@kMSBDWebAppNotifyKey] : nil;
+    return [v isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)v) == CFBooleanGetTypeID() && [v boolValue];
+}
+// That dictionary with the switch set (off = no key), everything else in it kept.
+static inline NSDictionary *MSBDWebAppOwnSetting(id ours, BOOL on) {
+    NSMutableDictionary *m = [ours isKindOfClass:[NSDictionary class]] ? [ours mutableCopy] : [NSMutableDictionary dictionary];
+    m[@kMSBDWebAppNotifyKey] = on ? @YES : nil;
+    return [m copy];
 }
 // The record with one app's setting changed (the defaults -- keep running off, block trackers standard -- are stored as no key). nil: no such
 // app, not a setting, or not a good record.
 static inline NSDictionary *MSBDWebAppRecordSetting(NSDictionary *record, NSString *appID, NSString *key, NSString *value, NSString **why) {
     if (!MSBDWebAppRecordFrom(record, why)) return nil;
-    if (!MSBDWebAppSettingValid(key, value)) { if (why) *why = @"not a web app setting"; return nil; }
+    if (!MSBDWebAppSettingValid(key, value) || [key isEqual:@kMSBDWebAppNotifyKey]) { if (why) *why = @"not a web app setting"; return nil; }   // (570: that one is the bundle's)
     if (!MSBDWebAppEntryForID(record, appID)) { if (why) *why = @"no web app has that id"; return nil; }
     NSMutableArray *apps = [NSMutableArray array];
     for (NSDictionary *e in record[@"apps"]) {
@@ -360,7 +377,7 @@ static inline BOOL MSBDWebAppRecordWrite(NSDictionary *record, const char *path,
 //             { app: a web app id, from: "pending" } (291d: SpringBoard's ask once the app has ended: an icon put in while it ran is
 //               registered now; kMSBDWebAppIconPendingFile)
 //   engine    { do: "get" (Download Again after Reynard changed) | "remove" (only with no web app) }
-//   set       { app: a web app id, key: "keepRunning" | "blockTrackers", value: MSBDWebAppSettingValid (WA4) }
+//   set       { app: a web app id, key: "keepRunning" | "blockTrackers" | "notifications" (570), value: MSBDWebAppSettingValid (WA4) }
 //   rename    { app: a web app id, name: MSBDWebAppNameValid } (307: the record's name and the bundle's; Settings' Name row, the icon menus)
 //   links     { do: "on" | "off" } (1.9.3: Open Links in Reynard, common/ReynardLinks.h)
 //   list, reconcile, probe   {} (no arguments)

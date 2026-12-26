@@ -102,8 +102,8 @@ run() {
      'hasin "$layoutpic" "if ([self dm_layoutPile]) return;" && fn "$D" "- (BOOL)dm_layoutPile {" | grep -qF "if (self.image.image && [key isEqualToString:self.pileKey]) return YES;" && grep -qF "static void DMDLPileItemsChanged(void) {" "$D"'
   ck "warm list: a tap opens at once from it, then the folders are read again behind the open stack" \
      'order "$toggle" "if (DMDLWarmUsable()) {" "[self presentItems:gDLSnapItems sources:gDLSnapSources fromIcon:icon];" "[self dm_refreshOpenFromDisk];" && fn "$D" "static BOOL DMDLWarmUsable(void) {" | grep -qF "if (testNow != testThen"'
-  ck "  ... read again when a watched folder changes (the download progress watch) and when the Dock's settings change; never while the stack is off the Dock" \
-     '[ $(grep -cF "DMDLSnapshotStale();" "$P") = 3 ] && grep -qF "gDLSnapWanted = showDownloads;" "$P" && grep -qF "if (!gDLSnapWanted) return;" "$D"'
+  ck "  ... read again when a watched folder changes (the download progress watch), when an app is hidden (654) and when the Dock's settings change; never while the stack is off the Dock" \
+     '[ $(grep -cF "DMDLSnapshotStale();" "$P") = 4 ] && fn "$P" "static void DMDLHiddenAppsFollowOnQueue(void) {" | grep -qF "DMDLSnapshotStale();" && grep -qF "gDLSnapWanted = showDownloads;" "$P" && grep -qF "if (!gDLSnapWanted) return;" "$D"'
   ck "search: the field lists after a pause (searchTyped), Return lists first what was typed" \
      'grep -qF "[field addTarget:self action:@selector(searchTyped) forControlEvents:UIControlEventEditingChanged];" "$D" && fn "$D" "- (BOOL)textFieldShouldReturn:(UITextField *)textField {" | grep -qF "if (self.searchPending) [self searchChanged];"'
   ck "thumbnails: a closed panel's are not decoded (its close moves the generation on; the decode checks it first)" \

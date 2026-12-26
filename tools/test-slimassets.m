@@ -40,7 +40,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     NSMutableSet *was = [NSMutableSet setWithArray:[a allImageNames]], *now = [NSMutableSet setWithArray:[b allImageNames]];
     NSMutableSet *out = [NSMutableSet set];
     for (NSString *l in [[NSString stringWithContentsOfFile:@(argv[3]) encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) if (l.length) [out addObject:l];
-    int bad = 0; long glyphs = 0, pictures = 0, inked = 0;
+    int bad = 0; long glyphs = 0, pictures = 0, inked = 0, ready = 0;
     NSMutableSet *expect = [was mutableCopy]; [expect minusSet:out];
     if (!was.count || ![expect isEqual:now]) { printf("FAIL  the names are not the old ones without the list (%lu -> %lu)\n", (unsigned long)was.count, (unsigned long)now.count); bad++; }
     for (NSString *n in out) if ([b imageWithName:n scaleFactor:2 deviceIdiom:2 appearanceName:nil]) { printf("FAIL  %s is still there\n", n.UTF8String); bad++; }
@@ -60,14 +60,18 @@ int main(int argc, char **argv) { @autoreleasepool {
             NSData *p = Pixels([x rasterizeImageUsingScaleFactor:scale forTargetSize:CGSizeMake(64, 64)]), *q = Pixels([y rasterizeImageUsingScaleFactor:scale forTargetSize:CGSizeMake(64, 64)]);
             if (!p || ![p isEqual:q]) { printf("FAIL  %s: the symbol at %dx, size %d, weight %d differs\n", n.UTF8String, scale, size, weight); bad++; }
             else if (Ink(p)) inked++;
+            // (1.9.5.3: the symbol's own picture; in the standard size and weight that is a ready-drawn one of the catalog, each scale has its own)
+            CGImageRef r = [x image], t = [y image];
+            if (r || t) { ready++; if (![Pixels(r) isEqual:Pixels(t)]) { printf("FAIL  %s: its own picture at %dx, size %d, weight %d differs\n", n.UTF8String, scale, size, weight); bad++; } }
         }
         if (!any) { printf("FAIL  %s: nothing drawn\n", n.UTF8String); bad++; }
     } }
+    if (!ready) { puts("FAIL  no symbol gave a picture of its own"); bad++; }
     if (inked != glyphs) { printf("FAIL  %ld of %ld symbols were drawn empty\n", glyphs - inked, glyphs); bad++; }
     for (NSString *look in @[ @"UIAppearanceAny", @"UIAppearanceDark" ]) {
         id x = [a colorWithName:@"LaunchBackground" displayGamut:0 deviceIdiom:2 appearanceName:look], y = [b colorWithName:@"LaunchBackground" displayGamut:0 deviceIdiom:2 appearanceName:look];
         if (!x || !y || !CGColorEqualToColor([x cgColor], [y cgColor])) { printf("FAIL  the launch screen's colour (%s) differs\n", look.UTF8String); bad++; }
     }
-    printf("%s  CoreUI: %lu names, %ld symbols and %ld pictures the same pixel for pixel\n", bad ? "FAIL" : "PASS", (unsigned long)now.count, glyphs, pictures);
+    printf("%s  CoreUI: %lu names, %ld symbols and %ld pictures the same pixel for pixel, %ld of the symbols' own pictures too\n", bad ? "FAIL" : "PASS", (unsigned long)now.count, glyphs, pictures, ready);
     return bad ? 1 : 0;
 } }

@@ -15,7 +15,9 @@
 // the other files read gMSBDDeskOn, and MSBDSceneDeskSync runs only when a display or a setting changed.
 #include "../common/SceneDesktopRule.h"
 #include "Ext15Desktop.h"   // (the shared files' own functions, and DisplayDesk.h)
+#include "../common/Composing.h"
 MSBD_INTERNAL void MSBDNativeStepBack(NSString *why);   // MSBDNativeWindowFinder.m
+MSBD_INTERNAL BOOL MSBDMenu_DMOverlayEscape(UIWindow *inWindow);   // MSBDMenuWindow.x
 
 static __weak UIScreen *gSDScreen;                // (the display; nil: none is up)
 static __weak UIWindowScene *gSDScene;
@@ -282,12 +284,20 @@ static BOOL SDAppListUp(void) {
 }
 static long SDEventLong(id event, NSString *name) { SEL s = NSSelectorFromString(name); return [event respondsToSelector:s] ? ((long (*)(id, SEL))objc_msgSend)(event, s) : 0; }
 static BOOL SDEventUp(id event) { SEL dn = NSSelectorFromString(@"_isKeyDown"); return [event respondsToSelector:dn] && !((BOOL (*)(id, SEL))objc_msgSend)(event, dn); }
+// The settings panel there while it has the keys, or the Dock's Downloads stack: it lies in front of our windows and is no menu (gOverlay). Its keys are its own: with a
+// Finder window in use there Esc went to that one, and both stayed open (752, on iPadOS 16.6).
+static BOOL SDPanelTakesKeys(void) {
+    if (gDMDispPanel && gDMDispPanelKeys) return YES;
+    static BOOL (*stack)(void) = NULL;
+    if (!stack) stack = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDDownloadsPanelShown");   // (the Dock part may load later, or not at all)
+    return stack && stack();
+}
 // UIKit's own key event on its way through SpringBoard, while SpringBoard has the keyboard for that display: our active window's, else the desktop's.
 __attribute__((noinline)) static BOOL SDKeyEvent(id event) {
     long code = SDEventLong(event, @"_keyCode"); BOOL up = SDEventUp(event), was = MSBDSceneDeskKeyGiven(&gSDKeysOurs, code);
     MSBDSceneDeskKeyGive(&gSDKeysOurs, code, 0);
     if (up && !was) return NO;   // (its way down was not ours: Command let go picks Command-Tab's app)
-    if (!gSDLock || gMSBDDeskOn != &kSceneDesk || gOverlay || gSDCovered || SDLocked() || SDAppListUp() || SDOthersTyping()) return NO;   // (a menu is open: Esc, the arrows and Return are its)
+    if (!gSDLock || gMSBDDeskOn != &kSceneDesk || SDPanelTakesKeys() || gOverlay || gSDCovered || SDLocked() || SDAppListUp() || SDOthersTyping()) return NO;   // (a menu is open: Esc, the arrows and Return are its)
     BOOL ours = MSBDDisplayKeyEvent(event, YES, &gSDAskedAt) || MSBDDisplayKeyEvent(event, NO, &gSDAskedAt);
     MSBDSceneDeskKeyGive(&gSDKeysOurs, code, ours && !up);
     return ours;
@@ -357,14 +367,34 @@ static void SDSay(id event, NSString *who) {
 #define SD_KEY_SAY(how, ours) do {} while (0)
 static inline void SDSay(id event, NSString *who) {}
 #endif
+static BOOL SDEventAgain(id event) { SEL s = NSSelectorFromString(@"_isARepeat"); return [event respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(event, s); }
+// Esc for what lies in front there -- the Downloads stack, a menu or question of ours, the settings panel, in the order MSBDMenuWindow.x DMOverlayPressesBegan has them.
+// Taken from the key itself: not ours, it went on to iPadOS, which makes a press of it for the key window of the display in use, and with none on that display nobody
+// got one: Esc closed nothing there, not even a menu (752, on iPadOS 16.6). A text field in front that has the typing keeps its own Esc.
+__attribute__((noinline)) static BOOL SDEscapes(id event) {
+    static BOOL held;   // (its way down closed something: a repeat of it and its way up are nobody's)
+    if (SDEventLong(event, @"_keyCode") != 41) return NO;
+    BOOL was = held; held = NO;
+    if (SDEventUp(event)) return was;
+    if (was && SDEventAgain(event)) return held = YES;
+    if (!gSDScreen || SDLocked() || SDAppListUp() || MSBDComposingNow()) return NO;
+    static BOOL (*stack)(void) = NULL;
+    if (!stack) stack = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDDownloadsPanelEscape");
+    if (stack && !(SDEventLong(event, @"_modifierFlags") & (UIKeyModifierCommand | UIKeyModifierAlternate | UIKeyModifierControl | UIKeyModifierShift)) && stack()) return held = YES;
+    UIWindow *typing = nil;
+    if (SDOthersField(&typing) && SDKeyWindowIs(typing)) return NO;
+    if (gOverlay && (gSDLock || SDMenuOpen())) { DMLog(@"[overlay] Esc: closed (on the display)"); held = MSBDMenu_DMOverlayEscape(nil); }
+    else if (!gOverlay && gDMDispPanel && gDMDispPanelKeys) { DMDispPanelClose(@"Esc"); held = YES; }
+    return held;
+}
 static void h_SDHandleKey(id self, SEL _cmd, id event) {
     if (gSDLock && SDLocked()) SDStepBack(@"the iPad locked");   // (the tick looks once a second: a passcode's first digits are not a note's)
     if (gSDLock) {
         gSDKeyEvents = YES;
-        BOOL nowhere = NO, typed = SDTypes(event, &nowhere), ours = nowhere || (!typed && SDKeyEvent(event));
+        BOOL nowhere = NO, typed = SDTypes(event, &nowhere), ours = nowhere || (!typed && (SDKeyEvent(event) || SDEscapes(event)));
         SD_KEY_SAY("an event", ours); SDSay(event, typed ? @"iPadOS types it" : ours ? @"ours" : @"SpringBoard's");
         if (ours) return;
-    }
+    } else if (SDEscapes(event)) return;   // (a menu of its bar over an app there: the keys are SpringBoard's for the menu alone)
     o_SDHandleKey(self, _cmd, event);
 }
 static void SDHookKeys(void) {   // (once, the first time a desktop of ours comes up on a display)
@@ -376,7 +406,7 @@ static void SDHookKeys(void) {   // (once, the first time a desktop of ours come
 }
 MSBD_INTERNAL BOOL MSBDSceneDeskPressKey(UIPress *press) {   // (where keys do not come by that method: a key press that came to SpringBoard)
     UIKey *k = press.key;
-    if (!k || !gSDLock || gSDKeyEvents || gMSBDDeskOn != &kSceneDesk || gOverlay || gSDCovered || SDLocked() || SDAppListUp() || SDOthersTyping()) return NO;
+    if (!k || !gSDLock || gSDKeyEvents || gMSBDDeskOn != &kSceneDesk || SDPanelTakesKeys() || gOverlay || gSDCovered || SDLocked() || SDAppListUp() || SDOthersTyping()) return NO;
     CFTimeInterval was = gSDAskedAt; gSDAskedAt = CACurrentMediaTime();
     BOOL ours = MSBDDisplayWinKey((long)k.keyCode, (long)k.modifierFlags, YES, k.characters, k.charactersIgnoringModifiers) || MSBDDisplayDesktopKey((long)k.keyCode, (long)k.modifierFlags, YES, k.characters);
     SD_KEY_SAY("a press", ours);

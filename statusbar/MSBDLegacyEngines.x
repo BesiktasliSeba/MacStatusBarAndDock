@@ -386,7 +386,7 @@ static void DMWatchTurnLoop(void);
 static void DMWatchWhite(double seconds);
 static void DMWatchZetsu(void);
 static UIWindow *DMWindowLayer(void);
-static void DMWriteDomainFile(NSString *domain, NSDictionary *contents);
+static BOOL DMWriteDomainFile(NSString *domain, NSDictionary *contents);
 static void DMZetsuAdopt(UIWindow *w);
 static void DMZetsuAdoptContent(UIView *host, UIView *v);
 static void DMZetsuApplyLevels(void);
@@ -776,6 +776,7 @@ static UIWindow *DMWindowLayer(void) { return DMActiveEngine() == DMEngineAerial
 static void DMZetsuApplyLevels(void);
 static CGFloat gLayerLevelWant = -1;   // the level last decided for the window layer (Aerial 5.0's pre-commit check compares with it, DMA5CatchNewStages)
 static void DMApplyWindowLevel(void) {
+    if (gStockBar) return;   // (Use Stock Status Bar: the engines run on their own; a menu of a banner opens and closes there too)
     if (DMActiveEngine() == DMEngineZetsu) DMZetsuApplyLevels();   // Zetsu: one UIWindow per app, each given its level in turn
     else {
         UIWindow *layer = DMWindowLayer();
@@ -1037,8 +1038,10 @@ void MSBExt15RestoreAnimate(UIView *box, CGRect icon) {
 // The app was launched from somewhere: if it has a MilkyWay window, show that (un-minimize it, bring it to the front, and over
 // a full-screen app if needed) and report YES so the caller skips the full-screen launch.
 static void DMFitShownAgain(NSString *bundleID);   // (1.8.8 H2: a minimized window of Fit's arrangement shown again -- below, with Fit's tiles)
+MSBD_INTERNAL void MSBDRestoreShow(NSString *bundleID);   // (MSBDWindowState.x)
 static BOOL DMSurfaceWindowForApp(NSString *bundleID) {
     if (gForceFullScreenLaunch || !bundleID.length || DMActiveEngine() == DMEngineNone) return NO;
+    MSBDRestoreShow(bundleID);
 #if MSBD_EXT15
     // (the iPadOS 15 TV desktop: an app living on the TV comes forward there -- before the Mac Switcher looks for its hidden iPad window on another desktop and
     //  brings that, and also when it has no iPad window at all, one first opened on the TV: Command-Tab opened that one full screen on the iPad)
@@ -3154,7 +3157,7 @@ static id DMFloatingDockController(void) {
     if (![found isKindOfClass:dc]) {
         found = nil;
         for (UIWindow *w in DMAllWindows()) {
-            if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+            if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || DMExternalScreenOf(w)) continue;   // (the iPad's: a display's, found first, was kept and its Dock's height taken for the iPad's, 680)
             id root = w.rootViewController;
             id d = [root respondsToSelector:@selector(delegate)] ? ((id (*)(id, SEL))objc_msgSend)(root, @selector(delegate)) : nil;
             if ([d isKindOfClass:dc]) { found = d; break; }
@@ -3345,6 +3348,17 @@ static void DMSMRoomWaitLift(void) {
     gSMRoomWaitLayouts = nil;
     gDMWindowsRoomPending = -1;
 }
+// With a window of another display in front the working stage is that display's: the turn noted its windows as the iPad's, and pulled them into the iPad's
+// size when the iPad turned (647). It is about the stage the iPad shows, as a change of the iPad's Dock is (gSMIPadDesktopScope); none at its Home Screen.
+static BOOL DMSMTurnElsewhere(void) { id s = DMSMWorkingStage(); return s && !DMSMIsMainIdentity(DMSMStageDisplayIdentity(s)); }
+static NSDictionary<NSString *, NSValue *> *DMSMTurnFramesNow(void) {
+    if (!DMSMTurnElsewhere()) return DMSMOpenWindowFrames();
+    if (!DMSMIPadStageShown()) return @{};
+    gSMIPadDesktopScope++;
+    NSDictionary<NSString *, NSValue *> *frames = DMSMOpenWindowFrames();
+    gSMIPadDesktopScope--;
+    return frames;
+}
 static void DMSMTurnNote(void) {
     // (the desktop measured before the hold is asked: the measurement may itself see a side Dock change its thickness, and that holds the notes -- DMDockSideStripNow.
     //  Held, the records stay the old desktop's until the windows are placed, as the other engines' notes do, DMNoteWindowLayouts; code review 1.8.2.2, 1. With a
@@ -3353,7 +3367,7 @@ static void DMSMTurnNote(void) {
         (void)DMUsableArea();
         if (DMLayoutNotesHeld()) return;
     }
-    NSDictionary<NSString *, NSValue *> *frames = DMSMOpenWindowFrames();
+    NSDictionary<NSString *, NSValue *> *frames = DMSMTurnFramesNow();
     if (!frames.count) return;
     (void)DMSMTurnLayouts();
     // (the windows placed for another answer of the Dock's auto-hide than the one taken now: the notes from before the start stay as they are until the
@@ -3529,7 +3543,9 @@ static void DMSMWatchTurn(void) {
         if (gen == turnGen) { turnPending = NO; lastSnap = CACurrentMediaTime() + 1.5; }   // (noted again once the windows below have landed)
         (void)DMUsableArea();
         NSString *shape = DMSMShapeKey(scr);
-        NSMutableDictionary<NSString *, NSValue *> *frames = [DMSMOpenWindowFrames() mutableCopy];
+        NSMutableDictionary<NSString *, NSValue *> *frames = [DMSMTurnFramesNow() mutableCopy];
+        BOOL elsewhere = DMSMTurnElsewhere();
+        if (elsewhere) gSMIPadDesktopScope++;   // (until the end of this body: the stage it places is the iPad's)
         // (a window the turn cut to full screen is one of the windows to place: as large as the screen now. Only in the stage that is placed below, and
         //  only while the iPad shows it)
         id shown = DMSMTurnShown();
@@ -3582,6 +3598,7 @@ static void DMSMWatchTurn(void) {
             DMLog([NSString stringWithFormat:@"[sm] the iPad turned: behind the Dock as the user left them (down to the screen's bottom): %@", [where componentsJoinedByString:@", "]]);
         }
         DMSMFitHiddenStages(frames.count ? DMSMWorkingStage() : nil, layouts, places);   // (and every stage not on screen, in the model)
+        if (elsewhere) gSMIPadDesktopScope--;
         if (placed && roomWait && frames.count && DMDockRoomChangedSinceSave()) { DMSMRoomWaitLift(); DMSMStateWrite(); DMLog(@"[autohide] a turn placed the windows for the Dock's room as it is: the wait is over"); }
     };
     relayout = body;
@@ -7987,6 +8004,7 @@ static void DMAerial5RestoreAfterLock(CFTimeInterval since) {
         __weak UIView *weakS = s;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             UIView *st = weakS; if (!st) return;
+            if (MSBDCoreIsScreenOff() || DMLockUp(DMSBManager("SBLockScreenManager"))) { lastAt = -10; return; }   // (locked again already: it keeps the lock's mark, the next unlock brings it back, 677)
             // (the lock's mark stays until here: Aerial minimizing it once more meanwhile is still the lock's, never a window kept minimized)
             objc_setAssociatedObject(st, kA5LockHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (brought back now)
             DMA5Follow *f = objc_getAssociatedObject(st, kA5FollowKey);
@@ -7996,6 +8014,7 @@ static void DMAerial5RestoreAfterLock(CFTimeInterval since) {
         });
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (MSBDCoreIsScreenOff() || DMLockUp(DMSBManager("SBLockScreenManager"))) { lastAt = -10; return; }
         SEL restore = DMAerialSel(@"restoreFromMinimize");
         for (UIView *s in DMAerialStages()) {
             NSNumber *when = objc_getAssociatedObject(s, kA5MinSinceKey);
@@ -8484,8 +8503,10 @@ static void DMAerial5SwallowPrefs(NSString *why) {
         for (id b in now) if (![merged containsObject:b]) [merged addObject:b];
         if ([merged writeToFile:saved atomically:YES] && now.count) toEmpty[name] = now;
     }
-    if ((!userBefore || ![user isEqualToDictionary:userBefore]) && ![user writeToFile:backupPrefs atomically:YES])   // (written only when new or changed)
+    if ((!userBefore || ![user isEqualToDictionary:userBefore]) && ![user writeToFile:backupPrefs atomically:YES]) {   // (written only when new or changed)
         DMLog([NSString stringWithFormat:@"[aerial5prefs] could NOT write the copy of the user's settings to %@: Aerial's settings are left alone", backupPrefs]);
+        return;   // (also with an older copy there: what the user changed since is not in it, 647)
+    }
     if (![fm fileExistsAtPath:backupPrefs]) return;   // never overwrite anything without a copy to give back
     NSMutableArray *emptied = [NSMutableArray array];
     for (NSString *name in toEmpty) { [@[] writeToFile:[kA5DataDir stringByAppendingPathComponent:name] atomically:YES]; [emptied addObject:[NSString stringWithFormat:@"%@ (%lu apps)", name, (unsigned long)toEmpty[name].count]]; }
@@ -8508,16 +8529,21 @@ static void DMAerial5GiveBackPrefs(NSString *why) {
     if (![fm fileExistsAtPath:backupPrefs]) return;
     NSDictionary *user = [NSDictionary dictionaryWithContentsOfFile:backupPrefs];
     if (!user) { DMLog(@"[aerial5prefs] the copy of the user's Aerial settings is unreadable: left as it is"); return; }
+    // (the copy goes only when all of it was written where it belongs, 647: with the disk full it went all the same, and the user's settings with it.
+    //  Written once more itself, it tells of the settings too: iPadOS writes those later and never says that it could not)
     NSDictionary *cur = DMA5CurrentPrefs();
     for (NSString *k in cur) if (!user[k]) DMA5SetPref(k, nil);
     for (NSString *k in user) if (![cur[k] isEqual:user[k]]) DMA5SetPref(k, user[k]);
     CFPreferencesAppSynchronize(kA5Domain);
+    BOOL written = [user writeToFile:backupPrefs atomically:YES];
     for (NSString *name in DMA5ListFiles()) {
         NSString *path = [kA5DataDir stringByAppendingPathComponent:name];
         NSArray *saved = [NSArray arrayWithContentsOfFile:[kA5BackupDir stringByAppendingPathComponent:name]];
-        if (saved) [saved writeToFile:path atomically:YES]; else [fm removeItemAtPath:path error:nil];
+        if (!saved) [fm removeItemAtPath:path error:nil];
+        else if (![saved writeToFile:path atomically:YES]) written = NO;
     }
-    [fm removeItemAtPath:kA5BackupDir error:nil];
+    if (written) [fm removeItemAtPath:kA5BackupDir error:nil];
+    else DMLog(@"[aerial5prefs] not all of the user's Aerial settings could be written: the copy stays, and is given back at the next start");
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("jp.uzra.aerial/ReloadPrefs"), NULL, NULL, true);
     DMLog([NSString stringWithFormat:@"[aerial5prefs] %@: the user's own Aerial settings are back (%lu keys; Aerial reads its per-app lists when SpringBoard starts)", why, (unsigned long)user.count]);
 }
@@ -8571,9 +8597,11 @@ static NSDictionary *DMDomainPrefs(NSString *domain) {
 // Zetsu (and MilkyWay4) read their preference FILE directly (Zetsu: +dictionaryWithContentsOfFile: of its jbroot path, in its constructor -- and only
 // install their hooks when kEnabled is on), and cfprefsd writes a CFPreferences change to disk only a little later: at a SpringBoard start the engine
 // read the old file (Zetsu stayed disabled although kEnabled had just been set). So the file is written straight away too, with the same contents.
-static void DMWriteDomainFile(NSString *domain, NSDictionary *contents) {
+static BOOL DMWriteDomainFile(NSString *domain, NSDictionary *contents) {
     NSString *path = [NSString stringWithFormat:@"/var/jb/var/mobile/Library/Preferences/%@.plist", domain];
-    if (![contents writeToFile:path atomically:YES]) DMLog([NSString stringWithFormat:@"[engineprefs] could not write %@", path]);
+    BOOL ok = [contents writeToFile:path atomically:YES];
+    if (!ok) DMLog([NSString stringWithFormat:@"[engineprefs] could not write %@", path]);
+    return ok;
 }
 // Hold `domain` at exactly `wanted` (every key not in it removed = the engine's default), recording the user's values in the backup first.
 static void DMEngineHoldDomain(NSString *tag, NSString *domain, NSDictionary *wanted, NSString *notify, NSString *why) {
@@ -8615,8 +8643,7 @@ static BOOL DMEngineGiveBackDomain(NSString *tag, NSString *domain, NSString *no
     for (NSString *k in cur) if (!user[k]) CFPreferencesSetAppValue((__bridge CFStringRef)k, NULL, (__bridge CFStringRef)domain);
     for (NSString *k in user) if (![cur[k] isEqual:user[k]]) CFPreferencesSetAppValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)user[k], (__bridge CFStringRef)domain);
     CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
-    DMWriteDomainFile(domain, user);
-    [[NSFileManager defaultManager] removeItemAtPath:backup error:nil];
+    if (DMWriteDomainFile(domain, user)) [[NSFileManager defaultManager] removeItemAtPath:backup error:nil];   // (not written: the copy stays for the next start, 647)
     if (notify) CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge CFStringRef)notify, NULL, NULL, true);
     DMLog([NSString stringWithFormat:@"[engineprefs] %@: the user's own %@ is back (%lu keys)", tag, domain, (unsigned long)user.count]);
     return YES;
@@ -8633,7 +8660,7 @@ static void DMEnginePrefsGiveBack(NSString *engineTag, NSString *why) {
     BOOL any = NO;
     if ([engineTag isEqualToString:@"Zetsu"]) { any |= DMEngineGiveBackDomain(@"Zetsu", @"jp.dcsyhi.zetsu", @"jp.dcsyhi.zetsuprefs/prefsupdated"); any |= DMEngineGiveBackDomain(@"Zetsu", @"jp.dcsyhi.zetsuothers", @"jp.dcsyhi.zetsuprefs/prefsupdated"); }
     else any |= DMEngineGiveBackDomain(@"MilkyWay", @"jp.akusio.milkyway4.scalemode", nil);
-    if (any) { [[NSFileManager defaultManager] removeItemAtPath:DMEnginePrefsBackupDir(engineTag) error:nil]; DMLog([NSString stringWithFormat:@"[engineprefs] %@ settings given back: %@", engineTag, why]); }
+    if (any) { rmdir(DMEnginePrefsBackupDir(engineTag).fileSystemRepresentation); DMLog([NSString stringWithFormat:@"[engineprefs] %@ settings given back: %@", engineTag, why]); }
 }
 static long long DMPrefsFileSig(NSString *domain) {   // (the preference file's identity: inode, size and modification time)
     struct stat st;

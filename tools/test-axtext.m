@@ -20,6 +20,7 @@ int main(int argc, char **argv) {
             @"⌘D": @"Command D", @"⌘C": @"Command C", @"⌘V": @"Command V", @"⌘2": @"Command 2", @"⌘1": @"Command 1", @"⇧⌘Z": @"Shift Command Z",
             @"⇧⌘N": @"Shift Command N", @"⇧⌘G": @"Shift Command G", @"⇧⌘D": @"Shift Command D", @"⇧⌘.": @"Shift Command Period",
             @"⌘A": @"Command A", @"⌘X": @"Command X", @"⌘E": @"Command E",
+            @"⌘R": @"Command R", @"⌃⌘A": @"Control Command A", @"⇧⌘⌫": @"Shift Command Delete",   // (Finder: Show Original, Make Alias, Empty Trash)
             @"⌘Q": @"Command Q",   // (the App menu's Quit row: StatusBar.x quitRow.hint)
             @"›": @"Submenu", @"↩︎": @"Return", @"Space": @"Space", @"GET": @"Get",
         };

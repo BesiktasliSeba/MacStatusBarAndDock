@@ -97,7 +97,7 @@ check('S4 SpringBoard is told 1 or 2 only once the pointer was looked at (not wh
       before(pp, 'MPCheckStandDown();', 'if (gMPAside == MSBD_MP_V_WAITING) return;') and before(pp, 'if (gMPAside == MSBD_MP_V_WAITING) return;', 'uint64_t want = gMPStandDown ? 2 : 1, cur = 0;'))
 av = fn(M, 'static void MPApplyVisibility(void) {')
 check('S5 Hide in Virtual Mac: standing aside (it can now begin mid-run) gives the root view back, never hides it',
-      'UIViewController *c = gMPController; if (!c) return;' in av and 'BOOL hide = !gMPStandDown && MPState(gMPHideToken) == 1;' in av and 'gMPStandDown) return' not in av)
+      'if (!c) return;' in av and before(av, '[gMPHidRoots removeAllObjects]', 'if (!c) return;') and 'BOOL hide = !gMPStandDown && MPState(gMPHideToken) == 1;' in av and 'gMPStandDown) return' not in av)
 up = fn(M, 'static void MPUpdate(PUIDPointerShapeView *view) {')
 want = ['    BOOL enabled = MPEnabled();', '    BOOL sysHid = enabled && !systemShape && MPHiddenBySystem(view);', '    BOOL vmHid = enabled && !systemShape && !sysHid && MPState(gMPHideToken) == 1;',
         '    BOOL want = enabled && !systemShape && !sysHid && !vmHid;', '    MPSayNow(view, enabled, sysHid, vmHid);', '    MPAsideMaybeLook();']
@@ -120,7 +120,7 @@ check('S19 standing aside: a look every 2 s on a timer of its own while the poin
       and 'if (gMPAside == MSBD_MP_V_ASIDE) { MPAsideTimerFollow(); return; }' in ml and before(ml, 'if (gMPLooking) return;', 'MPAsideTimerFollow();')
       and before(tk, 'if (!MSBDMPAsideTimerWanted(gMPAside, MPAtRest())) { MPAsideTimerSet(NO); return; }', 'double r = MPAsideLook();')
       and 'dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)every), every, NSEC_PER_SEC / 5);' in ts and 'uint64_t every = (uint64_t)(MSBD_MP_LOOK_EVERY * NSEC_PER_SEC);' in ts
-      and 'dispatch_source_cancel(t);' in ts and M.count('MPAsideTimerSet(YES)') == 0 and M.count('dispatch_source_create(') == 1)
+      and 'dispatch_source_cancel(t);' in ts and M.count('MPAsideTimerSet(YES)') == 0 and M.count('dispatch_source_create(') == 2 and M.count('dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,') == 1)
 check('S20 after an update (waiting or drawing beside other hooks): the look queued for MSBDMPAsideLookDelay (a request inside the 2 s kept, never dropped); one settling asks again; the shape\'s change time kept',
       'MPAsideLookIn(MSBDMPAsideLookDelay(gMPAside, CACurrentMediaTime(), gMPLookedAt));' in ml and 'if (r > 0.0) MPAsideLookIn(r);' in li and 'if (queued) return;' in li
       and 'gMPLookedAt = CACurrentMediaTime();' in lk and before(lk, 'if (can >= 0.0) return can;', 'gMPLookedAt = CACurrentMediaTime();')
@@ -224,7 +224,7 @@ if [ -d "$W/real" ]; then
 fi
 mut_s "the old rule: any other hook stands the Mac pointer aside for the run" statusbar/macpointer/MacPointer.x 's/MPSetAside\(hooks \? MSBD_MP_V_WAITING : MSBD_MP_V_ALONE, 0\);/MPSetAside(hooks ? MSBD_MP_V_ASIDE : MSBD_MP_V_ALONE, 0);/'
 mut_s "SpringBoard told while waiting" statusbar/macpointer/MacPointer.x 's/    if \(gMPAside == MSBD_MP_V_WAITING\) return;\n//'
-mut_s "Hide in Virtual Mac keeps the root hidden when standing aside" statusbar/macpointer/MacPointer.x 's/UIViewController \*c = gMPController; if \(!c\) return;\n    BOOL hide = !gMPStandDown && /UIViewController *c = gMPController; if (!c || gMPStandDown) return;\n    BOOL hide = /'
+mut_s "Hide in Virtual Mac keeps the root hidden when standing aside" statusbar/macpointer/MacPointer.x 's/UIViewController \*c = gMPController;\n    BOOL hide = !gMPStandDown && /UIViewController *c = gMPController; if (gMPStandDown) return;\n    BOOL hide = /'
 mut_s "the standing-aside log line debug only" statusbar/macpointer/MacPointer.x 's/(    \/\/ \(release builds too: one line at each change)/#if DEBUG\n$1/; s/(#if DEBUG\n    MPLog\(\[NSString stringWithFormat:@"%.3f aside: verdict)/#endif\n$1/'
 mut_s "no note on the page" macsettings/PointerSettings.x 's/\[gn setProperty:note forKey:@"footerText"\];//'
 mut_s "the process word never said" statusbar/MSBDInputRouter.x 's/ DMMacPointerProcessCheck\(\); \}   \/\/ every 2 s/ }   \/\/ every 2 s/'

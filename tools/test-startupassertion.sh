@@ -17,7 +17,7 @@ check "  ... by the id powerd lists, with IOPMAssertionRelease (the one call tha
   "grep -q 'int r = rel(\\[idv unsignedIntValue\\]);' $H && [ \$(grep -c 'rel(' $H) = 1 ]"
 check "our Respring gives it back before sbreload is started or the relaunch asked for" \
   "awk '/^static void DMRespring\\(void\\) \\{/,/^}/' $SB | awk '/DMGiveBackStartupAssertionNow\\(@\"before our respring\"\\);/{a=NR} /posix_spawn\\(/{b=NR} /MSBDRelaunchLikeSbreload\\(\\)/{c=NR} END{exit !(a && b > a && c > a)}'"
-check "  ... Safe Mode's respring goes through it" "awk '/^static void DMEnterSafeMode\\(void\\) \\{/,/^}/' $SB | grep -q 'if (ok) DMRespring();'"
+check "  ... Safe Mode's respring goes through it" "awk '/^static void DMEnterSafeMode\\(void\\) \\{/,/^}/' $SB | grep -q 'if (ok) { gOwnRespringAt = CACurrentMediaTime(); DMRespring(); }'"
 CT="awk '/^%ctor \\{/,/^}/' $SB"
 check "a minute after SpringBoard's start, planned once" \
   "$CT | grep -q 'if (!DMCtorSkip(\"power\")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 \\* NSEC_PER_SEC)), dispatch_get_main_queue(), ^{' && [ \$(grep -c 'DMGiveBackStartupAssertionNow(@\"a minute after the start\");' $SB) = 1 ]"

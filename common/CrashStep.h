@@ -259,8 +259,7 @@ static inline int MSBDGuardStepFeature(long t0, long since, int prev, int again,
     if ((f = fopen(MSBD_STEP_FILE ".new", "w"))) {
         fprintf(f, "row %ld\n", t0);
         for (int j = 0; j < kept.count; j++) fprintf(f, "skip %s %s\n", kept.part[j], kept.title[j]);
-        fclose(f);
-        rename(MSBD_STEP_FILE ".new", MSBD_STEP_FILE);
+        MSBDGuardFilePut(f, MSBD_STEP_FILE ".new", MSBD_STEP_FILE);
     }
     return MSBD_GUARD_ACTION_FEATURE;
 }

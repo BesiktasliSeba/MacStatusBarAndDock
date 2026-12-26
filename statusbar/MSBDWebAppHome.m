@@ -38,6 +38,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/WebAppRecord.h"
 #include "../common/Asked.h"
 #include "../common/WebEngine.h"
+#import "../common/FocusLock.h"
 #include "../common/AlertQueue.h"
 
 #if DEBUG
@@ -114,9 +115,11 @@ static NSString *WHRenameTitle(void) {   // (SpringBoardHome's own "Rename", its
 // (one of ours at a time: a new one puts the one up away -- its `gone` runs, its Cancel)
 static UIWindow *gWHWindow;
 static void (^gWHGone)(void);
+static id gWHLock;   // (SpringBoard holds the keys while the name is typed)
+static void WHKeysBack(void) { id l = gWHLock; gWHLock = nil; MSBDFocusUnlock(l); }
 static void WHHide(UIWindow *w) {   // (a button of the alert: it settles the alert itself)
     if (!w) return;
-    if (gWHWindow == w) { gWHWindow = nil; gWHGone = nil; }
+    if (gWHWindow == w) { gWHWindow = nil; gWHGone = nil; WHKeysBack(); }
     w.hidden = YES;
 }
 static UIWindow *WHShow(UIAlertController *a, BOOL keyboard, void (^gone)(void)) {
@@ -130,13 +133,16 @@ static UIWindow *WHShow(UIAlertController *a, BOOL keyboard, void (^gone)(void))
     UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 8.0);
     gWHWindow = w;
     gWHGone = [gone copy];
-    if (keyboard) [w makeKeyWindow];
+    if (keyboard) {   // (a key window alone does not have a hardware keyboard's keys: over an app, from the Dock, the name was typed into that app, 656)
+        [w makeKeyWindow];
+        gWHLock = MSBDFocusLockIn(w.windowScene, @"MacStatusBar web app name", NULL);
+    }
     [w.rootViewController presentViewController:a animated:YES completion:nil];
     __weak UIWindow *ww = w;
     MSBDAlertCloseOnLock(w, ^{
         if (gWHWindow != ww) return;   // (settled by a button already, or put away for another)
         void (^g)(void) = gWHGone;
-        gWHWindow = nil; gWHGone = nil;
+        gWHWindow = nil; gWHGone = nil; WHKeysBack();
         if (g) g();
     });
     return w;

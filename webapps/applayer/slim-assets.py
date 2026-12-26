@@ -4,10 +4,12 @@
 # have, symbols no source file names. The pictures a web app does show stay exactly as they are: nothing is drawn again, scaled or left coarser.
 #   slim-assets.py <in.car> <out.car> <unused-assets.txt>              (stage-webapps.py calls slim() itself)
 #   slim-assets.py --check-source <fork>/browser <unused-assets.txt>   after a re-pin: does each line of the list still hold?
-# Two steps, both on the catalog's own records (a BOM store: numbered blocks, trees of key -> value):
+# Three steps, all on the catalog's own records (a BOM store: numbered blocks, trees of key -> value):
 #   1. every name in the list goes: its renditions, its name entry, its bitmap key entry. A name the catalog lacks is an error.
 #   2. each vector symbol whose SVG is stored LZVN compressed is stored plain, as Xcode itself stores the ones that do not get smaller (flag 0 in
 #      the 'RAWD' record): the same SVG text, which the package's own compression packs better than 2,500 small pieces compressed before.
+#   3. (1.9.5.3) the pictures at 3x go, with their sheets: only iPhones draw at 3x. Those at 2x (iPads) and 1x (some displays) stay, both are used: they
+#      are the symbols' ready-drawn copies in their standard size. One without a 2x twin stays.
 # Python 3 standard library only, no Apple tool: every build slot makes the same bytes.
 import os, re, struct, sys
 
@@ -203,8 +205,52 @@ class Car:
         struct.pack_into(">8sIIIIII", out, 0, b"BOMStore", self.version, self.top, ioff, len(index), voff, len(self.varsraw))
         return bytes(out)
 
+LINK, SHEET = 1003, 1004                            # a rendition's layout: a picture cut out of a sheet, and the sheet
+SCALE = 12                                          # the key's part that says 1x, 2x or 3x
+
+def link_target(csi):
+    """The key of the sheet a picture is cut out of: {part: value} without the parts that are 0."""
+    at, end = 184, 184 + struct.unpack_from("<I", csi, 168)[0]
+    while at + 8 <= end:
+        tag, n = struct.unpack_from("<II", csi, at)
+        if tag == 1010:
+            x = csi[at + 8:at + 8 + n]
+            kl, = struct.unpack_from("<I", x, 26)
+            if x[:4] != b"KLNI" or 30 + kl != len(x) or kl % 4 or x[-4:] != bytes(4):
+                raise Bad("a picture's link is not as expected")
+            return {a: v for a, v in struct.iter_unpack("<HH", x[30:-4]) if v}
+        at += 8 + n
+    raise Bad("a picture cut out of a sheet names no sheet")
+
+def for_iphones(car, ids):
+    """The value blocks of the pictures at 3x that are there at 2x too, and of the sheets nothing else is cut out of. `ids`: names that go anyway."""
+    sc, idn = car.keyformat.index(SCALE), car.keyformat.index(17)
+    links, sheets = {}, {}
+    for v, k in car.entries("RENDITIONS"):
+        key = struct.unpack_from("<%dH" % len(car.keyformat), car.blocks[k])
+        layout, = struct.unpack_from("<H", car.blocks[v], 36)
+        if layout == SHEET:
+            sheets[v] = {a: x for a, x in zip(car.keyformat, key) if x}
+        elif layout == LINK and key[idn] not in ids:
+            links[key] = v
+    twin = lambda key: key[:sc] + (2,) + key[sc + 1:]
+    gone = {v for key, v in links.items() if key[sc] == 3 and twin(key) in links}
+    used = [link_target(car.blocks[v]) for v in links.values() if v not in gone]
+    if any(u not in sheets.values() for u in used):
+        raise Bad("a picture is cut out of a sheet that is not there")
+    return gone, {v for v, key in sheets.items() if key not in used}
+
+def scales_named(car):
+    """{identifier: the scales of its renditions, one bit each}."""
+    sc, idn, d = car.keyformat.index(SCALE), car.keyformat.index(17), {}
+    for _, k in car.entries("RENDITIONS"):
+        key = struct.unpack_from("<%dH" % len(car.keyformat), car.blocks[k])
+        d[key[idn]] = d.get(key[idn], 0) | 1 << key[sc]
+    return d
+
 def slim(data, unused):
-    """The catalog `data` without the names in `unused`, its symbols stored plain: (bytes, names gone, renditions gone, symbols made plain)."""
+    """The catalog `data` without the names in `unused`, its symbols stored plain, without its pictures at 3x:
+    (bytes, names gone, renditions gone with them, symbols made plain, pictures and sheets at 3x gone)."""
     car = Car(data)
     at = car.keyformat.index(17)                    # the key's identifier: which name a rendition belongs to
     facets = {}
@@ -222,18 +268,27 @@ def slim(data, unused):
     if not car.inline_keys("BITMAPKEYS"):
         raise Bad("the bitmap keys are not as expected")
     bits = [v for v, k in car.entries("BITMAPKEYS") if k in ids]
-    gone = len(rend)
-    if car.drop("RENDITIONS", set(rend)) != gone or car.drop("FACETKEYS", {facets[n][0] for n in unused}) != len(ids) or car.drop("BITMAPKEYS", set(bits)) != len(ids):
+    cut, sheets = for_iphones(car, ids)
+    before = scales_named(car)
+    gone, scales = len(rend), len(cut) + len(sheets)
+    if car.drop("RENDITIONS", set(rend) | cut | sheets) != gone + scales or car.drop("FACETKEYS", {facets[n][0] for n in unused}) != len(ids) or car.drop("BITMAPKEYS", set(bits)) != len(ids):
         raise Bad("the names' records are not one each")
     h = car.blocks[car.vars["CARHEADER"]]
-    car.blocks[car.vars["CARHEADER"]] = h[:16] + struct.pack("<I", struct.unpack_from("<I", h, 16)[0] - gone) + h[20:]
+    car.blocks[car.vars["CARHEADER"]] = h[:16] + struct.pack("<I", struct.unpack_from("<I", h, 16)[0] - gone - scales) + h[20:]
+    after = scales_named(car)
+    at = 16 + 4 * car.keyformat.index(SCALE)        # (a name's bitmap key: 16 bytes, then for each part of the key which values there are, one bit each)
+    for v, k in car.entries("BITMAPKEYS"):
+        b = car.blocks[v]
+        if struct.unpack_from("<I", b, at)[0] != before.get(k):
+            raise Bad("a name's bitmap key does not say the scales it has")
+        car.blocks[v] = b[:at] + struct.pack("<I", after[k]) + b[at + 4:]
     plain = 0
     for v, _ in car.entries("RENDITIONS"):
         new = plain_svg(car.blocks[v])
         if new:
             car.blocks[v] = new
             plain += 1
-    return car.bytes(), len(ids), gone, plain
+    return car.bytes(), len(ids), gone, plain, scales
 
 def list_of(path):
     """unused-assets.txt: (the commit it was checked at, {name: the source files that may name it})."""
@@ -281,13 +336,13 @@ def main():
             print("usage: slim-assets.py <in.car> <out.car> <unused-assets.txt> | --check-source <fork>/browser <unused-assets.txt>", file=sys.stderr)
             return 2
         old = open(a[0], "rb").read()
-        new, names, gone, plain = slim(old, list_of(a[2])[1])
+        new, names, gone, plain, scales = slim(old, list_of(a[2])[1])
     except (Bad, struct.error, IndexError, KeyError) as e:
         print("slim-assets: %s" % (e or type(e).__name__), file=sys.stderr)
         return 1
     with open(a[1], "wb") as f:
         f.write(new)
-    print("slim-assets: %d -> %d bytes, %d names (%d renditions) left out, %d symbols stored plain" % (len(old), len(new), names, gone, plain))
+    print("slim-assets: %d -> %d bytes, %d names (%d renditions) left out, %d symbols stored plain, %d pictures and sheets at 3x left out" % (len(old), len(new), names, gone, plain, scales))
     return 0
 
 if __name__ == "__main__":

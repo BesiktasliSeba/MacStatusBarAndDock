@@ -111,6 +111,7 @@ static void SGPruneClears(double now) {
     for (NSNumber *t in gSGClears) if (now - MIN(t.doubleValue, now) <= 86400) [keep addObject:@(MIN(t.doubleValue, now))];
     gSGClears = keep;
     if (gSGLastClear > now) gSGLastClear = now;
+    if (gSGStuckSince > now) gSGStuckSince = now;   // (its minute starts over, instead of lasting until the clock has caught up, 699)
 }
 static MSBDSGAction gSGLastAction = kMSBDSGNothing;
 static BOOL gSGLastClearFailed = NO;

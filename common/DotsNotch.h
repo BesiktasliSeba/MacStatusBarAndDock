@@ -29,6 +29,22 @@ static inline double MSBDNotchSkip(const MSBDNotch *z, double x, double w) {
     return x;
 }
 
+// How far the app's own name, starting at x, may go towards end (702): not over more than 45 % of the room, though always `least`, so that one long name leaves
+// every menu after it its place; and not into the dots' zone while it can stop before it, or it started past the dots with an empty bar on their left. A name
+// that fits is never cut: this is only a limit. Dots too close for that (the larger half of a Split View): the name goes on behind them, and
+// its limit is counted from there: held to its 45 % from before them it had no place on either side, and its menu went with it.
+static inline double MSBDBarNameEnd(const MSBDNotch *z, double x, double end, double least) {
+    double room = (end - x) * 0.45, e = x + (room > least ? room : least);
+    if (e > end) e = end;
+    if (z) for (int i = 0; i < z->n && i < kMSBDNotchMax; i++) {
+        if (x >= z->hi[i] || e <= z->lo[i]) continue;
+        if (z->lo[i] - x >= least) { e = z->lo[i]; continue; }
+        x = z->hi[i]; room = (end - x) * 0.45; e = x + (room > least ? room : least);
+        if (e > end) e = end;
+    }
+    return x + (double)(long long)((e - x) * 2.0) / 2.0;   // (whole half points: a fraction put the next touch area a sixth of a point into the name's)
+}
+
 // Where a run of n titles ends, the first starting at x and each a gap after the one before, every one past the zones.
 static inline double MSBDNotchRunEnd(const MSBDNotch *z, double x, const double *w, int n, double gap) {
     double end = x;

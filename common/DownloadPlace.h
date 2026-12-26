@@ -14,7 +14,10 @@
 // says how it went (done, why). A folder chosen with Other... comes with its own access (mark): the app moves the file there itself. A new name in
 // Downloads itself needs no move at all: Safari's download gets it before it starts (MSBDSaveToNameFirst).
 // The setting reaches the apps as the state of a Darwin name (kMSBDSaveToMode), which SpringBoard sets: without it (the tweak off, removed, Safe
-// Mode) the state is 0 and every download stays in Downloads.
+// Mode) the state is 0 and every download stays in Downloads. SpringBoard goes by the setting itself: while the row says Downloads it moves nothing and
+// gives no access, whatever a record says; the record of a finished download goes then, so nothing is caught up later.
+// What an app writes is a wish, and the names in it are the app's: the folders are held open by SpringBoard and judged by where they are (Finder's
+// DMFinderPlaceDownload), the records' own folder too (DPNotes).
 #ifndef MSBD_DOWNLOAD_PLACE_H
 #define MSBD_DOWNLOAD_PLACE_H
 #import <Foundation/Foundation.h>
@@ -105,16 +108,19 @@ static inline NSString *MSBDSaveToRecordPath(NSString *container, NSString *iden
     if (!container.length || !MSBDSaveToIDOK(ident)) return nil;
     return [[container stringByAppendingPathComponent:kMSBDSaveToRecordFolder] stringByAppendingPathComponent:[ident stringByAppendingPathExtension:@"plist"]];
 }
-static inline NSDictionary *MSBDSaveToRecordRead(NSString *path) {   // (nil: none, or not a record of ours)
-    struct stat st;
-    if (!path.length || lstat(path.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 65536) return nil;
-    NSDictionary *r = [NSDictionary dictionaryWithContentsOfFile:path];
-    NSString *ident = path.lastPathComponent.stringByDeletingPathExtension;
+#define kMSBDSaveToRecordMax 65536
+static inline NSDictionary *MSBDSaveToRecordOf(NSData *d, NSString *ident) {   // (nil: not a record of ours)
+    NSDictionary *r = d.length && d.length <= kMSBDSaveToRecordMax ? [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:nil] : nil;
     if (![r isKindOfClass:[NSDictionary class]] || ![r[@"v"] isEqual:@1] || ![r[@"id"] isEqual:ident] || !MSBDSaveToIDOK(ident)) return nil;
     if (r[@"mark"] && ![r[@"mark"] isKindOfClass:[NSData class]]) return nil;
     if (r[@"bytes"] && ![r[@"bytes"] isKindOfClass:[NSNumber class]]) return nil;
     for (NSString *k in @[@"to", @"folder", @"name", @"asked", @"file", @"grant", @"dir", @"done", @"why"]) if (r[k] && ![r[k] isKindOfClass:[NSString class]]) return nil;
     return [r[@"at"] isKindOfClass:[NSNumber class]] ? r : nil;
+}
+static inline NSDictionary *MSBDSaveToRecordRead(NSString *path) {   // (the app's side. nil: none)
+    struct stat st;
+    if (!path.length || lstat(path.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > kMSBDSaveToRecordMax) return nil;
+    return MSBDSaveToRecordOf([NSData dataWithContentsOfFile:path], path.lastPathComponent.stringByDeletingPathExtension);
 }
 static inline BOOL MSBDSaveToRecordWrite(NSString *container, NSDictionary *r) {
     NSString *p = r ? MSBDSaveToRecordPath(container, r[@"id"]) : nil;

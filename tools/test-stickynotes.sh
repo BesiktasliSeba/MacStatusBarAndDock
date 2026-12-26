@@ -153,7 +153,7 @@ check "  ... the rules give each kind of name its target, as make-crashmap.py re
 [ -s "$W/rules.txt" ] && sed 's/^/        /' "$W/rules.txt"
 # ---- the notes: typing, keys, ends ----
 check "the keys while a note is typed in: Esc ends it; the Command editing keys are the note's (DMTextViewEditKey); Return and the rest go on to the text view" \
-  "fnf '- (BOOL)dm_noteKey:(UIKey *)key {' $DN | grep -qF 'if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0) { [self dm_noteEnd:@\"Esc\"]; return YES; }' \
+  "fnf '- (BOOL)dm_noteKey:(UIKey *)key {' $DN | grep -qF 'if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0 && !MSBDComposing(tv)) { [self dm_noteEnd:@\"Esc\"]; return YES; }' \
    && fnf '- (BOOL)dm_noteKey:(UIKey *)key {' $DN | grep -qF 'return tv.isFirstResponder && DMTextViewEditKey(tv, key, YES);' && ! fnf '- (BOOL)dm_noteKey:(UIKey *)key {' $DN | grep -q 'ReturnOrEnter'"
 check "  ... a touch ends it unless it is the typing's (its window's views, the edit menu, our keyboard), our menu's or a context menu's; the hide key never ends it" \
   "fnf '- (void)dm_noteTouchBegan:(UITouch *)t {' $DN | grep -qF 'if (DMDesktopTypingTakes(sp, screen)) return;' && fnf '- (void)dm_noteTouchBegan:(UITouch *)t {' $DN | grep -qF 'if (gOverlay && v && [v isDescendantOfView:gOverlay]) return;' \
@@ -164,7 +164,7 @@ check "  ... the tick ends it for jiggle mode or Guided Access, the switch, its 
    && fnf '- (void)dm_noteTick {' $DN | grep -qF 'CGFloat level = DMDesktopRenameLevel();'"
 check "  ... the screen going off, a lock and the Cover Sheet coming down end it (StatusBar.x); our Respring writes the notes first" \
   "fnf 'static void DMScreenPowerChanged(BOOL off) {' $SB | grep -qF 'if (off) DMStickyEnd(@\"the screen went off\");' && fnf 'static void DMWatchLock(void) {' $SB | grep -qF 'if (cover) DMStickyEnd(@\"the Cover Sheet came down\");' \
-   && fnf 'static void DMWatchLock(void) {' $SB | grep -qF 'if (locked) DMStickyEnd(@\"locked\");' && fnf 'static void DMRespring(void) {' $SB | awk '/DMSaveWindowState\\(\\);/{a=NR} /DMStickyFlush\\(\\);/{b=NR} END{exit !(a && b == a + 1)}'"
+   && fnf 'static void DMWatchLock(void) {' $SB | grep -qF 'if (locked) DMStickyEnd(@\"locked\");' && fnf 'static void DMRespring(void) {' $SB | awk '/MSBDWindowStateFlush\\(\\);/{a=NR} /DMStickyFlush\\(\\);/{b=NR} END{exit !(a && b == a + 1)}'"
 check "  ... the text is cut at 10,000 characters as it is typed or pasted; begin and end hand the focus lock and the key window over as the rename does" \
   "fnf '- (BOOL)textView:(UITextView *)tv shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {' $DN | grep -qF 'if (keep + text.length <= MSBD_NOTE_TEXT_MAX) return YES;' \
    && fnf '- (void)dm_noteBegin:(DMNoteView *)nv at:(CGPoint)sp {' $DN | grep -qF 'DMDesktopFocus(YES);' && fnf '- (void)dm_noteEnd:(NSString *)why {' $DN | grep -qF 'DMDesktopFocus(NO);' \
@@ -186,8 +186,8 @@ check "  ... Put Back and Undo make it a note again (refused while Show Sticky N
   "fnf '__attribute__((noinline)) static void DMStickyPutBack(NSString *path, void (^done)(NSError *e)) {' $DN | sed -n 3p | grep -qF 'if (!gDesktopNotesOn) {' \
    && fnf '__attribute__((noinline)) static void DMStickyPutBack(NSString *path, void (^done)(NSError *e)) {' $DN | awk '/DMStickyWriteNow\\(\\^\\(BOOL ok\\) \\{/{a=NR} /NSError \\*re = DMFinderRemove\\(path\\);/{b=NR} END{exit !(a && b > a)}'"
 check "  ... Finder: Put Back of a note's file is not a move; Undo of a note's Move to Trash, and Get Info's From" \
-  "grep -qF 'else if ([origin isEqualToString:MSBD_NOTE_TRASH_ORIGIN]) { [notes addObject:src]; continue; }' $FI && grep -qF 'for (NSString *p in notes) DMStickyPutBack(p, ^(NSError *e) { if (e) [ws fail:e what:what]; });' $FI \
-   && fnf '- (void)dm_undo {' $FI | awk '/NSString \\*kind = u\\[@\"kind\"\\]; NSArray \\*pairs = u\\[@\"pairs\"\\];/{a=NR} /if \\(\\[kind isEqualToString:@\"notetrash\"\\]\\) \\{ DMStickyUndoTrash\\(pairs, self\\); return; \\}/{b=NR} END{exit !(a && b == a + 1)}' \
+  "grep -qF 'else if ([origin isEqualToString:MSBD_NOTE_TRASH_ORIGIN]) { [notes addObject:src]; continue; }' $FI && grep -qF 'for (NSString *p in notes) DMStickyPutBack(p, ^(NSError *e) { if (e) [DMFinderTell(ws) fail:e what:what]; });' $FI \
+   && fnf '- (void)dm_undo {' $FI | awk '/NSString \\*kind = u\\[@\"kind\"\\]; NSArray \\*pairs = u\\[@\"pairs\"\\];/{a=NR} /if \\(\\[kind isEqualToString:@\"notetrash\"\\]\\) \\{ DMStickyUndoTrash\\(pairs, self\\); DMFinderUndoOver\\(\\); return; \\}/{b=NR} END{exit !(a && b == a + 1)}' \
    && grep -qF '[origin isEqualToString:MSBD_NOTE_TRASH_ORIGIN] ? @\"the desktop (sticky note)\"' $FI"
 # ---- the notes: Settings and the package ----
 check "Settings > Desktop: Show Sticky Notes under Hide Desktop Icon Names (stickyNotes, on by default, the desktop's notification), greyed with the desktop's rows, left out with them" \

@@ -59,6 +59,7 @@
 - (void)close;
 - (void)minimize;
 - (void)dm_minimizeNow;
+- (BOOL)dm_comesLast;                                      // NO; YES: when the active window goes, any other one of ours is the next active one
 - (void)zoom;
 - (BOOL)dm_isChrome:(UIView *)v;
 - (UIView *)dm_titleArea;
@@ -368,6 +369,8 @@ MSBD_INTERNAL UIView *MSBDCoreMakePanelLike(NSArray *items, UIView *old);
 MSBD_INTERNAL CGFloat MSBDCoreMenuBarHeightHere(void);
 MSBD_INTERNAL UIColor *MSBDCoreMenuDividerColor(void);
 MSBD_INTERNAL CGFloat MSBDCoreMenuHostWidth(UIView *host);
+MSBD_INTERNAL unsigned MSBDAppsGen(void);   // (MSBDCoreInit.x: +1 whenever an app was installed, updated or removed -- what was read from its Info.plist is read again)
+MSBD_INTERNAL CGFloat MSBDCoreMenuHostHeight(UIView *host);
 MSBD_INTERNAL CGFloat MSBDCoreMenuRowH(void);
 MSBD_INTERNAL CGFloat MSBDCoreMenuScreenHeight(void);
 MSBD_INTERNAL CGFloat MSBDCoreMenuSepH(void);

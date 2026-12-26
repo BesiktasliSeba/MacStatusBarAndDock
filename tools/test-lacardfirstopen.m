@@ -50,7 +50,7 @@ static void DMLACardRefresh(void) { }
 static void DMGateTimer(NSTimer *t) { }
 static BOOL MSBReduceMotion(void) { return YES; }
 static BOOL DMIsMenuWindowHost(UIView *h) { return YES; }
-static CGFloat DMMenuHostWidth(UIView *h) { return 1194; }
+static CGFloat DMMenuHostWidth(UIView *h) { return 1194; } static CGFloat DMMenuHostHeight(UIView *h) { return h.bounds.size.height; }
 #include "lacardfirstopen-gen.h"
 static void Reset(void) { gShown = NO; gOverlays = gRemoved = gStep = gStepsOverlay = gStepsAnchor = gStepsMake = 0; gMaxH = 0; gLACard = nil; gCardNil = NO; [gLACardTimer invalidate]; gLACardTimer = nil; }
 int main(void) { @autoreleasepool {

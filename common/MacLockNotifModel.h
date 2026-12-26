@@ -70,11 +70,15 @@
     return self;
 }
 
+// (one that lies further ahead than any is ever made: the wall clock was set back since. It would have kept every new notification of that app off the Lock
+//  Screen until the clock had caught up, 699)
 - (void)pruneExpiredTombstonesAt:(double)now {
+    double furthest = now + MLS_NOTIF_CLEAR_TOMBSTONE_S + 1.0;
     if (_clearedReqUntil.count) {
         NSMutableArray<NSString *> *exp = [NSMutableArray array];
         for (NSString *k in _clearedReqUntil) {
-            if ([_clearedReqUntil[k] doubleValue] <= now) [exp addObject:k];
+            double u = [_clearedReqUntil[k] doubleValue];
+            if (u <= now || u > furthest) [exp addObject:k];
         }
         if (exp.count) [_clearedReqUntil removeObjectsForKeys:exp];
     }
@@ -82,7 +86,7 @@
         NSMutableArray<NSString *> *expS = [NSMutableArray array];
         for (NSString *s in _clearedSecWindow) {
             NSArray<NSNumber *> *w = _clearedSecWindow[s];
-            if (w.count < 2 || [w[1] doubleValue] <= now) [expS addObject:s];
+            if (w.count < 2 || [w[1] doubleValue] <= now || [w[1] doubleValue] > furthest) [expS addObject:s];
         }
         if (expS.count) [_clearedSecWindow removeObjectsForKeys:expS];
     }

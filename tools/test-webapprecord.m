@@ -258,6 +258,11 @@ int main(void) {
            && MSBDWebAppSettingValid(@"blockTrackers", @"standard") && MSBDWebAppSettingValid(@"blockTrackers", @"strict") && MSBDWebAppSettingValid(@"blockTrackers", @"off"));
         ok(@"WA4: settings the verb refuses", !MSBDWebAppSettingValid(@"keepRunning", @"yes") && !MSBDWebAppSettingValid(@"blockTrackers", @"custom")
            && !MSBDWebAppSettingValid(@"name", @"x") && !MSBDWebAppSettingValid(@"keepRunning", @1) && !MSBDWebAppSettingValid(nil, @"on"));
+        ok(@"570: the verb takes notifications on / off, nothing else", MSBDWebAppSettingValid(@"notifications", @"on") && MSBDWebAppSettingValid(@"notifications", @"off") && !MSBDWebAppSettingValid(@"notifications", @"strict"));
+        ok(@"570: and the record never does (a version from before would refuse the whole record)", MSBDWebAppRecordSetting(rec, kA, @"notifications", @"on", &why) == nil && [why isEqual:@"not a web app setting"] && !MSBDWebAppEntryValid(With(a, @"notifications", @YES), NULL));
+        NSDictionary *own = MSBDWebAppOwnSetting(@{ @"template": @"t" }, YES);
+        ok(@"570: the switch in the bundle's own dictionary: on, and off as no key, the rest kept", [own isEqual:(@{ @"template": @"t", @"notifications": @YES })] && [MSBDWebAppOwnSetting(own, NO) isEqual:@{ @"template": @"t" }] && [MSBDWebAppOwnSetting(@"x", YES) isEqual:@{ @"notifications": @YES }]);
+        ok(@"570: read back: only a true boolean is on", MSBDWebAppInfoNotifies(@{ @"MSBDWebApp": own }) && !MSBDWebAppInfoNotifies(@{ @"MSBDWebApp": @{ @"notifications": @1 } }) && !MSBDWebAppInfoNotifies(@{ @"MSBDWebApp": @{ @"notifications": @NO } }) && !MSBDWebAppInfoNotifies(@{ @"notifications": @YES }) && !MSBDWebAppInfoNotifies(nil));
         NSDictionary *rk = MSBDWebAppRecordSetting(rec, kA, @"keepRunning", @"on", &why);
         ok(@"WA4: keep running on: the entry has keepRunning YES, the other entry unchanged", [MSBDWebAppEntryForID(rk, kA)[@"keepRunning"] isEqual:@YES]
            && [MSBDWebAppEntryForID(rk, kB) isEqual:b] && [rk[@"retired"] isEqual:rec[@"retired"]]);

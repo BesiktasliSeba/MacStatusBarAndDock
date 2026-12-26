@@ -44,7 +44,7 @@ check "an app that isn't encrypted goes to TrollStore, as Open With hands it ove
   "has \"\$OPEN\" 'hasPrefix:@\"com.opa334.TrollStore\"' && has \"\$OPEN\" 'if (!anyway) DMFinderOpenWith(path, troll, to);'"
 check "the ways in: a double click in Finder and on the desktop (-open:), Finder's, the desktop's and the Downloads stack's menus, the stack's tap" \
   "fn '- (void)open:(DMFinderItem *)it {' $F | grep -qF 'if (!it.dir && DMFinderInstallOpen(it.path, self)) return;' && grep -qF 'DMFinderInstallAction(it, w, nil)' $F && grep -qF 'DMFinderInstallAction(it, DMFinderOps(), close)' $F \
-   && grep -qF 'many ? nil : DMFinderInstallAction(v.item, ops, nil)' ../statusbar/MSBDDesktopNotes.m && grep -qF '(DMFinderInstallOpen(path, DMFinderOps()) || DMTextWindowOpen(path, otherwise))' $F"
+   && grep -qF 'many ? nil : DMFinderInstallAction(v.item, ops, nil)' ../statusbar/MSBDDesktopNotes.m && grep -qF '(DMFinderInstallOpen(path, DMFinderOps()) || DMFinderArchiveTap(path, DMFinderOps()) || DMTextWindowOpen(path, otherwise))' $F"
 check "an iCloud file still to download is downloaded, not installed" "fn '- (void)open:(DMFinderItem *)it {' $F | awk '/it.cloud\) \{ \[self dm_download/{a=NR} /DMFinderInstallOpen/{b=NR} END{exit !(a && b > a)}'"
 check "a copy left by a restart goes with the next start" "fn 'static void DMFDSweep(void) {' $F | grep -qF '@\"msb-finder-install\"'"
 [ $fails = 0 ] && echo "test-finderinstall: wiring checks pass" || { echo "test-finderinstall: wiring checks FAILED"; exit 1; }

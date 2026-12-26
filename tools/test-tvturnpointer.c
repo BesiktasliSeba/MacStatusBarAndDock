@@ -153,6 +153,15 @@ int main(void) {
       ROW(words == 7 && !click && w && slow && pause && x && fabs(e - p) < 2000 && fabs(b.every - p) < 2000 && fabs(s.every - p) < 2000, "when pictures start: known after three, a click or a pause in between changes nothing, every second one or a faster beat is understood"); 
       uint64_t k = MSBDTurnBeatAt(&b, t += p); ROW(MSBDTurnWait(k, t + p - 100000) == 100000 + MSBD_TURN_AFTER && MSBDTurnWait(k, t + p / 2) == 0 && MSBDTurnWait(k, t + 2 * p + 50000) >= 90000 && MSBDTurnWait(k, t + 7 * p - 100000) == 0 && MSBDTurnWait(0, t) == 0,
           "a motion waits only right before and at the start of a picture, and not on old news"); }
+    // (678: the iPad is turned while the pointer is on the display -- as MPTurn.h's MPTurnPlanRead does it: the plan with way 0, then the way)
+    for (int way = 0; way < 2; way++) for (int turn = 1; turn < 4; turn++) {
+        Sim m = start(turn, way, MSBDCrossAbove, MSBDCrossTV, 500, 600); for (int i = 0; i < 5; i++) move(&m, 7, 0); rest(&m); m.s.hi[0] -= 12;
+        MSBDTurnPlan p = m.s.plan; p.way = 0; p.padTurn = 1; p.cross.padW = 834; p.cross.padH = 1194; p.cross.side = MSBDCrossLeft; double hi = m.s.hi[0]; MSBDTurnSetPlan(&m.s, p); int between = m.s.known; MSBDTurnSetWay(&m.s, way);
+        int hand = MSBDTurnHandNow(&m.s); for (int i = 0; i < 20; i++) move(&m, 0, 7); rest(&m); MSBDCrossPoint q = said(&m);
+        ROW(between && hand == (way ? turn : 0) && m.s.hi[0] == hi && m.s.plan.padTurn == 1 && q.on == MSBDCrossTV && hypot(q.x - 535, q.y - 740) < 0.6, "way %d, %d degrees: the iPad is turned meanwhile: the next motion goes where the hand goes (%.0f, %.0f), the display's edge stays known", way, turn * 90, q.x, q.y);
+    }
+    { Sim m = start(1, 1, MSBDCrossAbove, MSBDCrossTV, 500, 600); MSBDTurnPlan p = m.s.plan; p.way = 0; p.turn = 2; p.cross.tvW = 1920; p.cross.tvH = 1080; MSBDTurnSetPlan(&m.s, p); int a = m.s.known;
+      Sim n = start(1, 1, MSBDCrossAbove, MSBDCrossPad, 500, 600); p = n.s.plan; p.way = 0; p.padTurn = 1; MSBDTurnSetPlan(&n.s, p); ROW(!a && !n.s.known, "the display itself is turned, or the pointer is on the iPad: the next event says where it is, as before"); }
     printf("%d row(s) failed\n", bad);
     return bad;
 }

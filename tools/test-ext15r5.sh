@@ -160,15 +160,15 @@ sites() {   # $1 Ext15Desktop.m, $2 the units, $3 MSBDWindowChrome.x, $4 FinderI
   # -- 4, 7: the close's order, Move to iPad
   B=$(cfn "$E" 'static void XTVClose(NSString *bundle) {')
   has 'if (!a || a.leaving) return;' && has 'if (XTVPictureFirst(goingBox.superview != nil, goingBox.hidden, gTVWindow && !gTVWindow.hidden, a.leaving)) {' \
-    && before "$B" 'XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVClose(bundle); });' 'NSSelectorFromString(@"setDisplayConfiguration:"), a.oldDisplay' \
-    && grep -A1 -F 'XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVClose(bundle); });' <<< "$B" | tail -1 | grep -q '^        return;$' \
+    && before "$B" 'XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVClose(bundle); else XTVQuitNext(bundle, asked); });' 'NSSelectorFromString(@"setDisplayConfiguration:"), a.oldDisplay' \
+    && grep -A1 -F 'XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVClose(bundle); else XTVQuitNext(bundle, asked); });' <<< "$B" | tail -1 | grep -q '^        return;$' \
     && ok "red: the window's picture leaves the TV first; the scene is handed back from the animation's own end" || no "red hands the scene back while its window still shows on the TV"
   B=$(cfn "$E" 'static void XTVBackShown(NSString *bundle) {')
   has 'if (!XTVPictureFirst(goingBox.superview != nil, goingBox.hidden, gTVWindow && !gTVWindow.hidden, a.leaving)) { XTVBack(bundle); return; }' \
     && has 'XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVBack(bundle); });' \
     && grep -qF 'XTVBackShown(' <<< "$(grep -F 'moves to the iPad' "$E")" && ok "Move to iPad from the TV's Window menu: the picture first, then the way back" || no "Move to iPad hands the scene back while its window still shows"
   B=$(cfn "$E" 'static void XTVBack(NSString *bundle) {')
-  has 'BOOL hasWindow = MSBExt15HasIPadWindow(bundle);' && has 'int opens = gTVBackQuiet ? 3 : XTVBackOpens(a.oldForeground, hasWindow, comesBack, gTVLocked);' \
+  has 'BOOL hasWindow = MSBExt15HasIPadWindow(bundle);' && has 'int opens = gTVBackQuiet || a.quits ? 3 : XTVBackOpens(a.oldForeground, hasWindow, comesBack, gTVLocked);' \
     && has 'if (hasWindow && opens != 3) MSBExt15StageMinimize(bundle, NO);' && has 'else if (opens == 1) XTVOpenOnIPad(bundle, @"the way back from the TV");' \
     && has 'BOOL comesBack = gFollowingMode || gTVPlacingAgain;' && has 'NSSelectorFromString(@"setForeground:"), opens == 0);' \
     && ok "the way back: an app with an iPad window gets it back, one without is opened there (XTVBackOpens), back in the background as it came" || no "the way back leaves an app without an iPad window with nothing showing it"
@@ -277,7 +277,7 @@ if [ -z "${E15R5_NO_MTF:-}" ] && [ -z "${E15R5_E:-}${E15R5_X:-}${E15R5_L:-}${E15
   mtf "1: the 1 s watch does not ask the display rule" E 's/          if \(XTVDisplayGone\(YES, gTVIdentity != nil, known, inList\)\) \{[^\n]*\n/          }\n/'
   mtf "1: a desktop is built on a screen whose display has gone" E 's/    if \(want && !gTVWindow && XScreenDisplayGone\(XExternalScreen\(\)\)\) \{[^\n]*\n[^\n]*\n        return;\n    \}\n//'
   mtf "1: UIScreen's notice keeps a path of its own" E 's/            XTVUnplugged\(\@"UIScreen\x27s notice"\);/            XAllOff();/'
-  mtf "4: red hands the scene back while the window still shows" E 's/(        XAnimateOut\(goingBox, \^\{ goingBox\.hidden = YES; a\.leaving = NO; if \(gTVApps\[bundle\] == a\) XTVClose\(bundle\); \}\);[^\n]*\n)        return;\n/$1/'
+  mtf "4: red hands the scene back while the window still shows" E 's/(        XAnimateOut\(goingBox, \^\{ goingBox\.hidden = YES; a\.leaving = NO; if \(gTVApps\[bundle\] == a\) XTVClose\(bundle\); else XTVQuitNext\(bundle, asked\); \}\);[^\n]*\n)        return;\n/$1/'
   mtf "4: the picture is waited for again and again" E 's/return boxInWindow && !boxHidden && desktopShown && !alreadyLeaving;/return boxInWindow \&\& !boxHidden \&\& desktopShown;/'
   mtf "7: an app first opened on the TV is not opened on the iPad" E 's/    return locked \? 2 : 1;/    return 0;/'
   mtf "7: an app is opened under the Lock Screen" E 's/    return locked \? 2 : 1;/    return 1;/'

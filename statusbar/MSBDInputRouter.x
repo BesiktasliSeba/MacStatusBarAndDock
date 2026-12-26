@@ -52,11 +52,13 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "TitleBarRule.h"
 #include "WindowMinSize.h"
 #include "SMWindowKey.h"
+#include "../common/KeysLetGo.h"
 #include "../common/CrossPartAPI.h"
 #include "../common/CrashGuard.h"
 #include "../common/AerialTap.h"   // (Aerial's switch off for the length of a tap)
 #include "../common/MacPointerActive.h"
 #include "../common/MacPointerStatus.h"
+#include "../common/PointerHost.h"   // (whose word it is that the pointer is hidden)
 #include "../common/MacResizeCursor.h"
 #include "../common/BarAutoHide.h"
 #include "../common/PointerAnim.h"
@@ -70,6 +72,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/KeyboardChords.h"
 #include "../common/ChoicePage.h"
 #include "../common/InputDevices.h"
+#include "../common/ChoicyLets.h"   // (another tweak: does Choicy let it in here)
 #include "../common/GuidedAccess.h"
 #include "../common/ReduceMotion.h"
 #include "../common/DockSide.h"
@@ -831,7 +834,7 @@ static BOOL gDMPointerPrefsStale = YES;
 extern __attribute__((visibility("hidden"))) void MSBDDisp_DMTVTurnPlan(NSString *why);   // (MSBDDisplayRegistry.h, TVTurn.h)
 static void DMPointerBridgeTick(void) {
     static int tConfig, tOrient, tHide; static uint64_t lastConfig = UINT64_MAX, lastOrient = UINT64_MAX, lastHide = UINT64_MAX;
-    if (!tConfig) { notify_register_check("com.besiktasliseba.macpointer.config", &tConfig); notify_register_check("com.besiktasliseba.macpointer.orient", &tOrient); notify_register_check("com.besiktasliseba.macpointer.hide", &tHide); }
+    if (!tConfig) { MSBDPointerHostSay(); notify_register_check("com.besiktasliseba.macpointer.config", &tConfig); notify_register_check("com.besiktasliseba.macpointer.orient", &tOrient); notify_register_check("com.besiktasliseba.macpointer.hide", &tHide); }
     static CFTimeInterval lastPrefs = 0; static uint64_t config = 1 | (100 << 8); static BOOL hideInVM = YES;
     gDMPointerTicking = YES;
     gDMPointerWakeQueued = NO;
@@ -1293,7 +1296,7 @@ static void DMIconTap17(id self, SEL _cmd, long long flags) {
         NSString *b = DMIconViewApp(self);   // (none for Activity Monitor's icon: its tap opens a native window of ours)
         if ([b isKindOfClass:[NSString class]] && b.length) { DMLog([NSString stringWithFormat:@"[native] app icon tapped (%@, iPadOS 17): native windows inactive", b]); DMNativeSetActive(nil); }
     }
-    if (([gEnginePref isEqualToString:@"off"] && DMAerialInstalled() && DMAerialToggleOn()) || MSBDAerialTapElsewhere((UIView *)self, DMIconViewApp(self))) {
+    if ((MSBDWin_DMWindowingIsOff() && DMAerialInstalled() && DMAerialToggleOn()) || MSBDAerialTapElsewhere((UIView *)self, DMIconViewApp(self))) {
         MSBDAerialTapBegins();
         o_IconTap17(self, _cmd, flags);
         MSBDAerialTapEnds();
@@ -1396,6 +1399,7 @@ static BOOL DMSMTapToFrontOnOwnKeyboard(id manager, UIGestureRecognizer *g, UITo
     Ivar iv = class_getInstanceVariable(object_getClass(manager), "_tapToBringItemContainerForwardGestureRecognizer");
     if (!iv || object_getIvar(manager, iv) != g) return NO;
     UIScreen *screen = t.window.screen ?: [UIScreen mainScreen];
+    if (screen != [UIScreen mainScreen]) return NO;   // (our keyboard is on the iPad)
     CGPoint p = t.window ? [t.window convertPoint:[t locationInView:t.window] toCoordinateSpace:screen.coordinateSpace] : [t locationInView:nil];
     return DMPointOnOwnKeyboard(p);
 }
@@ -1462,7 +1466,7 @@ static BOOL DMSMTapToFrontOnOwnKeyboard(id manager, UIGestureRecognizer *g, UITo
         CGPoint ksp = [me convertPoint:point toCoordinateSpace:(me.screen ?: [UIScreen mainScreen]).coordinateSpace];
         if (CGRectContainsPoint(gSMKeyboardFrame, ksp)) return nil;
     }
-    if (!gNativeActive) return h;
+    if (!gNativeActive || (me.screen ?: [UIScreen mainScreen]) != gNativeLayer.screen) return h;   // (gNativeActive and its layer are the iPad's: another display's Dock keeps its band, 1.9.5.3)
     for (UIView *v = h; v && v != me; v = v.superview) if ([NSStringFromClass([v class]) containsString:@"IconView"]) return h;
     // (a Dock icon's menu, open: every touch the Dock's window answers is the menu's -- its rows, and UIKit's fallback view that closes it on a touch
     //  anywhere else. Over an active native window both were let go to that window, so the menu stayed open and the window took the tap: Activity
@@ -2229,6 +2233,14 @@ static void DMNativeLayout(DMNativeWindow *w, NSString *name) {
     MSBAnimate(0.2, 0, 0, UIViewAnimationOptionCurveEaseOut, ^{ w.frame = f; }, nil);
 }
 
+// The window of ours that is in use: one on another display when that is the active one, else the iPad's.
+static DMNativeWindow *DMOurWindowInUse(void) {
+#if MSBD_EXT15
+    if (DM_DISPDESK && MSBDDisplayWinActiveNow()) return MSBDDisplayWinActiveNow();
+#endif
+    return DMNativeActiveApp();
+}
+
 // ---- the front window at a layout: the Window menu's own ways ----
 static void DMLayoutFrontWindow(NSString *name, NSString *why) {
 #if MSBD_EXT15
@@ -2266,7 +2278,7 @@ __attribute__((visibility("default"), used)) int MSBDKeyPilotLayoutV1(const char
     if (f.mainThread && MSBDWinAPILayoutIndex(layout) >= 0) {
         busy = DMWindowAPIBusyWhy();
         f.busy = busy != nil;
-        f.nativeFront = DMNativeActiveApp() != nil;
+        f.nativeFront = DMOurWindowInUse() != nil;
         f.engine = DMActiveEngine() != DMEngineNone || DMSMEngine();
         NSString *bundle = [DMActiveApp() bundleIdentifier];
 #if MSBD_EXT15
@@ -2867,7 +2879,7 @@ static void (*o_WinKeysPressesBegan)(id, SEL, NSSet *, UIPressesEvent *);
 static NSArray *(*o_WinKeysKeyCommands)(id, SEL);
 static NSArray<UIKeyCommand *> *gWinKeyCmds;   // (one per row, kMSBDWinKeyRows' order)
 static BOOL DMCSRecording(void);   // (CustomShortcuts.h: Settings records a shortcut -- the keys are Settings' then: no row runs, no key command of ours)
-static BOOL DMWinKeysWanted(void) { return gWindowKeysOn && (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMNativeActiveApp() != nil); }
+static BOOL DMWinKeysWanted(void) { return gWindowKeysOn && (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMOurWindowInUse() != nil); }
 // A row's action, unless SpringBoard is busy (WindowAPI.h: as the window API waits). Once per key: the same row asked again within 0.15 s is the
 // same key, reported both as a key command and as a press. YES: the key is ours -- it acted, or it is that same key again; NO: it can't act now
 // (the switch off, SpringBoard busy -- the App Switcher, Control Center, one of our menus --, no engine of ours and none of our own windows in
@@ -2879,7 +2891,7 @@ static BOOL DMWinKeyRun(size_t i) {
     notify_post(kMSBDModTapUsedNote);   // (the Globe and Control it began with are no volume or backlight tap)
     NSString *busy = DMWindowAPIBusyWhy();
     if (busy) { DMLog([NSString stringWithFormat:@"[winkeys] %@: not now (%@): the key goes on", title, busy]); return NO; }
-    if (!DMNativeActiveApp() && !(DMActiveEngine() != DMEngineNone || DMSMEngine())) return NO;
+    if (!DMOurWindowInUse() && !(DMActiveEngine() != DMEngineNone || DMSMEngine())) return NO;   // (a Finder window on a display too: with no window of ours in use on the iPad its keys did nothing, 653)
     static size_t lastRow = (size_t)-1;
     static CFTimeInterval lastAt = -100;
     CFTimeInterval at = CACurrentMediaTime();
@@ -3041,8 +3053,37 @@ static void DMWindowKeysYoursChanged(void) {
     gWinKeysRegistered = -1;
     DMWindowKeysPublish();
 }
+// Command-M with our Stage Manager: iPadOS's own key for it (-[SpringBoard _handleRemoveWindowFromSetShortcut:], the same on 16, 17 and 18) took the window out
+// of its stage by itself: it faded where it stood, no Genie and no Scale Effect, and it was not marked as minimized. It is our Minimize now, as the yellow
+// light and the menu's row are. What we cannot do goes on to iPadOS: the App Switcher, a stage on its way, no window (664, 25 Dec). With something of ours in
+// front -- a menu, the Mac Switcher, our Control Center, a window that did not take the key itself, a sheet of it open -- or in a Guided Access session nothing
+// happens, as on a Mac: iPadOS does not know of it and put the app behind it away (683).
+MSBD_INTERNAL BOOL MSBDStage_DMSMWindowAction(NSString *key, NSString *name);   // (MSBDStageManager.h)
+static void (*o_MinimizeKey)(id, SEL, id);
+static void DMMinimizeKey(id self, SEL _cmd, id command) {
+    MSBDIdleWakeAll();   // (a key is no touch)
+    if (DMSMEngine() && (DMOurWindowInUse() || gOverlay || gMSWOpen || gMSWSwitching || DMControlCenterActive() || MSBDGuidedAccessActive() || MSBDKeysLocked())) {
+        DMLog(@"[winkeys] Command-M: something of ours is in front, or the iPad is locked: nothing behind it is minimized");
+        return;
+    }
+    NSString *front = DMSMEngine() && !DMWindowAPIBusyWhy() ? DMSMFrontWindowKey() : nil;
+    if (front.length && MSBDStage_DMSMWindowAction(front, @"removeFromSet")) {
+        DM_FEATURE_MARK("sm-minimize-key");
+        DMLog([NSString stringWithFormat:@"[winkeys] Command-M: %@ minimized", DMSMKeyText(front)]);
+        return;
+    }
+    o_MinimizeKey(self, _cmd, command);
+}
+static void DMMinimizeKeyInstall(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Class sb = objc_getClass("SpringBoard");
+    if (DMMSWHasMethod(sb, @"_handleRemoveWindowFromSetShortcut:", @"v@:@")) MSHookMessageEx(sb, NSSelectorFromString(@"_handleRemoveWindowFromSetShortcut:"), (IMP)DMMinimizeKey, (IMP *)&o_MinimizeKey);
+}
 // The switch read (DMLoadPrefs): the hook installed when first on; each press asks the switch and the engine. Off, the records go too.
 static void DMWindowKeysApply(void) {
+    DMMinimizeKeyInstall();   // (with the tiling keys off too)
     if (gWindowKeysOn) DMWindowKeysInstall();
     if (!DMWinPrevWanted()) gSMWinPrev = nil;
     if (!MSBDTitleKeepsFrames(gTitleDoubleTap)) gSMWinZoom = nil;   // (the title bar's Fill / Zoom records go with the setting: review 1.8.3 P2-5)
@@ -3107,15 +3148,15 @@ static unsigned gCSRunNames;                    // (the apps' run names register
 static void (*o_CSPressesBegan)(id, SEL, NSSet *, UIPressesEvent *);
 static NSArray *(*o_CSKeyCommands)(id, SEL);
 
-// KeyPilot installed: its app registered, or its tweak in place (its package brings both).
+// KeyPilot runs in SpringBoard: its tweak is in place, and neither iCleaner Pro nor Choicy keeps it out. (Its app alone counted up to 1.9.5.2: with the tweak
+// switched off nobody ran a shortcut, and our own keys stood back for KeyPilot's, 703.)
 static BOOL DMCSKeyPilotInstalled(void) {
 #if DEBUG
     if (DMTestFlag("/tmp/msb-kp-testapp")) return YES;   // (the device check's stand-in, as Settings' KeyboardSettings.x MSKPTestApp: KeyPilot is never installed for a test)
 #endif
-    if (DMAppForBundle(kMSBDKeyPilotApp)) return YES;
     // (by access(), as every file this tweak looks for in SpringBoard: NSFileManager answered NO for the stand-in there, M1 15.6.1, k03)
     static const char *const libs[] = { "/var/jb/Library/MobileSubstrate/DynamicLibraries/KeyPilotHook.dylib", "/var/jb/usr/lib/TweakInject/KeyPilotHook.dylib" };
-    for (size_t i = 0; i < sizeof(libs) / sizeof(libs[0]); i++) if (access(libs[i], F_OK) == 0) return YES;
+    for (size_t i = 0; i < sizeof(libs) / sizeof(libs[0]); i++) if (access(libs[i], F_OK) == 0) return MSBDChoicyLetsInNow(@"KeyPilotHook");
     return NO;
 }
 static BOOL DMCSRecording(void) {
@@ -3125,7 +3166,7 @@ static BOOL DMCSRecording(void) {
     return notify_get_state(token, &st) == NOTIFY_STATUS_OK && st != 0;
 }
 // Whether the shortcuts are taken now (each press asks; the key commands and the apps' wanted state follow at each change, DMCSPublish).
-static BOOL DMCSWanted(void) { return MSBDCSWantedNow(gCSSwitch, gCSKeyPilot, (unsigned)gCSRules.count, DMCSRecording()); }
+static BOOL DMCSWanted(void) { return MSBDCSWantedNow(gCSSwitch, gCSKeyPilot, (unsigned)gCSRules.count, DMCSRecording()) && !MSBDGuidedAccessActive(); }   // (in a Guided Access session the keys are its app's, 701)
 // A hardware keyboard, as the run of a key an app posts needs one (DMCSRunFromApp): GraphicsServices' answer (DMHardwareKeyboardAttached; debug
 // hwkb_0 pretends none). Debug builds: /tmp/msb-fakekb, the flag Settings' rows already take as a keyboard attached (common/InputDevices.h),
 // answers yes here too, so the test iPads with no keyboard (keys_force injects keys without one) run the apps' path end to end.
@@ -3163,6 +3204,8 @@ static NSString *DMCSKeyInput(NSDictionary *r) {
 
 // A rule's action. SpringBoard's main thread.
 static void DMCSRun(NSDictionary *r, NSUInteger i) {
+    // (nothing opens at the Lock Screen: an app was started behind it, or it asked for the passcode for a link, 701)
+    if (DMLockUp(DMSBManager("SBLockScreenManager"))) { DMLog(@"[shortcuts] the iPad is locked: nothing run"); return; }
     NSString *act = r[@"action"];
     const char *v = MSBDCSActionValue(act.UTF8String);
     notify_post(kMSBDModTapUsedNote);   // (a chord held for it is no volume or backlight tap, as a window key's: common/ModifierTap.h)
@@ -3343,7 +3386,7 @@ static void DMCSPublishStates(void) {
         notify_post(kMSBDCSRulesState);
         DMLog([NSString stringWithFormat:@"[shortcuts] published for the apps: %u rules, generation %llu", n, (unsigned long long)MSBDCSRulesGen(rs)]);
     }
-    uint64_t wanted = DMCSAppsTaken() ? 1 : 0;   // (the apps': SpringBoard's run gate in it, DMCSRunFromApp)
+    uint64_t wanted = DMCSAppsTaken() && !DMBeingSwitchedOff() ? 1 : 0;   // (the apps': SpringBoard's run gate in it, DMCSRunFromApp; switched off, their keys are their own: after the respring nobody could say so, 682)
     if (DMCSStateGet(&gCSWantedToken, kMSBDCSWantedState) != wanted) {   // (the live state: a change, or one some other process wrote)
         DMCSStateSet(&gCSWantedToken, kMSBDCSWantedState, wanted);
         notify_post(kMSBDCSWantedState);
@@ -3401,7 +3444,7 @@ static NSArray *DMKCKeyPilotRules(void) {
 // process can write a Darwin state: a forged one is put back, as the apps' rules are, DMCSPublishStates) and when the app in front changes.
 static void DMKCYoursPublish(void) {
     static int token = 0;
-    uint64_t want = MSBDKCYoursState(&gKCYours);
+    uint64_t want = DMBeingSwitchedOff() ? 0 : MSBDKCYoursState(&gKCYours);
     if (DMCSStateGet(&token, kMSBDKCYoursState) == want) return;
     DMCSStateSet(&token, kMSBDKCYoursState, want);
     notify_post(kMSBDKCYoursState);
@@ -3554,6 +3597,14 @@ static BOOL DMQuitAppIsExcluded(SBApplication *app) {
     NSString *bid = app.bundleIdentifier;
     return bid.length > 0 && MSBDQuitAppKeepsCmdQ(bid.UTF8String);
 }
+// The app in front on the iPad keeps Command-Q for itself (a virtual machine, a remote desktop) -- not while the keyboard is with a window or the desktop
+// of another display: that one is meant, and nothing happened there (653).
+static BOOL DMQuitIPadKeepsCmdQ(void) {
+#if MSBD_EXT15
+    if ((DM_EXT15 && MSBExt15KeyApp().length) || (DM_DISPDESK && (MSBDDisplayWinActiveNow() || MSBDSceneDeskBarOurs(nil)))) return NO;
+#endif
+    return !DMNativeActiveApp() && DMQuitAppIsExcluded(MSBDQuitAppInUse(DMActiveApp()));
+}
 static BOOL DMRunCommandQNow(void) {
     if (gStockBar || DMStockBarPending() || DMBeingSwitchedOff()) return NO;
     if (DMCSRecording() || MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand)) return NO;
@@ -3602,7 +3653,7 @@ static BOOL DMSpringBoardTakesCmdQPresses(NSSet<UIPress *> *presses) {
     if (DMQuitCommandTabVisible()) return NO;
     for (UIPress *p in presses) {
         if (!p.key) continue;
-        if (!DMNativeActiveApp() && DMQuitAppIsExcluded(MSBDQuitAppInUse(DMActiveApp()))) continue;
+        if (DMQuitIPadKeepsCmdQ()) continue;
         bool yours = MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand);
         if (MSBDQuitCmdQMatches((long)p.key.keyCode, p.key.charactersIgnoringModifiers.UTF8String, (unsigned long long)p.key.modifierFlags, yours, DMCSRecording())) {
             if (gOverlay) DMOverlayEscape(nil);
@@ -3614,32 +3665,33 @@ static BOOL DMSpringBoardTakesCmdQPresses(NSSet<UIPress *> *presses) {
 static void DMQuitPublishCmdQYours(void) {
     static int tok = NOTIFY_TOKEN_INVALID;
     if (tok == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDQuitYoursState, &tok) != NOTIFY_STATUS_OK) { tok = NOTIFY_TOKEN_INVALID; return; }
-    bool barListening = !gStockBar && !DMStockBarPending() && !DMBeingSwitchedOff();
+    bool barListening = !gStockBar && !DMStockBarPending() && !DMBeingSwitchedOff() && !MSBDGuidedAccessActive();   // (in a session nothing quits: its app gets the key, 701)
     uint64_t want = MSBDQuitStateWord(barListening, MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand));
     uint64_t cur = UINT64_MAX;
     if (notify_get_state(tok, &cur) == NOTIFY_STATUS_OK && cur == want) return;
     notify_set_state(tok, want);
     notify_post(kMSBDQuitYoursState);
 }
+// Started with the stock status bar, or switched off: the words that keep Command-Q, the custom shortcuts and the key tweaks' keys from the apps go. A word lives as
+// long as any program looks at it, a respring too, and nobody took these back: in an app that ran on Command-Q did nothing, and a shortcut's keys were kept
+// for a command that nobody runs (694).
+static void DMKeysLetGo(void) { MSBDKeysLetGo(); }   // (common/KeysLetGo.h)
 static void DMQuitInstallCmdQShortcut(void) {
     static BOOL done = NO;
     if (done) return;
     done = YES;
-    static int fromAppTok = NOTIFY_TOKEN_INVALID, recTok = NOTIFY_TOKEN_INVALID, yoursTok = NOTIFY_TOKEN_INVALID;
+    static int fromAppTok = NOTIFY_TOKEN_INVALID, recTok = NOTIFY_TOKEN_INVALID, yoursTok = NOTIFY_TOKEN_INVALID, offTok = NOTIFY_TOKEN_INVALID;
     notify_register_dispatch(kMSBDQuitFromAppNote, &fromAppTok, dispatch_get_main_queue(), ^(int t) {
         MSBDIdleWakeAll();
         if (!DMHardwareKeyboardAttached() && !DMTestFlag("/tmp/macstatusbar-debug")) return;
         if (DMQuitCommandTabVisible()) return;
-        SBApplication *fg = MSBDQuitAppInUse(DMActiveApp());
-#if MSBD_EXT15
-        if (DM_EXT15 && MSBExt15KeyApp().length) {} else   // (typed in a window on the iPadOS 15 TV desktop: the app in front on the iPad has no say)
-#endif
-        if (!DMNativeActiveApp() && DMQuitAppIsExcluded(fg)) return;
+        if (DMQuitIPadKeepsCmdQ()) return;
         if (gOverlay) DMOverlayEscape(nil);
         (void)DMRunCommandQNow();
     });
     notify_register_dispatch(kMSBDCSRecordingNote, &recTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); });
     notify_register_dispatch(kMSBDKCYoursState, &yoursTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); });
+    notify_register_dispatch(MSBD_GATE_STATE, &offTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); if (gCSStarted) { DMCSPublishStates(); DMKCYoursPublish(); } });   // (switched off, "Later": the root helper says so. Command-Q is the apps' own again from then on, not lost until the respring, 694)
     DMQuitPublishCmdQYours();
 }
 // ===== end Stage Manager engine helpers (Cmd-Q) =====
@@ -3684,6 +3736,7 @@ MSBD_INTERNAL BOOL MSBDInput_DMPtrShakeTrigger(NSString *cmd) { return DMPtrShak
 MSBD_INTERNAL void MSBDInput_DMPtrStart(void) { DMPtrStart(); }
 MSBD_INTERNAL void MSBDInput_DMQuitInstallCmdQShortcut(void) { DMQuitInstallCmdQShortcut(); }
 MSBD_INTERNAL void MSBDInput_DMQuitPublishCmdQYours(void) { DMQuitPublishCmdQYours(); }
+MSBD_INTERNAL void MSBDInput_DMKeysLetGo(void) { DMKeysLetGo(); }
 MSBD_INTERNAL void MSBDInput_DMRZGripDrag(CGPoint p, UIScreen *s, UIGestureRecognizerState st) { DMRZGripDrag(p, s, st); }
 #if DEBUG
 MSBD_INTERNAL void MSBDInput_DMRZInfo(void) { DMRZInfo(); }

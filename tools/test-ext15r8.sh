@@ -103,7 +103,7 @@ sites() {   # $1 Ext15Desktop.m, $2 MSBDWindowCore.x, $3 MSBDLegacyEngines.x, $4
   B=$(fn "$C" 'static BOOL DMOpenOnTVDesktop(NSString *bundleID, NSString *originName, id options, id result, BOOL hasWindow, BOOL windowable) {')
   before "$B" 'if (route && DMAnswerOpenOnceRunning(result, bundleID)) {' 'MSBExt15OpenOnTV(bundleID, originName, route);' && before "$B" 'MSBExt15OpenOnTV(bundleID, originName, route);' 'if (url) DMDeliverURLToWindow(bundleID, url, 0);' && has 'MSBExt15OpenOnTV(bundleID, originName, 0);' && ok "back: the iPad's way asks for the opener's leave too" || no "back: a game that goes back the iPad's way stays"
   B=$(fn "$E" 'static void XTVBack(NSString *bundle) {')
-  has 'int opens = gTVBackQuiet ? 3 : XTVBackOpens(' && has 'NSSelectorFromString(@"setForeground:"), opens == 0);' && has 'if (hasWindow && opens != 3) MSBExt15StageMinimize(bundle, NO);' && ok "back: a game that leaves goes to the background, nothing opens on the iPad" || no "back: a game that leaves is opened on the iPad"
+  has 'int opens = gTVBackQuiet || a.quits ? 3 : XTVBackOpens(' && has 'NSSelectorFromString(@"setForeground:"), opens == 0);' && has 'if (hasWindow && opens != 3) MSBExt15StageMinimize(bundle, NO);' && ok "back: a game that leaves goes to the background, nothing opens on the iPad" || no "back: a game that leaves is opened on the iPad"
   [ "$(insideswitch "$C" 'MSBExt15OpenRoute(bundleID')" = yes ] && ok "back: inside the build switch" || no "back: not inside the build switch"
   B=$(fn "$C" 'static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {')
   has 'if (DM_EXT15) scene = MSBExt15TVSceneOf(bundleID);' && ok "back: the link goes to the scene on the TV" || no "back: the link can go to another scene"
@@ -124,7 +124,7 @@ sites() {   # $1 Ext15Desktop.m, $2 MSBDWindowCore.x, $3 MSBDLegacyEngines.x, $4
   B=$(fn "$E" 'static void XShowControlCenterOnTV(void) {')
   has 'if (v.superview != gCCHolder) gCCHome = v.superview;' && ok "twice: Control Center keeps its home on the iPad" || no "twice: Control Center opened again at once never goes back to the iPad"
   B=$(fn "$E" 'static BOOL XFDStage(NSString *bundle) {')
-  has 'clonefile(gFDPath' && ! grep -q '[^a-z]link(' <<< "$B" && has '@"tmp/msb-drop/tv"]' && ok "a dragged file: a clone in a folder of its own, never the original itself" || no "a dragged file: the app gets the original, or Finder's folder is emptied"
+  has 'MSBDHandPut(file, way, gFDName.fileSystemRepresentation, 1)' && ! grep -q '[^a-z]link(' <<< "$B" && has '@"tmp/msb-drop/tv"]' && ok "a dragged file: a clone in a folder of its own, never the original itself" || no "a dragged file: the app gets the original, or Finder's folder is emptied"
   B=$(fn "$E" 'static void XSBTouch(UIWindow *w, CGPoint wp, UITouchPhase phase) {')
   before "$B" 'if (phase != UITouchPhaseBegan && !t) return;' '@try {' && before "$B" '@try {' '@"setTapCount:"' && ok "half: a release without a press is no touch" || no "half: a touch is made that never began"
   return $n
@@ -158,7 +158,7 @@ mtf "27 a late app builds a bare window" E 's/(static void XTVAdd\([^\n]*\n)    
 mtf "32 an app that came up full screen leaves the iPad black" E 's/is up after %\.2f s: to the TV", bundle, CACurrentMediaTime\(\) - t0\); XTVAddUp/is up after %.2f s: to the TV", bundle, CACurrentMediaTime() - t0); XTVAdd/'
 mtf "28 a window opens under the Lock Screen" E 's/    if \(gTVLocked\) \{   \/\/ \(locked while/    if (NO) {   \/\/ (locked while/'
 mtf "29 Control Center loses its home" E 's/if \(v\.superview != gCCHolder\) gCCHome/gCCHome/'
-mtf "30 the app gets the original file" E 's/clonefile\(gFDPath\.fileSystemRepresentation, dst\.fileSystemRepresentation, 0\)/link(gFDPath.fileSystemRepresentation, dst.fileSystemRepresentation)/'
+mtf "30 the app gets the original file" E 's/MSBDHandPut\(file, way, gFDName\.fileSystemRepresentation, 1\)/link(gFDPath.fileSystemRepresentation, dst.fileSystemRepresentation)/'
 mtf "31 a release without a press" E 's/    if \(phase != UITouchPhaseBegan && !t\) return;[^\n]*\n//'
 mtf "2 any app may open while the desktop is up" E 's/\(asksOpen && onTV && !minimized && !locked\)/(asksOpen && !minimized && !locked)/'
 mtf "3 any entitlement is given to an app on the TV" E 's/\(asksOpen && onTV && !minimized && !locked\)/(onTV && !minimized && !locked)/'
@@ -168,7 +168,7 @@ mtf "6 a game started on the TV opens on the iPad" E 's/return openerOwnTVScene 
 mtf "7 the game that went back stays in front" E 's/!same && \(backToItsOpener \|\| /!same && (/'
 mtf "12 a launcher leaves when it starts a game" E 's/\(route == 1 && openerOwnTVScene\)\);/route == 2);/'
 mtf "14 unplugged, the launcher is opened over its game" E 's/fillsScreen\[i\]\.boolValue && shown\[i\]\.boolValue\) return YES;/NO) return YES;/'
-mtf "13 a game that leaves is opened on the iPad" E 's/gTVBackQuiet \? 3 : XTVBackOpens/XTVBackOpens/'
+mtf "13 a game that leaves is opened on the iPad" E 's/gTVBackQuiet \|\| a\.quits \? 3 : XTVBackOpens/XTVBackOpens/'
 mtf "8 the hook is not installed" E 's/    if \(fp && class_getInstanceMethod\(fp, he\)\)[^\n]*\n//'
 mtf "9 the open request does not ask for the TV" C 's/int route = MSBExt15OpenRoute\(bundleID, originName, hasWindow, windowable\);/int route = 0;/'
 mtf "15 an app's own link goes the iPad's way (the black TV after a game)" E 's/    if \(mw && class_getInstanceMethod\(mw, ua\)\)[^\n]*\n//'

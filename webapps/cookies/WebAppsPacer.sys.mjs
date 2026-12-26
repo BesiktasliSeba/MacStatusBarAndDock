@@ -583,6 +583,164 @@ export function pagesShown(services) {
   tellPages(services, "WebAppsPages:Watch");
 }
 
+// ---- WebAppsNotify (570): a web app's notifications and the number on its icon ---------------------------------------------------------------
+// Only with the web app's Notifications and Badges switch on. The app's own process asks iPadOS, shows and counts (appbridge/WebAppNotify.m);
+// here is what only the engine can do: the two badge calls this engine does not have, the answer it keeps for each website, the service worker
+// behind a notification from before the web app's last start, and the word that website data was cleared.
+const NOTIFY_PERM = "desktop-notification";
+const CLEARED_FLAGS = 1 | 16 | 64 | 512;   // (cookies, storage: what "Clear Cookies and Website Data" always takes; permissions; everything)
+
+// The argument of setAppBadge as the standard reads it (a whole number from 0 to 2^53 - 1): -1 without one (only a mark), null when it is none.
+export function badgeCount(value) {
+  if (value === undefined) {
+    return -1;
+  }
+  let n = NaN;
+  if (typeof value !== "bigint" && typeof value !== "symbol") {
+    try {
+      n = Math.trunc(Number(value));
+    } catch (e) {}
+  }
+  return Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER ? n + 0 : null;
+}
+
+export class WebAppsNotifyParent extends BaseParent {
+  receiveMessage(msg) {
+    const count = msg && msg.name === "WebAppsNotify:Badge" && msg.data ? msg.data.count : null;
+    if (!notifyBus || !Number.isInteger(count) || count < -1) {
+      return;
+    }
+    let url = "";
+    try {
+      url = this.manager.documentPrincipal.URI.spec;   // (the page's own address, never what the page says it is)
+    } catch (e) {
+      return;
+    }
+    notifyBus.sendRequest("MSBDWebApp:Badge", { count, url });
+  }
+}
+
+export class WebAppsNotifyChild extends BaseChild {
+  handleEvent(ev) {
+    if (ev && ev.type === "DOMWindowCreated") {
+      this.addBadgeCalls(this.contentWindow);
+    }
+  }
+  addBadgeCalls(win) {
+    if (!win || !win.isSecureContext) {
+      return;
+    }
+    const to = win.Navigator && win.Navigator.prototype;
+    if (!to || "setAppBadge" in to) {
+      return;
+    }
+    const answer = count =>
+      new win.Promise((resolve, reject) => {
+        if (count === null) {
+          reject(new win.TypeError("The badge's number is not a whole number from 0."));
+          return;
+        }
+        try {
+          this.sendAsyncMessage("WebAppsNotify:Badge", { count });
+        } catch (e) {}
+        resolve();
+      });
+    Cu.exportFunction(contents => answer(badgeCount(contents)), to, { defineAs: "setAppBadge" });
+    Cu.exportFunction(() => answer(0), to, { defineAs: "clearAppBadge" });
+  }
+}
+
+let notifyServices = null;
+let notifyBus = null;
+function notifyPerms() {
+  return notifyServices.perms.getAllByTypes([NOTIFY_PERM]);
+}
+// The answer kept for each website against the web app's one answer (iPadOS's settings may have changed since).
+async function notifySite(p) {
+  let want = null;
+  try {
+    want = await notifyBus.sendRequestForResult("MSBDWebApp:Site", { url: p.principal.URI.spec });
+  } catch (e) {}
+  if (want === 0) {
+    notifyServices.perms.removePermission(p);
+  } else if ((want === 1 || want === 2) && want !== p.capability) {
+    notifyServices.perms.addFromPrincipal(p.principal, NOTIFY_PERM, want, notifyServices.perms.EXPIRE_NEVER);
+  }
+}
+export async function notifyCheck() {
+  for (const p of notifyPerms()) {
+    await notifySite(p);
+  }
+}
+// The app layer's own list of websites still has answers from before the switch and writes them back at every page's start.
+const notifyKept = {
+  observe(p, topic, what) {
+    const kept = what === "added" || what === "changed" ? p.QueryInterface(Ci.nsIPermission) : null;
+    if (kept && kept.type === NOTIFY_PERM) {
+      notifySite(kept).catch(() => {});
+    }
+  },
+};
+function notifyForgetSites() {
+  for (const p of notifyPerms()) {
+    notifyServices.perms.removePermission(p);
+  }
+}
+// A tap on a notification from an earlier start: its website's service worker gets the click. Without one in the engine's list the web app has
+// just opened, and that is all (the engine's own fallback would load the website's front page over the one the web app starts with).
+async function notifyTapped(id, site) {
+  const p = notifyPerms().find(x => x.capability === 1 && [x.principal.URI.hostPort, x.principal.URI.host].includes(site));
+  if (!p) {
+    return false;
+  }
+  const kept = await Cc["@mozilla.org/notificationStorage;1"].getService(Ci.nsINotificationStorage).getById(p.principal.origin, id);
+  if (!kept) {
+    return false;
+  }
+  await Cc["@mozilla.org/notification-handler;1"].getService(Ci.nsINotificationHandler).respondOnClick(p.principal, id, "", true);
+  return true;
+}
+// A service worker's clients.openWindow (a notification's click): in the web app's own window, for an address of the web app. This app layer
+// has no answer for it, so the call always failed.
+async function notifyOpen(url, callback) {
+  let name = null;
+  try {
+    if (await notifyBus.sendRequestForResult("MSBDWebApp:Inside", { url })) {
+      for (const win of notifyServices.wm.getEnumerator(null)) {
+        if (win.name && win.browser && win.browser.browsingContext) {
+          name = win.name;
+          break;
+        }
+      }
+    }
+  } catch (e) {}
+  if (callback) {
+    callback.onSuccess(name ? { isOpen: true, sessionId: name } : null);
+  }
+}
+export const notifyListener = {
+  onEvent(event, data, callback) {
+    if (event === "MSBDWebApp:Tap") {
+      notifyTapped(String(data.id), String(data.site)).catch(() => {});
+    } else if (event === "GeckoView:ServiceWorkerOpenWindow") {
+      notifyOpen(String(data.url), callback);
+    } else if (data && data.flags & CLEARED_FLAGS) {   // (GeckoView:ClearData, GeckoView:ClearBaseDomainData; the engine's own listener clears)
+      notifyForgetSites();
+      notifyBus.sendRequest("MSBDWebApp:Cleared", {});
+    }
+  },
+};
+// (Only with the switch on.)
+export function notifyStart(services, bus) {
+  notifyServices = services;
+  notifyBus = bus;
+  bus.registerListener(notifyListener, ["MSBDWebApp:Tap", "GeckoView:ServiceWorkerOpenWindow", "GeckoView:ClearData", "GeckoView:ClearBaseDomainData"]);
+  services.obs.addObserver({ observe() { notifyCheck().catch(() => {}); } }, "application-foreground");
+  services.obs.addObserver(notifyKept, "perm-changed");
+  notifyCheck().catch(() => {});
+  bus.sendRequest("MSBDWebApp:Ready", {});
+}
+
 export const WebAppsPacerConstants = {
   PACED_HZ,
   HOLD_FULL_MS,

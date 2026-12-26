@@ -31,6 +31,7 @@
 #import <CoreText/CoreText.h>
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
+#include "../common/StateWriter.h"
 #import "../common/VersionGate.h"
 #include "../common/HiddenApps.h"   // (MSBDAppPictureAllowed: no kept picture of a locked or hidden app's window)
 #import "../common/WelcomeRule.h"
@@ -2082,7 +2083,9 @@ MSBD_STAGE_MODULE_SHARED void DMSMStateWrite(void) {   // (the minimized set, th
     { int room = DMDockRoomSaved(); if (room >= 0) st[@"dockAutoHide"] = @(room); }   // (the Dock's room the windows are placed for: F2, DMDockRoomAfterStartSM)
     NSDictionary *out = [st copy];   // (nothing in it changes after this: written as it is now)
     NSString *path = DMSMStatePath();
-    dispatch_async(DMSMStateWriteQueue(), ^{ [out writeToFile:path atomically:YES]; });
+    static NSUInteger writes;
+    NSUInteger mine = ++writes;
+    MSBDStateWrite(DMSMStateWriteQueue(), out, path, ^BOOL{ return mine == writes; });
 }
 // App Window Sizes (1.8.8, design 1.6, closing amendment 6): an app whose size changed loses the places before full screen of its windows kept in
 // this file (preZoom), whichever engine runs, so a switch of engine keeps nothing stale. The places as they are in memory, already without the
@@ -2093,7 +2096,9 @@ MSBD_STAGE_MODULE_SHARED void DMAppSizeWriteSMPreZoom(void) {
     NSDictionary *closed = DMSMClosedPlacesForFile(DMSMClosedPlaces());
     NSString *path = DMSMStatePath();
     dispatch_async(DMSMStateWriteQueue(), ^{
-        NSMutableDictionary *st = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSMutableDictionary *st = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];
+        if (!st && access(path.fileSystemRepresentation, F_OK) == 0) return;   // (there, and not to be read just now: never written over with this part alone, 651)
+        if (!st) st = [NSMutableDictionary dictionary];
         if (left.count) st[@"preZoom"] = left; else [st removeObjectForKey:@"preZoom"];   // (as DMSMStateWrite writes it: no empty preZoom)
         if (closed.count) st[@"closed"] = closed; else [st removeObjectForKey:@"closed"];
         [st writeToFile:path atomically:YES];

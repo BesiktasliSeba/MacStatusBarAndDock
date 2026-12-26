@@ -429,6 +429,13 @@ static void DMShowSidePrompt(NSMutableDictionary *ctx, BOOL rebuilt) {
             c[@"decided"] = @YES;
             UIView *o = c[@"overlay"];
             if (o && gOverlay == o) DMCloseOverlay();
+            // (Guided Access began over the question: it closes, and that was an answer -- the app it held opened inside the session, which keeps the
+            //  iPad in one app, 701. Nothing opens; it is opened again when the session is over)
+            if (MSBDGuidedAccessActive()) {
+                DMLog([NSString stringWithFormat:@"[guided] %@: the question goes, nothing is opened or moved", c[@"new"]]);
+                [c removeObjectsForKeys:@[@"apply", @"prelaunch", @"stageRef", @"choose"]];
+                return;
+            }
             DMLog([NSString stringWithFormat:@"[aerial] %@ goes on the %@ (%@)", c[@"new"], [side isEqualToString:@"none"] ? @"middle, untiled" : (side ?: @"default side"), why]);
             // (the launch it holds: the lock state read again, the screen may have gone off during the question -- SBLaunchRule.h)
             if (DMLaunchWaitsForBack(c[@"prelaunch"] != nil || [c[@"heldOpen"] boolValue])) {
@@ -483,13 +490,14 @@ static void DMShowSidePrompt(NSMutableDictionary *ctx, BOOL rebuilt) {
     q.accessibilityTraits = UIAccessibilityTraitHeader;
     [q sizeToFit];
     CGRect usable = DMLayoutFrameWindow(@"fill");   // (the windows' desktop, as the panels: FitQuestionPlace.h)
-    CGFloat pillW = q.bounds.size.width + 44.0, pillX = (host.bounds.size.width - pillW) / 2.0;
+    CGFloat pillW = MIN(q.bounds.size.width + 44.0, host.bounds.size.width - 24.0), pillX = (host.bounds.size.width - pillW) / 2.0;   // (a very long name: cut in its middle, not at both edges of the screen, 702)
+    q.lineBreakMode = NSLineBreakByTruncatingMiddle;
     // (Settings > Dock > Position: the panels stand in the desktop beside a side Dock, and the title over their seam, No Fit's middle -- centred on the screen it was
     //  26 to 34 pt off it, over one panel, M1 F2 / A12Z F7, 1.8.2.2. At the bottom the seam is the screen's middle: as before.)
     if (!DMIsExtMenuHost(host) && DMDockSideNow([UIScreen mainScreen].bounds.size)) pillX = MSBDDockSideTitleX(noFit.center.x, pillW, host.bounds.size.width, 12.0);
     pill.frame = CGRectMake(pillX, MSBDFitQuestionTitleY(usable), pillW, 40.0);
     pill.layer.cornerRadius = 20.0; pill.clipsToBounds = YES; pill.userInteractionEnabled = NO;
-    q.frame = CGRectMake(22.0, 0, q.bounds.size.width, 40.0);
+    q.frame = CGRectMake(22.0, 0, pillW - 44.0, 40.0);
     [pill.contentView addSubview:q]; [o addSubview:pill];
     // in: the dim fades up, the two halves rise into place one after the other, the question drops in from above
     o.alpha = 0.0;
@@ -709,12 +717,13 @@ MSBD_WINDOW_CORE_SHARED void DMSwapHalfWithQuarter(void) {
     q.accessibilityTraits = UIAccessibilityTraitHeader;
     [q sizeToFit];
     CGRect usable = DMLayoutFrameWindow(@"fill");   // (the windows' desktop, as the panels: FitQuestionPlace.h)
-    CGFloat pillW = q.bounds.size.width + 44.0, pillX = (host.bounds.size.width - pillW) / 2.0;
+    CGFloat pillW = MIN(q.bounds.size.width + 44.0, host.bounds.size.width - 24.0), pillX = (host.bounds.size.width - pillW) / 2.0;   // (as the side question's)
+    q.lineBreakMode = NSLineBreakByTruncatingMiddle;
     // (beside a side Dock over the desktop's middle, as the side question's title: DMShowSidePrompt)
     if (!DMIsExtMenuHost(host) && DMDockSideNow([UIScreen mainScreen].bounds.size)) pillX = MSBDDockSideTitleX(CGRectGetMidX(usable), pillW, host.bounds.size.width, 12.0);
     pill.frame = CGRectMake(pillX, MSBDFitQuestionTitleY(usable), pillW, 40.0);
     pill.layer.cornerRadius = 20.0; pill.clipsToBounds = YES; pill.userInteractionEnabled = NO;
-    q.frame = CGRectMake(22.0, 0, q.bounds.size.width, 40.0);
+    q.frame = CGRectMake(22.0, 0, pillW - 44.0, 40.0);
     [pill.contentView addSubview:q]; [o addSubview:pill];
     // in: the dim fades up, the two quarters rise into place one after the other, the question drops in from above
     o.alpha = 0.0;

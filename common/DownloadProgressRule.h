@@ -223,6 +223,16 @@ static inline size_t MSBDDLStemLength(const char *name) {
     }
     return len;
 }
+#ifdef __OBJC__
+// The same as words, in small letters: the name without its last ending; a name without one, or that only starts with a dot, whole. nil for an empty name or none.
+// (1.9.5.3: the count of bytes above was used as a place in the NSString, which counts otherwise: a finished download or copy with a Chinese, Russian or accented
+//  name, or an emoji in it, ended SpringBoard. Every place that compares stems as NSString asks here)
+static inline NSString *MSBDDLStemOf(NSString *name) {
+    if (![name isKindOfClass:[NSString class]] || !name.length) return nil;
+    NSUInteger dot = [name rangeOfString:@"." options:NSBackwardsSearch | NSLiteralSearch].location;
+    return (dot != NSNotFound && dot > 0 ? [name substringToIndex:dot] : name).lowercaseString;
+}
+#endif
 
 // Deduplicates a vnode-watched entry against an active supported task (Safari, Finder, Files):
 // Returns 1 if the supported task covers this filesystem entry so no duplicate temporary row or double bounce occurs.

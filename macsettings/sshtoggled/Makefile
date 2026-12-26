@@ -16,6 +16,7 @@ include $(THEOS)/makefiles/common.mk
 TOOL_NAME = sshtoggled
 sshtoggled_FILES = main.m
 sshtoggled_CFLAGS = -Wall -fobjc-arc
+sshtoggled_LDFLAGS = -Wl,-exported_symbol,__mh_execute_header   # (its functions' names stay out of the package)
 sshtoggled_FRAMEWORKS = Foundation CoreFoundation
 sshtoggled_INSTALL_PATH = /usr/libexec
 ifeq ($(MSBD_ADVDIAG),1)

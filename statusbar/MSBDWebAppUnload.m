@@ -390,7 +390,18 @@ void MSBDWebAppUnloadNoteFront(NSString *bundleID) {
     WUStart();
 }
 
+// SpringBoard started again with web apps still running (it was ended for want of memory itself, say): none of them had been in front since, so nothing watched
+// them, and hidden ones kept their hundreds of megabytes just when memory was shortest (695). Looked at once, 20 s after the start; none runs: nothing.
+void MSBDWebAppUnloadNoteStart(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSArray<NSString *> *running = WURunningWebApps().allKeys;
+        for (NSString *bid in running) WUStillAllowed(bid);
+        if (running.count) WUStart();
+    });
+}
+
 #else
+void MSBDWebAppUnloadNoteStart(void) {}
 void MSBDWebAppUnloadNoteFront(NSString *bundleID) { (void)bundleID; }
 #if DEBUG
 void MSBDWebAppUnloadDebugTrigger(BOOL pressure) { (void)pressure; }

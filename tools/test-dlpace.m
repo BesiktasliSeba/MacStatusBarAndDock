@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
         n = gWrites; for (double t = MABDLMonotonicNow(); MABDLMonotonicNow() - t < 2.0; spin(0.02)) { a.bytesLoaded += 100; MABDLSafariNoteObject(a, NO); }
         row(gWrites - n <= 16, [NSString stringWithFormat:@"one finished, one still running, 2 s: %d writes (at most 16)", gWrites - n]);
         spin(1.6); gList = [NSMutableArray array]; spin(0.6); n = gWrites; spin(1.0); row(gWrites == n, @"  ... and no round is left once it is forgotten");
+        gSafariObserved = nil; spin(5.1);   // (its last sign of life, 700)
         // Files: a copy that stands still, then moves
         NSProgress *p = [NSProgress progressWithTotalUnitCount:1000]; [p setUserInfoObject:[NSURL fileURLWithPath:@"/x/Downloads/c.bin"] forKey:NSProgressFileURLKey];
         gFilesProgresses = [NSHashTable weakObjectsHashTable]; [gFilesProgresses addObject:p];

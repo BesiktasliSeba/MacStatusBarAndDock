@@ -211,7 +211,7 @@ static void TBegin(KReq *r) {
 @implementation SBMainWorkspace
 + (id)sharedInstance { static SBMainWorkspace *w; if (!w) w = [SBMainWorkspace new]; return w; }
 - (BOOL)requestTransitionWithOptions:(unsigned long long)o displayConfiguration:(id)cfg builder:(void (^)(id))b {
-    if (gStuck) return NO;
+    if (gStuck || gNoRequest) return NO;
     gRequests++;
     if (gTVNamed && ![gStages containsObject:gTVNamed]) gNamedGoneAtStart++;
     KReq *r = [KReq new]; b(r);

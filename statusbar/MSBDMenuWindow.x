@@ -73,6 +73,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "WindowMinSize.h"
 #include "SMWindowKey.h"
 #include "../common/CrossPartAPI.h"
+#include "../common/Composing.h"   // (an input method's own keys)
 #import "../common/AppBridgeRoute.h" // (scene-action transport to active client scenes and action responses)
 #include "../common/VersionGate.h"
 #include "../common/WelcomeRule.h"
@@ -217,6 +218,11 @@ MSBD_MENU_BAR_SHARED void DMAXMenuPanel(UIView *panel, NSString *title) {
 @interface DMRow () { uint8_t _msbdBlink; }
 - (void)msbd_setBlink:(uint8_t)look;
 @end
+// The menu whose picked row blinks (DMRowBlinkThenClose): it takes no touches any more, but it is still seen for 0.12 s, and what is under a menu that is
+// seen is not reached. A quick second tap on a row went to the app behind it, one on another title opened that menu under the command to come, and a
+// second finger picked a second command (693).
+static __weak UIView *gDMBlinkFrom;
+static BOOL DMMenuBlinking(void) { UIView *o = gDMBlinkFrom; return o && gOverlay == o; }
 static DMRow *gDMRowFiring;   // (the row a finger or a click fires, while its handler runs: DMCloseThen reads it)
 
 @implementation DMRow
@@ -281,7 +287,7 @@ static DMRow *gDMRowFiring;   // (the row a finger or a click fires, while its h
     UITouch *t = [event.allTouches anyObject];
     // touch type: 0 = finger, 3 = trackpad/mouse click, 2 = Pencil
     DMLog([NSString stringWithFormat:@"[row] tapped \"%@\" (touch type %ld)", self.label.text, (long)t.type]);
-    if (!self.handler) return;
+    if (!self.handler || DMMenuBlinking()) return;   // (a second finger's row while the first one's blinks: one command was picked)
     gDMRowFiring = event ? self : nil;   // (a touch or a click; an assistive feature's or the keyboard's use has no event: no blink)
     self.handler();
     gDMRowFiring = nil;
@@ -498,6 +504,7 @@ static UIView *DMMenuWindowHitTest(id self, SEL _cmd, CGPoint point, UIEvent *ev
     NSMutableArray<UIView *> *candidates = [NSMutableArray array];
     for (UIView *v in w.subviews) { if (v == gMenuRotator) [candidates addObjectsFromArray:v.subviews]; else [candidates addObject:v]; }
     for (UIView *v in [candidates reverseObjectEnumerator]) {   // only our own overlay takes touches; anything else passes through
+        if (v == gDMBlinkFrom && !v.hidden && DMMenuBlinking()) return w;   // (nothing acts, and nothing under it either)
         if (v.hidden || v.alpha < 0.01 || !v.userInteractionEnabled) continue;
         // (1.8.9.8, 167: DMMakeOverlayFor's catch-all is a DMOverlayControl; while this asked for a plain UIControl only, every touch and the
         //  pointer passed through a menu, panel or dialog to what is below it: no hover switching, rows and taps outside reached the app)
@@ -532,10 +539,13 @@ static long gLastConfidentLandscapeOrientation = 3;   // 3 or 4; see the comment
 // respring in landscape (statusBarOrientation still reads 1 then) this turned the window layer upside down (DMAerial5CheckWindowTurn "fixed" Aerial's
 // right turn into the wrong one). SpringBoard's activeInterfaceOrientation is the screen's real one (verified: 3 while the fallback said 4), so it
 // comes first; the device's reading, now mapped 1:1, only when that gives no landscape.
-static long DMLandscapeSide(void) {
+static long DMActiveInterfaceOrientation(void) {   // (SpringBoard's word for the screen, 1 to 4; 0: it has none)
     id app = [UIApplication sharedApplication];
     SEL aio = NSSelectorFromString(@"activeInterfaceOrientation");
-    long a = [app respondsToSelector:aio] ? ((long (*)(id, SEL))objc_msgSend)(app, aio) : 0;
+    return [app respondsToSelector:aio] ? ((long (*)(id, SEL))objc_msgSend)(app, aio) : 0;
+}
+static long DMLandscapeSide(void) {
+    long a = DMActiveInterfaceOrientation();
     if (a == 3 || a == 4) return a;
     UIDeviceOrientation d = [UIDevice currentDevice].orientation;
     if (d == UIDeviceOrientationLandscapeLeft) return 3;    // (= UIInterfaceOrientationLandscapeRight)
@@ -550,8 +560,11 @@ MSBD_MENU_BAR_SHARED long DMRealInterfaceOrientation(void) {
         long l = DMLandscapeSide();
         if (l == 3 || l == 4) o = gLastConfidentLandscapeOrientation = l;
         else o = gLastConfidentLandscapeOrientation;   // FaceUp/FaceDown/Unknown/etc: no left/right info -- keep the last confirmed direction, don't guess
-    } else if (!landscapeScreen && o != 1 && o != 2) {
-        o = 1;
+    } else if (!landscapeScreen) {
+        // (upside down, 2: with a window in front statusBarOrientation reads its scene's 1 there too, so the pointer's arrow, the edge that shows the hidden bar
+        //  and an open menu stood on their heads, 678)
+        long a = DMActiveInterfaceOrientation();
+        if (a == 1 || a == 2) o = a; else if (o != 1 && o != 2) o = 1;
     } else if (o == 3 || o == 4) {
         gLastConfidentLandscapeOrientation = o;   // statusBarOrientation itself gave a confident landscape reading -- remember it too
     }
@@ -571,6 +584,12 @@ static CGFloat DMMenuHostWidth(UIView *host) {
     if (DMIsExtMenuHost(host)) return host.bounds.size.width;   // (an external display's menu window: that display's width)
     if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) return [UIScreen mainScreen].bounds.size.width;
     return host.bounds.size.width;
+}
+// Its height, by the same way round: while the menu window of iPadOS 15 is hidden it keeps the size of before a turn, and the first menu, card or About
+// opened after one ran off the screen, its last rows out of reach (649).
+static CGFloat DMMenuHostHeight(UIView *host) {
+    if (host == gMenuWindow && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) return [UIScreen mainScreen].bounds.size.height;
+    return host.bounds.size.height;
 }
 static BOOL DMIsMenuWindowHost(UIView *host) { return host == gMenuRotator || host == gMenuWindow || DMIsExtMenuHost(host); }   // (our menu windows: a menu is kept on the screen)
 // Where a menu of width w hangs under its title (`anchor`, in the host's coordinates): its left edge 4 pt in from the title's, kept 6 pt inside the
@@ -897,7 +916,7 @@ static id gOverlayFocusLock;
 // SpringBoard takes the keyboard focus for one of its windows (the returned lock gives it back: -invalidate), whichever way this iPadOS has
 // (common/FocusLock.h: 15 / 16-17 with a string reason, 18 with a typed SBKeyboardFocusLockReason). Anything missing or of another shape: nil.
 static id DMSpringBoardFocusLock(UIWindow *w, NSString *why) {
-    return w ? MSBDFocusLock(w.windowScene, why, NULL) : nil;
+    return w ? MSBDFocusLockIn(w.windowScene, why, NULL) : nil;   // (w can be on another display: a menu there, the settings panel)
 }
 // iPadOS 18+: the typed focus lock is there (common/FocusLock.h MSBDFocusLock18Ready, class lookups only). The Mac Switcher (DMMSWOSOK), the Wi-Fi
 // menu (DMWiFiOSOK) and the desktop (DMDesktopPrefOn) go on on 18+ only with it; 15-17 never ask. Checked once per start; the verdict is kept for
@@ -912,6 +931,10 @@ static BOOL DMFocusLock18OK(void) {
     CFPreferencesSetValue(MSBD_FOCUSLOCK_CHECK_KEY, (__bridge CFPropertyListRef)v, MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     return ok == 1;
+}
+static UIWindow *DMOverlayKeysWindow(void) {   // (the open overlay's: its display's menu window, else the iPad's)
+    UIView *host = gOverlay.superview;
+    return DMIsExtMenuHost(host) ? (UIWindow *)host : gMenuWindow;
 }
 static void DMOverlayFocus(BOOL take, UIWindow *w) {
     if (!take) {
@@ -986,7 +1009,7 @@ static void DMMenuKeysLook(void) {
     if (app) { gMenuKeysApp = app; DMMenuKeysPublish(MSBDMenuKeysStamp(DMMenuKeysNowMs())); return; }
     if (DMTestFlag("/tmp/msb-focuswatch")) DMLog([NSString stringWithFormat:@"[overlay] %@ no longer has the keyboard: the open menu takes it", gMenuKeysApp]);
     DMMenuKeysEnd();
-    DMOverlayFocus(YES, gMenuWindow);
+    DMOverlayFocus(YES, DMOverlayKeysWindow());
 }
 // A menu of the bar opens (DMMakeOverlayFor): YES when its keys are left with the app (the lease is out); NO = take the lock as for any overlay.
 static BOOL DMMenuKeysBegin(void) {
@@ -1003,6 +1026,7 @@ static BOOL DMMenuKeysBegin(void) {
     static int told = 0; if (told++ < 3 || DMTestFlag("/tmp/msb-focuswatch")) DMLog([NSString stringWithFormat:@"[overlay] menu open: the keyboard stays with %@ (its MacAppBridge gives the menu the keys)", app]);
     return YES;
 }
+MSBD_EXPORT BOOL MSBDMenuIsOpen(void) { return gOverlay != nil; }   // (the Dock's Escape Closes App Library: the key is the menu's first)
 static void (*o_OverlayPressesBegan)(id, SEL, NSSet *, UIPressesEvent *);
 static void DMOverlayPressesBegan(id self, SEL _cmd, NSSet<UIPress *> *presses, UIPressesEvent *event) {
     // (the Dock's Downloads panel holds the keys while it is open, dock/Downloads.m -holdKeys:: its Esc is here too, not only in the native
@@ -1011,7 +1035,7 @@ static void DMOverlayPressesBegan(id self, SEL _cmd, NSSet<UIPress *> *presses, 
 #if DEBUG
     if (DMTestFlag("/tmp/msb-ccint-keys")) for (UIPress *p in presses) DMLog(DMKeyLogHides(p) ? @"[keys] SpringBoard -pressesBegan: a typed key (a text input has the typing)" : [NSString stringWithFormat:@"[keys] SpringBoard -pressesBegan: key 0x%lx mods 0x%lx (menu %d, Control Center up %d)", (long)p.key.keyCode, (long)p.key.modifierFlags, gOverlay != nil, DMControlCenterActive()]);
 #endif
-    if (gOverlay) for (UIPress *p in presses) if (p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) { DM_FEATURE_MARK("esc-closes-menus"); DMLog(@"[overlay] Esc: closed"); DMOverlayEscape(nil); return; }
+    if (gOverlay && !MSBDComposingNow()) for (UIPress *p in presses) if (p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) { DM_FEATURE_MARK("esc-closes-menus"); DMLog(@"[overlay] Esc: closed"); DMOverlayEscape(nil); return; }
     if (!gOverlay && DMDispPanelEscape(presses)) return;
     if (!gOverlay && DMCCPanelEscape(presses)) return;
     if (!gOverlay && DMCC18PanelEscape(presses)) return;
@@ -1172,8 +1196,10 @@ static UIUserInterfaceStyle DMSystemInterfaceStyle(void) {
 // windows switched under it). On the watcher's tick (MSBDCoreInit.x, next to the engines' DMEngineStyleWatch) the open overlay and the TV's
 // Display Settings panel take the current appearance when it differs: one comparison while one is open, nothing when none is. Dynamic colours,
 // blurs and materials follow by themselves; the views with layer colours of their own take them again in their traitCollectionDidChange:.
+MSBD_INTERNAL void MSBDNativeStyleFollow(UIUserInterfaceStyle now);   // (MSBDNativeWindowFinder.m: Finder, the text window, Activity Monitor and the others)
 static void DMOverlayStyleFollow(void) {
     if (!MSBD_OVERLAY_STYLE_FOLLOW) return;
+    MSBDNativeStyleFollow(DMSystemInterfaceStyle());
     UIView *o = gOverlay;
     if (o) {
         UIUserInterfaceStyle now = DMSystemInterfaceStyle();
@@ -1236,7 +1262,7 @@ MSBD_MENU_BAR_SHARED UIControl *DMMakeOverlayFor(UIView *host, CGFloat dimAlpha,
     else if (DM_EXT15 && MSBExt15IsTVView(host) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, gMenuWindow);
 #endif
     // (iPadOS 16 and later: the same for a menu or dialog on an external display. Nothing asked for the keys there, so Esc went to the app and it stayed)
-    else if (DMIsExtMenuHost(host) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, gMenuWindow);
+    else if (DMIsExtMenuHost(host) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, (UIWindow *)host);
     // iPadOS 15: the menu window turns itself, but while hidden it keeps its old shape, and the catch-all made from it then covered only the old
     // (portrait) area: touches right of x 834 in landscape went through to the windows below (seen with the Today View panel under the clock).
     if (host == gMenuWindow && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) o.frame = [UIScreen mainScreen].bounds;
@@ -1392,7 +1418,7 @@ static UIView *DMMakePanelLike(NSArray *items, UIView *old) { return DMMakeFitPa
 // A menu that hangs from the bar (`anchor`: its title or icon in the host's space): its room is from its top (2 pt under the title) to the host's
 // bottom less a pad.
 MSBD_MENU_BAR_SHARED UIView *DMMakeBarMenuPanel(NSArray *items, UIView *host, CGRect anchor) {
-    CGFloat room = host.bounds.size.height - (CGRectGetMaxY(anchor) + 2.0) - kPanelPad;
+    CGFloat room = DMMenuHostHeight(host) - (CGRectGetMaxY(anchor) + 2.0) - kPanelPad;
     return DMMakeFitPanel(items, room);
 }
 
@@ -1499,12 +1525,18 @@ MSBD_MENU_BAR_SHARED void DMOpenSpotlight(void) {
 // closes as below; the menu fades out with the row lit)
 static void DMRowBlinkThenClose(DMRow *row, dispatch_block_t action) {
     UIView *o = gOverlay;
-    o.userInteractionEnabled = NO;
+    // (our menu windows keep every touch meanwhile, DMMenuWindowHitTest. A menu in another window -- a banner's -- has to do that itself: without its
+    //  touches a second click fell through it to what is behind. So it keeps them, on a view over its rows where nothing acts, 1.9.5.3)
+    if (class_getMethodImplementation(object_getClass(o.window), @selector(hitTest:withEvent:)) == (IMP)DMMenuWindowHitTest) o.userInteractionEnabled = NO;
+    else { UIView *still = [[UIView alloc] initWithFrame:o.bounds]; [o addSubview:still]; }
+    gDMBlinkFrom = o;
+    gDMSwitchKeptFrom = nil; gDMSwitchKeptTitle = nil;   // (an app's own menu still on its way is not wanted any more)
     [row msbd_setBlink:kMSBDRowLookOff];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOff * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [row msbd_setBlink:kMSBDRowLookOn];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOn * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (gOverlay == o) DMCloseOverlay();   // (closed meanwhile -- the screen off, a switcher: the pick still runs, as it did)
+            if (gDMBlinkFrom == o) gDMBlinkFrom = nil;
+            if (gOverlay == o) DMCloseOverlay();   // (closed meanwhile -- the screen off, a switcher: the pick still runs, as it did; a menu opened and picked from meanwhile blinks on, 682)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), action);
         });
     });
@@ -1531,6 +1563,7 @@ MSBD_MENU_BAR_SHARED void DMAttachMenuHover(UIControl *overlay, UIView *fg, UIVi
 //  animation in taps on iPadOS 16.7 and 17.5), so this is a usual path for taps, and it still removed the open menu at once.)
 static BOOL gDMSwitchEndPending = NO;   // (a switch begun by a title's own button, its end not yet done)
 MSBD_MENU_BAR_SHARED BOOL DMTitleTapWithMenuOpen(UIButton *btn) {
+    if (DMMenuBlinking()) return YES;   // (its command is on its way)
     if (gOverlay) {
         UIButton *cur = gOverlayTitle;
         if (!cur || cur == btn || !btn) { DMCloseOverlay(); return YES; }
@@ -1557,6 +1590,7 @@ MSBD_MENU_BAR_SHARED void DMMenuSwitchEndPending(void) {
 // another title or the pointer back on the kept one's title ends the wait: then nothing opens).
 MSBD_MENU_BAR_SHARED BOOL DMTitleTapWithMenuOpenKeep(UIButton *btn, UIView **keptOut) {
     *keptOut = nil;
+    if (DMMenuBlinking()) return YES;
     if (gOverlay) {
         UIButton *cur = gOverlayTitle;
         if (!cur || cur == btn || !btn) { DMCloseOverlay(); return YES; }
@@ -1847,9 +1881,10 @@ static void DMOpenMenuForButton(UIButton *b) {
     UIView *fg = self.fg, *host = self.host;
     BOOL onCurrent = !b && cur && fg && host && CGRectContainsPoint(DMConvertToHost(fg, cur.frame, host), p);
     if (b && [g.view isKindOfClass:[DMOverlayControl class]]) ((DMOverlayControl *)g.view).switchTouch = touch;   // (its lift is not a tap outside)
+    __weak UIView *under = gOverlay;
     if (b) dispatch_async(dispatch_get_main_queue(), ^{
         UIView *bfg = b.superview;
-        if (!bfg) return;
+        if (!bfg || DMMenuBlinking() || (under && gOverlay != under)) return;   // (a row of the open menu was picked in the same moment: its command runs, no other menu opens under it, 682)
         DMLog(@"[menu] touch on another title: switching menus");
         BOOL keep = DMMenuSwitchKeepsOld(b);
         if (!keep) DMMenuSwitchBegin();
@@ -1863,7 +1898,10 @@ static void DMOpenMenuForButton(UIButton *b) {
         else DMOpenMenuForButton(b);
         if (!keep) DMMenuSwitchEnd();
     });
-    else if (onCurrent) dispatch_async(dispatch_get_main_queue(), ^{ DMLog(@"[menu] touch on its own title: closed"); DMCloseOverlay(); });
+    else if (onCurrent) {
+        UIView *o = gOverlay;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (gOverlay != o) return; DMLog(@"[menu] touch on its own title: closed"); DMCloseOverlay(); });   // (that menu, not one opened since)
+    }
     return NO;
 }
 - (void)tapped:(UITapGestureRecognizer *)g {
@@ -1965,7 +2003,7 @@ MSBD_MENU_BAR_SHARED void DMAttachMenuHover(UIControl *overlay, UIView *fg, UIVi
 @end
 void MSBExt15MenuHover(UIWindow *from, CGPoint p) {
     UIView *o = gOverlay;
-    if (!o.window || !from || !MSBExt15IsTVView(o)) return;
+    if (!o.window || !from || !MSBExt15IsTVView(o) || DMMenuBlinking()) return;
     DMHoverHandler *h = objc_getAssociatedObject(o, kHoverHandlerKey);
     if (![h isKindOfClass:[DMHoverHandler class]] || !h.block) return;
     MSBExt15CursorHover *g = [MSBExt15CursorHover new];
@@ -2039,6 +2077,7 @@ MSBD_INTERNAL UIView *MSBDMenu_DMMakePanelLike(NSArray *items, UIView *old) { re
 MSBD_INTERNAL UIColor *MSBDMenu_DMMenuDividerColor(void) { return DMMenuDividerColor(); }
 MSBD_INTERNAL UIView *MSBDMenu_DMMenuHost(void) { return DMMenuHost(); }
 MSBD_INTERNAL CGFloat MSBDMenu_DMMenuHostWidth(UIView *host) { return DMMenuHostWidth(host); }
+MSBD_INTERNAL CGFloat MSBDMenu_DMMenuHostHeight(UIView *host) { return DMMenuHostHeight(host); }
 MSBD_INTERNAL void MSBDMenu_DMMenuKeyboardOrder(void) { DMMenuKeyboardOrder(); }
 MSBD_INTERNAL CGFloat MSBDMenu_DMMenuSepH(void) { return DMMenuSepH(); }
 MSBD_INTERNAL BOOL MSBDMenu_DMMenusOfOursShown(void) { return DMMenusOfOursShown(); }

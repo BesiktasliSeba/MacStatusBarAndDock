@@ -42,6 +42,7 @@
 // our death record's handler installed (CrashCause.h: a few dlsym calls and two function calls; it only runs when SpringBoard dies of an exception).
 // Plain C (loader/Loader.c); CoreFoundation is looked up at run time, as in VersionGate.h.
 #pragma once
+#include <errno.h>
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
@@ -136,12 +137,51 @@ static inline int MSBDGuardMarkBeforeBoot(void) {
     if (stat(MSBD_GUARD_FILE, &st) != 0 || sysctlbyname("kern.boottime", &boot, &n, NULL, 0) != 0 || boot.tv_sec <= 0) return 0;
     return (long)st.st_mtime < (long)boot.tv_sec;
 }
+// A file of the guard's takes its place only when every byte of it is written (653). With the disk full an empty or cut file took it: the row of early
+// starts began anew at every start, so a crash loop never ended, and the kept verdicts, the record and the parts left off were gone. Now what was there
+// before stays.
+static inline int MSBDGuardFilePut(FILE *f, const char *from, const char *to) {   // (0: not written, errno says why)
+    int bad = ferror(f), why = errno;
+    if (fclose(f) != 0) { if (!bad) why = errno; bad = 1; }
+    if (!bad && rename(from, to) == 0) return 1;
+    if (!bad) why = errno;
+    unlink(from);
+    errno = why;
+    return 0;
+}
+static int gMSBDGuardMarkOld;   // (this SpringBoard's mark could not be written: the one there is an earlier start's, and goes all the same once this one ran 60 s)
+// With no room on the disk for the mark a crash loop could not be ended by anyone, so SpringBoard's loader loads nothing then and the notice says why
+// (MSBDGuardNoRoom). Only then: a mark that cannot be written for another reason has never kept the tweak from loading.
+#ifndef MSBD_GUARD_IS_NO_ROOM   // (overridable for the Mac test)
+#define MSBD_GUARD_IS_NO_ROOM(e) ((e) == ENOSPC || (e) == EDQUOT)
+#endif
+static int gMSBDGuardNoRoom;
+static inline int MSBDGuardNoRoom(void) { return gMSBDGuardNoRoom; }
+// Is there room for what a judged start writes (its mark, the record, the parts left off)? Asked before an early start is judged (680): judged without
+// room, the guard turned something off and could not note that it had, so the same old crash was judged again, by the second loader in this very
+// SpringBoard and at the next start, and turned the next thing off.
+static inline int MSBDGuardHasRoom(void) {
+    errno = 0;
+    FILE *f = fopen(MSBD_GUARD_FILE ".room", "w");
+    if (!f) return !MSBD_GUARD_IS_NO_ROOM(errno);
+    char b[4096]; memset(b, 'x', sizeof b);
+    for (int i = 0; i < 8 && fwrite(b, 1, sizeof b, f) == sizeof b; i++) {}
+    int bad = ferror(f), why = errno;
+    if (fclose(f) != 0 && !bad) { bad = 1; why = errno; }
+    unlink(MSBD_GUARD_FILE ".room");
+    return !(bad && MSBD_GUARD_IS_NO_ROOM(why));
+}
+#define MSBD_GUARD_FULL_ENV "MSBD_GUARD_FULL"   // (... and there was no room: the second loader loads nothing either, whatever room there is by then. One half of the tweak ran, and the notice said that nothing was loaded, 681, 705)
+static inline void MSBDGuardFullSay(void) { char me[16]; snprintf(me, sizeof me, "%d", getpid()); setenv(MSBD_GUARD_FULL_ENV, me, 1); }
+#define MSBD_GUARD_NO_MARK_ENV "MSBD_GUARD_NO_MARK"   // (the first loader to the second in this process: judged already, though the mark on the disk is not ours)
 static inline void MSBDGuardWrite(const MSBDGuardState *s) {
+    gMSBDGuardMarkOld = 1; gMSBDGuardNoRoom = 0;
+    errno = 0;
     FILE *f = fopen(MSBD_GUARD_FILE ".new", "w");
-    if (!f) return;
+    if (!f) { gMSBDGuardNoRoom = MSBD_GUARD_IS_NO_ROOM(errno); return; }
     fprintf(f, "%d %ld %d %ld %d %d %d %d\n", s->pid, s->t0, s->stage, s->ta, s->fakes, s->next, s->prev, s->wfakes);   // (an older build reads the first five to seven)
-    fclose(f);
-    rename(MSBD_GUARD_FILE ".new", MSBD_GUARD_FILE);
+    gMSBDGuardMarkOld = !MSBDGuardFilePut(f, MSBD_GUARD_FILE ".new", MSBD_GUARD_FILE);
+    if (gMSBDGuardMarkOld) gMSBDGuardNoRoom = MSBD_GUARD_IS_NO_ROOM(errno);
 }
 
 // A function of MacCrashBlame.dylib (opened on first use; NULL if it is missing). The library is opened once per image: a dlopen at every lookup
@@ -236,8 +276,7 @@ static inline void MSBDGuardKeepVerdict(const char *name, int v, const char *bla
         line[strcspn(line, "\r\n")] = 0;
         MSBDGuardUTF8Whole(line);
         fprintf(f, "%s\n", line);
-        fclose(f);
-        rename(tmp, MSBD_GUARD_VERDICTS);
+        MSBDGuardFilePut(f, tmp, MSBD_GUARD_VERDICTS);
     }
     MSBDGuardFileUnlock(lk);
     free(keep);
@@ -539,8 +578,7 @@ static inline void MSBDGuardWriteRecord(int action, int tested, const char *swit
         if (next) *next++ = 0;
         fprintf(f, "frame %s\n", line);
     }
-    fclose(f);
-    rename(MSBD_GUARD_RECORD ".new", MSBD_GUARD_RECORD);
+    MSBDGuardFilePut(f, MSBD_GUARD_RECORD ".new", MSBD_GUARD_RECORD);
     MSBDGuardFileUnlock(lk);
 }
 // One line added to the guard's record (the notice's "ran" and "shown", the loader's "load"): to the record there is now, under its lock, never
@@ -739,9 +777,17 @@ static inline void MSBDGuardSave(MSBDGuardState *s) {
 // everything. The first start of another version than the record's ("build"), with the tweak off, adds "update <version> <time>", and the notice counts
 // from that line again: 7 days, 3 starts, 6 loads, one alert, which says that the update did not turn it on (CrashExplain.h). A switch or a part
 // turned off (steps 1 and 1b) says nothing new: the rest runs.
+#define MSBD_GUARD_NO_ROOM_ENV "MSBD_GUARD_NO_ROOM"   // (the loader's word to the notice in this process: no record can be written then either)
 static inline void MSBDGuardNoticeLoad(void) {
     void *h = dlopen(MSBD_GUARD_NOTICE_LIB, RTLD_LAZY | RTLD_NOLOAD);
     if (h) { dlclose(h); return; }   // (the other loader loaded it already)
+    if (MSBDGuardNoRoom()) {
+        MSBDGuardLog("no room on the disk for the mark: nothing is loaded, the notice says why");
+        setenv(MSBD_GUARD_NO_ROOM_ENV, "1", 1);
+        dlopen(MSBD_GUARD_NOTICE_LIB, RTLD_NOW);
+        unsetenv(MSBD_GUARD_NO_ROOM_ENV);
+        return;
+    }
     int lk = MSBDGuardFileLock(MSBD_GUARD_RECORD, 0);   // (the count read and the "load" line added under one lock)
     FILE *f = fopen(MSBD_GUARD_RECORD, "r");
     if (!f) { MSBDGuardFileUnlock(lk); return; }
@@ -785,7 +831,7 @@ static inline void MSBDGuardStable(void *ctx) {
         MSBDGuardLog("uncaught handler: %s%s", now == MSBDCauseHandler ? "ours" : now ? "replaced by " : "none", now && now != MSBDCauseHandler ? (di.dli_fname ? di.dli_fname : "(unknown image)") : "");
     }
 #endif
-    if (MSBDGuardFake() || MSBDGuardFakeReportExists() || !MSBDGuardRead(&s) || s.pid != getpid()) return;
+    if (MSBDGuardFake() || MSBDGuardFakeReportExists() || !MSBDGuardRead(&s) || (s.pid != getpid() && !gMSBDGuardMarkOld)) return;
     unlink(MSBD_GUARD_FILE);
     MSBDGuardLog("ran 60 s: cleared");
 }
@@ -794,7 +840,7 @@ static inline void MSBDGuardLook(void *ctx) {
     MSBDGuardState s;
     if (MSBDGuardRead(&s) && s.pid == getpid() && s.stage != 2 && MSBDGuardEvaluate(&s)) {
         MSBDGuardSave(&s);
-        if (s.stage == 1) MSBDGuardNoticeLoad();   // (switches turned off now: say so now)
+        if (s.stage == 1 && !MSBDGuardNoRoom()) MSBDGuardNoticeLoad();   // (switches turned off now: say so now; the disk full since the start, there is no record to say it from, and the notice said that nothing was loaded)
     }
     MSBDGuardClassLook();
 }
@@ -807,11 +853,21 @@ static inline void MSBDCrashGuardStart(void) {
     // (the boot first, 1.8.7.5, audit L105 of 1.8.7.2: SpringBoard's pid can come round again after a reboot, and a mark of that pid from before
     //  the boot made this start return at once -- no row, no 8 s look, no 60 s clear. The second loader reads the mark the first wrote now.)
     if (early && MSBDGuardMarkBeforeBoot()) { MSBDGuardLog("mark from before this boot: a new row"); early = 0; }
+    const char *full = getenv(MSBD_GUARD_FULL_ENV);
+    if (full && atoi(full) == getpid()) { gMSBDGuardMarkOld = gMSBDGuardNoRoom = 1; return; }
     if (early && s.pid == getpid()) return;   // (both loaders run in SpringBoard: the first one did it)
+    const char *judged = getenv(MSBD_GUARD_NO_MARK_ENV);
+    if (judged && atoi(judged) == getpid()) { gMSBDGuardMarkOld = 1; return; }   // (... and could not write its mark)
     // (1.8.7.7, #14: our death record -- one line naming the exception if this SpringBoard dies of one; once per process, as here; CrashCause.h)
     int causeInstalled = MSBDCauseInstall();
     (void)causeInstalled;
     MSBDGuardLog("uncaught exception handler: %s", causeInstalled ? (gMSBDCausePrev ? "ours, before the one installed earlier" : "ours") : "not installed (Foundation's functions not found)");
+    if (early && !MSBDGuardFake() && !MSBDGuardFakeReportExists() && !MSBDGuardHasRoom()) {   // (nothing is loaded, so nothing is judged: the row waits for a start with room, or for 60 s of this one)
+        MSBDGuardLog("no room on the disk: this start is not judged");
+        gMSBDGuardMarkOld = gMSBDGuardNoRoom = 1; MSBDGuardFullSay();
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, MSBDGuardStable);
+        return;
+    }
     long now = (long)time(NULL);
     int prev = early ? s.pid : 0;   // (the SpringBoard before this one: MSBDGuardState.prev)
     if (!early) { s.t0 = now; s.stage = 0; s.ta = 0; s.fakes = 0; s.next = 0; s.prev = 0; s.wfakes = 0; }
@@ -830,6 +886,8 @@ static inline void MSBDCrashGuardStart(void) {
     int acted = early && MSBDGuardEvaluate(&s);   // (a report still being written is left to the 8 s look, which runs whenever this did not act)
     gMSBDGuardAtStart = 0;
     MSBDGuardSave(&s);
+    if (gMSBDGuardNoRoom) MSBDGuardFullSay();
+    if (s.stage != 2 && gMSBDGuardMarkOld && !gMSBDGuardNoRoom) { char me[16]; snprintf(me, sizeof me, "%d", getpid()); setenv(MSBD_GUARD_NO_MARK_ENV, me, 1); }
     // (review of 1.8.7.7: a cause naming a class judged now is asked again at 8 s, MSBDGuardClassLook -- by the 8 s look when there is one; only after
     //  an early start, as nothing is judged at a normal one)
     int classLater = MSBDGuardClassNoted() > 0;

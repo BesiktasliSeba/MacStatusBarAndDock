@@ -39,5 +39,11 @@ mtf "a file that is gone is not asked about" 's/if \(_edited && !_saving\) \{/if
 mtf "a save that hangs holds the window for good" 's/if \(_saving > 0 && !\(_closeAt > 0 && now - _closeAt > 3\.0\)\)/if (_saving > 0)/'
 mtf "a window that asks is taken off the list as Finder goes off, as the first repair left it" 's/if \(DMNativeIsFinders\(w\)\) \[w close\];/if (DMNativeIsFinders(w)) { [w close]; [gNativeWindows removeObjectIdenticalTo:w]; }/'
 mtf "a window that asks goes behind the apps as Finder goes off" 's/ && !asks\) DMNativeSetActive\(keep\);/) DMNativeSetActive(asks ? nil : keep);/'
+mtf "saved by the name" 's/if \(!err && renameat\(s->up, part, s->up, n\) != 0\) err = errno;/if (!err \&\& ![data writeToFile:s.path atomically:YES]) err = EIO;/'
+mtf "whatever has the name is written over" 's/    if \(!err && \(fstatat\(s->up, n, &my[^\n]*\n//'
+mtf "the file is not looked at when its turn comes" 's/    if \(fstat\(old, &st\) == 0 && was >= 0[^\n]*\n//'
+mtf "a window goes by the path alone" 's/ \|\| \(stat\(norm\.fileSystemRepresentation, &now\) == 0/ || (0 \&\& stat(norm.fileSystemRepresentation, \&now) == 0/'
+mtf "another folder of that name taken for its own" 's/ && \[\[self dm_homeNow\] isEqualToString:_home\] && lstat/ \&\& lstat/; s/_home \? \@\{[^\n]*: nil;\n/nil;\n/; s/if \(!\[now isEqualToString:_home \?: \@""\]\) return;//'
+mtf "what belongs to the file is lost" 's/    fcopyfile\(old, fd, NULL, COPYFILE_METADATA\);[^\n]*\n//'
 mtf "a link is saved as a file of its own" 's/ && S_ISLNK\(ls\.st_mode\)\) path = DMFinderReal\(path\);/ \&\& 0) path = DMFinderReal(path);/'
 [ $fails = 0 ] && echo "test-textclose.sh: all checks pass" || { echo "test-textclose.sh: FAILED"; exit 1; }

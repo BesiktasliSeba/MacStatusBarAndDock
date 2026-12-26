@@ -50,8 +50,10 @@ int main(void) {
     check(!MSBDOwnWindowBackgroundMoves(0, 1, 0, 0) && !MSBDOwnWindowBackgroundMoves(1, 1, 0, 0), "a control never (in the title area neither: the red light)");
     check(!MSBDOwnWindowBackgroundMoves(0, 0, 1, 0) && !MSBDOwnWindowBackgroundMoves(1, 0, 1, 0), "a text view never (the fine print's links)");
     check(!MSBDOwnWindowBackgroundMoves(0, 0, 0, 1) && MSBDOwnWindowBackgroundMoves(1, 0, 0, 1), "content that scrolls: not on the background, always in the title area");
-    check(MSBDOwnWindowTakesKey(0, 0) && MSBDOwnWindowTakesKey(0, 1) && MSBDOwnWindowTakesKey(1, 0), "a key with a native window active: the window's (Esc too, with no menu of ours open)");
-    check(!MSBDOwnWindowTakesKey(1, 1), "Esc with one of our menus open: the menu's (it closes the menu, never the window under it)");
+    check(MSBDOwnWindowTakesKey(0, 0, 0, 0) && MSBDOwnWindowTakesKey(0, 1, 0, 0) && MSBDOwnWindowTakesKey(0, 0, 1, 0) && MSBDOwnWindowTakesKey(1, 0, 1, 0), "a key with a native window active: the window's (Esc too, with no menu of ours open; a Command shortcut also with one)");
+    check(!MSBDOwnWindowTakesKey(1, 0, 0, 0), "Space, Return, an arrow with a menu open: never the window's behind it (696)");
+    check(!MSBDOwnWindowTakesKey(0, 0, 0, 1) && !MSBDOwnWindowTakesKey(0, 0, 1, 1) && !MSBDOwnWindowTakesKey(1, 0, 1, 1) && !MSBDOwnWindowTakesKey(0, 1, 0, 1), "a text field elsewhere has the typing: none of its keys is the window's (696)");
+    check(!MSBDOwnWindowTakesKey(1, 1, 0, 0) && !MSBDOwnWindowTakesKey(1, 1, 1, 0), "Esc with one of our menus open: the menu's (it closes the menu, never the window under it)");
     printf("rules: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }
@@ -144,7 +146,7 @@ check "the window keys and the window API (DMNativeLayout): a window of a fixed 
   "fn ../statusbar/MSBDInputRouter.x 'static void DMNativeLayout(DMNativeWindow *w, NSString *name) {' > \"$W/nl\" && grep -qF 'if (w && !w.resizable) {' \"$W/nl\" \
    && grep -qF 'if (!MSBDOwnWindowLayoutAllowed(0, name.UTF8String))' \"$W/nl\" && [ \"\$(grep -n 'if (w && !w.resizable) {' \"$W/nl\" | cut -d: -f1)\" -lt \"\$(grep -n 'DMLayoutFrameInArea(name' \"$W/nl\" | cut -d: -f1)\" ]"
 check "the keys: Esc with one of our menus open goes on to the menu, before the active native window is asked (DMNativeHandlePress)" \
-  "fn \"$NW0\" '__attribute__((noinline)) static BOOL DMNativeHandlePress(UIPress *p) {' > \"$W/hp\" && grep -qF 'if (!MSBDOwnWindowTakesKey(gOverlay != nil, p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape)) return NO;' \"$W/hp\" \
+  "fn \"$NW0\" '__attribute__((noinline)) static BOOL DMNativeHandlePress(UIPress *p) {' > \"$W/hp\" && grep -qF 'if (!MSBDOwnWindowTakesKey(gOverlay != nil, p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape, (p.key.modifierFlags & UIKeyModifierCommand) != 0, DMNativeTypingElsewhere())) return NO;' \"$W/hp\" \
    && [ \"\$(grep -n 'MSBDOwnWindowTakesKey(' \"$W/hp\" | cut -d: -f1)\" -lt \"\$(grep -n 'BOOL own = ' \"$W/hp\" | cut -d: -f1)\" ]"
 check "the Recent Windows Strip: a window with no minimize never waits there" \
   "fn ../statusbar/MSBDMacSwitcher.m 'static BOOL DMRStripCanJoin(UIView *w) {' | grep -qF '((DMNativeWindow *)w).minimizable && !w.hidden'"
@@ -162,7 +164,7 @@ mtf() {   # $1 name, $2 kind (rules|base|about), $3 source, $4 perl
   case "$2" in rules) rules "$d/src" "$d/b" "-O0" q || r=$? ;; base) base "$d/src" "$d/b" q || r=$? ;; about) about "$d/src" "$d/b" q || r=$? ;; esac
   if [ "$r" -gt 0 ] && [ "$r" -lt 99 ]; then echo "PASS  made to fail ($1): caught"; else echo "FAIL  made to fail ($1): not caught ($r)"; fails=1; fi
 }
-mtf "Esc closes the window under an open menu" rules "$H0" 's/return !\(menuOpen \&\& isEscape\);/return 1 || (menuOpen \&\& isEscape);/'
+mtf "Esc closes the window under an open menu" rules "$H0" 's/return !typingElsewhere \&\& !\(menuOpen \&\& \(isEscape \|\| !withCommand\)\);/return !typingElsewhere \&\& !(menuOpen \&\& !isEscape \&\& !withCommand);/'
 mtf "a control moves the window" rules "$H0" 's/if \(onControl \|\| onTextView\) return 0;/if (onControl \&\& onTextView) return 0;/'
 mtf "every layout for a fixed window" rules "$H0" 's/if \(resizable\) return 1;/if (resizable || name) return 1;/'
 mtf "minimize asks nothing" base "$NW0" 's/    if \(!self\.minimizable\) \{ DMLog\(\[NSString stringWithFormat:\@"\[native\] %\@: minimize asked, this window has none", self\.title \?: \@"a window"\]\); return; \}\n//'

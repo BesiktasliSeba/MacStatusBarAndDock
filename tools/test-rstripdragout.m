@@ -29,6 +29,7 @@
 static const CGFloat kMSBRMScale = 0.98;
 static BOOL gTReduce = NO;
 static BOOL MSBReduceMotion(void) { return gTReduce; }
+static BOOL MSBDDesktopPointerTouch(UITouch *t, UIEvent *e) { (void)e; return t.type == UITouchTypeIndirectPointer; }   // (MSBDDesktopNotes.m)
 static void MSBAnimate(NSTimeInterval d, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions o, void (^animations)(void), void (^completion)(BOOL)) {
     (void)d; (void)delay; (void)damping; (void)o;
     [UIView performWithoutAnimation:animations];
@@ -275,6 +276,12 @@ int main(void) {
         tips = gRStripCards[@"com.apple.tips"];
         g = Lift(tips, out, 0);
         Check(gRStripCardDrag && gTCancels == 0, @"back: the drag lives");
+        {   // (682: another finger on another card meanwhile)
+            DMRStripCard *other = gRStripCards[@"com.apple.mobiletimer"]; TPress *h = PressOf(other); CGPoint p = Mid(other), at = gRStripCardDrag.holder.center;
+            h.down = h.last = h.prev = p; h.downAt = h.lastAt = h.prevAt = 10.2; h.kState = UIGestureRecognizerStateBegan; DMRStripPressed(h);
+            MoveTo(h, CGPointMake(p.x + 200, p.y + 100), 10.25); BOOL still = CGPointEqualToPoint(gRStripCardDrag.holder.center, at); LetGo(h, CGPointMake(p.x + 200, p.y + 100), 10.3);
+            Check(gRStripCardDrag && still && !gTPlaced.count && [gRStripDraggingKey isEqualToString:@"com.apple.tips"], @"  ... a second finger on another card does not take the drag over, nor drop it");
+        }
         CGPoint inBand = CGPointMake(gRStripBand.x + gRStripBand.w / 2.0, 330.0);
         MoveTo(g, inBand, 10.4);
         LetGo(g, inBand, 10.5);

@@ -33,6 +33,8 @@ __attribute__((unused)) static inline void MSHookMessageEx(Class _c, SEL _s, IMP
 #include "JailbreakInfo.h"
 #include "../common/StandardRenderer.h"
 #include "../common/MemoryPressure.h"
+#include "../common/Composing.h"   // (an input method's own keys)
+#include "../common/CommandKey.h"   // (which key a Command letter means in the layout in use, 770)
 #include "../common/BatteryMenu.h"
 #include "../common/ChargeEstimate.h"         // (the time until full, 1.8.9.6: Jikan's estimator, GPL-3.0, ported by Poyrik -- see its notice)
 #include "../common/ChargeEstimateTarget.h"
@@ -149,6 +151,8 @@ static inline CGRect DMConvertToHost(UIView *view, CGRect rect, UIView *host) { 
 static inline BOOL DMCoverSheetShown(void) { return MSBDCoreCoverSheetShown(); }
 static inline void DMDispSettingsOpenIPad(NSString *display) { MSBDCoreDispSettingsOpenIPad(display); }
 static inline CGFloat DMEffectiveAlpha(UIView *v) { return MSBDCoreEffectiveAlpha(v); }
+MSBD_INTERNAL UIScreen *MSBDDisp_DMExternalScreenOf(UIView *v);   // (MSBDDisplayRegistry.h)
+static inline UIScreen *DMExternalScreenOf(UIView *v) { return MSBDDisp_DMExternalScreenOf(v); }
 static inline BOOL DMFocusLock18OK(void) { return MSBDCoreFocusLock18OK(); }
 static inline uint64_t DMFootprintBytes(int pid) { return MSBDCoreFootprintBytes(pid); }
 static inline void DMForceLeftToRight(UIView *v, int depth) { MSBDCoreForceLeftToRight(v, depth); }
@@ -165,6 +169,7 @@ static inline UIView *DMMakePanelLike(NSArray *items, UIView *old) { return MSBD
 static inline CGFloat DMMenuBarHeightHere(void) { return MSBDCoreMenuBarHeightHere(); }
 static inline UIColor *DMMenuDividerColor(void) { return MSBDCoreMenuDividerColor(); }
 static inline CGFloat DMMenuHostWidth(UIView *host) { return MSBDCoreMenuHostWidth(host); }
+static inline CGFloat DMMenuHostHeight(UIView *host) { return MSBDCoreMenuHostHeight(host); }
 static inline CGFloat DMMenuRowH(void) { return MSBDCoreMenuRowH(); }
 static inline CGFloat DMMenuScreenHeight(void) { return MSBDCoreMenuScreenHeight(); }
 static inline CGFloat DMMenuSepH(void) { return MSBDCoreMenuSepH(); }
@@ -737,6 +742,7 @@ static NSString *DMWiFiRouteName(DMWiFiRoute k) { return @[@"nothing (current)",
 @end
 @implementation DMWiFiPasswordField
 - (NSArray<UIKeyCommand *> *)keyCommands {   // (Esc = Cancel with a hardware keyboard; Return is the field's own return key = Join)
+    if (MSBDComposing(self)) return @[];   // (the password shown: an input method can be at work, Composing.h)
     UIKeyCommand *esc = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(dm_escape)];
     if (@available(iOS 15.0, *)) esc.wantsPriorityOverSystemBehavior = YES;
     return @[esc];
@@ -861,11 +867,17 @@ static UIView *DMWiFiSheetHost(void) {
 #if MSBD_EXT15
         if (DM_EXT15 && MSBExt15IsTVView(fg)) continue;   // (the iPadOS 15 TV desktop's bar: SpringBoard's typing never reaches a window there -- the sheet is the iPad's, whichever bar the network was picked in)
 #endif
+        if (DMExternalScreenOf(fg)) continue;   // (16 and later, the same: on 18 what was typed there went into the app in front, and without a hardware keyboard nobody could type at all)
         UIButton *b = objc_getAssociatedObject(fg, kWiFiButtonKey);
         if (b && !b.hidden && fg.window && !fg.window.hidden) return DMHostFor(fg);
     }
-    for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden && objc_getAssociatedObject(fg, kLogoKey)) return DMHostFor(fg);
-    return nil;
+    for (UIView *fg in gCopies.allObjects) {
+#if MSBD_EXT15
+        if (DM_EXT15 && MSBExt15IsTVView(fg)) continue;
+#endif
+        if (!DMExternalScreenOf(fg) && fg.window && !fg.window.hidden && objc_getAssociatedObject(fg, kLogoKey)) return DMHostFor(fg);
+    }
+    return nil;   // (no bar of the iPad's on the screen: Settings opens, DMWiFiShowPasswordSheet)
 }
 static void DMWiFiSheetClose(NSString *why, BOOL cancelContext) {
     DMWiFiPasswordSheet *sh = gWiFiSheet;
@@ -4636,6 +4648,7 @@ static BOOL DMAPTrigger(NSString *cmd) {
 // screen off the 1 s clock and the card's refresh stop (DMGateTimer). Logs never name a track, a caller or a timer: kinds, counts and short ids.
 // Every engine and the side Dock: the pills are in the bar's copies and the card in our menus' window, as every other menu of the bar.
 #include "../common/LiveActivities.h"
+#include "../common/HiddenApps.h"   // (D54: what a hidden app plays or shows is not in the bar)
 
 @class DMLAPill;
 static void DMLAMenuGone(NSString *why);
@@ -4768,12 +4781,17 @@ static int DMLAOrder(DMLAItem *a, DMLAItem *b) {
     MSBDLAOrderKey x = { a.kind, a.endedAt > 0, a.rank, a.uid.UTF8String }, y = { b.kind, b.endedAt > 0, b.rank, b.uid.UTF8String };
     return MSBDLACompare(&x, &y);
 }
+// (an app hidden with Face ID has no pill: asked here too, 680 -- a call of such an app named it and the caller, and nobody says so when an app that has a
+//  pill is hidden: its pill goes with the bar's next layout. Asked only while there is a pill at all, and iPadOS at most once a second)
 static NSArray<DMLAItem *> *DMLAShownItems(void) {
-    if (gLAShownCache) return gLAShownCache;
+    static NSSet<NSString *> *then;
+    NSSet<NSString *> *hidden = gLAItems.count ? MSBDSystemHiddenApps() : nil;
+    if (gLAShownCache && (hidden == then || !gLAItems.count || [hidden isEqualToSet:then ?: [NSSet set]])) return gLAShownCache;
+    then = hidden;
     double now = CACurrentMediaTime();
     NSMutableArray<DMLAItem *> *out = [NSMutableArray array];
     if (gLAOn) for (DMLAItem *it in gLAItems.allValues)
-        if (it.kind >= 0 && it.kind < kMSBDLAKinds && gLAKindOn[it.kind] && MSBDLAShown(it.endedAt, now, gLAKeep)) [out addObject:it];
+        if (it.kind >= 0 && it.kind < kMSBDLAKinds && gLAKindOn[it.kind] && MSBDLAShown(it.endedAt, now, gLAKeep) && !(it.bundleID.length && [hidden containsObject:it.bundleID])) [out addObject:it];
     [out sortUsingComparator:^NSComparisonResult(DMLAItem *a, DMLAItem *b) { return (NSComparisonResult)DMLAOrder(a, b); }];
     gLAShownCache = [out copy];
     return gLAShownCache;
@@ -4855,6 +4873,10 @@ static int gLAFakeNP = 0;   // (tests: la_fake_np_<1|2> -- a made-up track playi
 static void DMLANowPlayingApply(NSString *bid, NSString *title, NSString *line, BOOL playing, UIImage *art, NSString *artKey, double elapsed, double age, double rate, double duration) {
     if (!gLAOn || !gLAKindOn[kMSBDLANowPlaying]) return;
     DMLAItem *it = gLAItems[@"np"];
+    if (bid.length && [MSBDSystemHiddenApps() containsObject:bid]) {   // (D54, 649: an app hidden with Face ID has no pill: its name, what it plays and the picture stood in the bar)
+        if (it) { [gLAItems removeObjectForKey:@"np"]; DMLAChanged(@"what plays now is a hidden app's"); }
+        return;
+    }
     double now = CACurrentMediaTime();
     BOOL hasApp = bid.length > 0 || title.length > 0;
     double ended = MSBDLANowPlayingEnded(hasApp, title.length > 0 || bid.length > 0, playing, (it && it.endedAt <= 0) ? 0.0 : it.pausedAt, now);
@@ -4915,6 +4937,7 @@ static void DMLANowPlayingRead(void) {
             if (data && ![key isEqual:haveKey]) { UIImage *full = [UIImage imageWithData:data]; art = [full imageByPreparingThumbnailOfSize:CGSizeMake(128, 128)] ?: full; }   // (another picture: decoded here)
             NSString *line = artist.length ? artist : album;
             void (^show)(NSString *) = ^(NSString *bid) {
+                MSBDSystemHiddenApps();   // (asked here, off the main thread: the answer is kept for a second)
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (gen != gLANPGen) return;
                     DMLANowPlayingApply(bid, title, line, playing, art, key, elapsed, age, rate, duration);
@@ -5287,6 +5310,13 @@ static void DMLASrcChanged(int src, double delay, double minGap) {
     });
 }
 static void DMLAScreenOn(void) {
+    // (a running timer and a call are asked again: the clock they are counted by stands still while the iPad sleeps, and neither says anything meanwhile --
+    //  the pill had the time left of before the sleep, and a call lasted too short, 699)
+    for (DMLAItem *it in gLAItems.allValues) {
+        if (it.endedAt > 0) continue;
+        if (it.kind == kMSBDLATimer && it.fireAt > 0) gLASrcDirty[kDMLASrcTimers] = YES;
+        else if (it.kind == kMSBDLACall && it.callStart != 0) gLASrcDirty[kDMLASrcCalls] = YES;
+    }
     for (int src = 0; src < kDMLASrcs; src++) if (gLASrcDirty[src]) { gLASrcDirty[src] = NO; DMLASrcChanged(src, 0.3, 0.0); }
 }
 
@@ -5955,9 +5985,10 @@ static UIView *DMLAMakeCard(NSArray<NSString *> *uids, CGFloat maxH, NSString **
     gLAZ = W / 300.0;   // (the sections' sizes: Small's x this)
     NSMutableArray<DMLASection *> *sections = [NSMutableArray array];
     NSMutableSet<NSString *> *live = [NSMutableSet set];
+    NSSet<NSString *> *hidden = uids.count ? MSBDSystemHiddenApps() : nil;
     for (NSString *uid in uids) {
         DMLAItem *it = gLAItems[uid];
-        if (!it) continue;
+        if (!it || (it.bundleID.length && [hidden containsObject:it.bundleID])) continue;   // (hidden with Face ID while its pill was still in the bar, 698)
         DMLASection *s = DMLASectionFor(it, W);
         [sections addObject:s];
         if ([s isKindOfClass:[DMLAAppSection class]] && ((DMLAAppSection *)s).hostsLive) [live addObject:uid];
@@ -6035,7 +6066,7 @@ static void DMLARebuildOpenCard(void) {
     if (DMLACardDragging(old)) { gLACardRebuildPending = YES; return; }   // (not under a finger that drags: built when it lets go)
     gLACardRebuildPending = NO;
     UIView *host = old.superview;
-    CGFloat maxH = host.bounds.size.height - old.frame.origin.y - 8.0;
+    CGFloat maxH = DMMenuHostHeight(host) - old.frame.origin.y - 8.0;
     NSSet<NSString *> *hosting = nil;
     UIView *card = DMLAMakeCard(uids, maxH, NULL, &hosting);
     if (!card) { DMLog(@"[liveact] the open card has nothing left: closed"); DMCloseOverlay(); return; }
@@ -6074,7 +6105,7 @@ static void DMLAOpenCard(DMLAPill *pill) {
     DMAttachMenuHover(o, fg, host, pill);
     CGRect anchor = DMConvertToHost(fg, pill.frame, host);
     NSString *sig = nil;
-    UIView *card = DMLAMakeCard(uids, host.bounds.size.height - CGRectGetMaxY(anchor) - 12.0, &sig, NULL);
+    UIView *card = DMLAMakeCard(uids, DMMenuHostHeight(host) - CGRectGetMaxY(anchor) - 12.0, &sig, NULL);
     if (!card) { DMRemoveOverlayNow(); return; }   // (the whole of what the overlay did undone: focus, keys, the menu window hidden again, the window levels)
     card.frame = DMLACardFrame(host, anchor, card.frame.size);
     [o addSubview:card];
@@ -6237,6 +6268,7 @@ static void DMLAAppsUse(NSString *ident, NSString *bid, double relevance, int wh
     if (!DMLAAppsLive() || !gLAOn || !gLAKindOn[kMSBDLAApp] || !ident.length || DMLAAppsSkipped(bid)) return;
     NSString *uid = [@"app:" stringByAppendingString:ident];
     DMLAItem *it = gLAItems[uid];
+    if ([MSBDSystemHiddenApps() containsObject:bid]) { if (!it) return; what = 2; }   // (D54: a hidden app's activity is not shown, and one that was goes)
     if (what == 2) { DMLAAppsHostTearDown(uid); if (it) { [gLAItems removeObjectForKey:uid]; DMLAChanged(@"an app's activity dismissed"); } return; }   // (its live view goes now: review 1.8.4 P2-L2)
     if (what == 1) { if (it && it.endedAt <= 0) { DMLAEnd(it, @"its app ended it"); DMLAChanged(nil); } return; }
     BOOL fresh = !it;
@@ -6923,7 +6955,7 @@ static void DMShowInfoPanel(UIView *host, UIView *icon, NSString *title, NSStrin
     y += 18.0;
 
     // --- size: scroll if the screen is short (portrait iPad is tall, landscape is not) ---
-    CGFloat maxBody = MAX(200.0, host.bounds.size.height - 80.0 - kAboutFooterH);
+    CGFloat maxBody = MAX(200.0, DMMenuHostHeight(host) - 80.0 - kAboutFooterH);
     CGFloat bodyH = MIN(y, maxBody);
     scroll.frame = CGRectMake(0, 0, kAboutW, bodyH);
     scroll.contentSize = CGSizeMake(kAboutW, y);
@@ -8048,7 +8080,7 @@ static __weak DMAboutWindow *gAboutWindow;   // (the one open: chosen again, it 
 // Its keys, as 1.8.9.8's (and macOS's): Esc and Command-W close it; Command-M does nothing (no minimize); Classic: Command-1...5 pick a tab.
 - (BOOL)dm_handleKey:(UIKey *)key {
     UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
-    long c = (long)key.keyCode;
+    long c = MSBDCommandKeyOf(key, (long)key.keyCode, (m & UIKeyModifierCommand) != 0);
     if ((m == 0 && c == UIKeyboardHIDUsageKeyboardEscape) || (m == UIKeyModifierCommand && c == UIKeyboardHIDUsageKeyboardW)) { [self close]; return YES; }
     if (m == UIKeyModifierCommand && c == UIKeyboardHIDUsageKeyboardM) { [self minimize]; return YES; }
     if (self.parts.classic && m == UIKeyModifierCommand && c >= UIKeyboardHIDUsageKeyboard1 && c <= UIKeyboardHIDUsageKeyboard5 && [self.parts.card isKindOfClass:[DMAboutClassicCardView class]]) {
@@ -8629,7 +8661,7 @@ static void DMAudioMakeSource(NSString *bid) {   // the Audio menu: this silence
 static void DMAudioSingleSourceUpdate(NSArray<NSString *> *playing, BOOL mixingJustChanged) {
     if (!gDMAudioSourceMuted) { gDMAudioSourceMuted = [NSMutableSet set]; gDMAudioStarted = [NSMutableDictionary dictionary]; gDMAudioStartedWhileOff = [NSMutableSet set]; }
     if (!playing) return;   // (the system has not answered yet)
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    CFTimeInterval now = CACurrentMediaTime();   // (not the wall clock: set back, an app that had stopped kept the sound from the others, 699)
     // (F4: after a respring or a SpringBoard crash, an app that survived may still sit at the level 0 an earlier SpringBoard's one-app rule gave it,
     // and this run knows nothing about it (DMAudioRepublishSaved only covers apps with a saved slider). So once per run every running app gets its
     // own level (saved slider, else 100%) published, as soon as the process list is known, and so does every app the first time it is seen playing.
@@ -8968,10 +9000,10 @@ MSBD_INTERNAL DMWiFiListing *MSBDWiFiListingGet(void) { return gWiFiListing; }
 MSBD_INTERNAL NSMutableArray<NSString *> *__strong *MSBDWiFiMenuOrderPtr(void) { return &gWiFiMenuOrder; }
 MSBD_INTERNAL NSArray<NSString *> *__strong *MSBDWiFiLastOrderPtr(void) { return &gWiFiLastOrder; }
 MSBD_INTERNAL const void *MSBDLAPillsKey(void) { return kLAPillsKey; }
+MSBD_INTERNAL NSArray<NSString *> *MSBDAudioPlayingBundleIDsGet(void) { return gAudioPlayingBundleIDs; }   // (Auto-Quit asks it, MSBDSystemUtilities.m: in every build)
 #if DEBUG
 MSBD_INTERNAL int *MSBDWiFiFakeStatePtr(void) { return &gWiFiFakeState; }
 MSBD_INTERNAL NSArray *MSBDWiFiFakeGet(void) { return gWiFiFake; }
-MSBD_INTERNAL NSArray<NSString *> *MSBDAudioPlayingBundleIDsGet(void) { return gAudioPlayingBundleIDs; }
 MSBD_INTERNAL NSString *MSBDAudioSourceGet(void) { return gDMAudioSource; }
 #endif
 

@@ -142,12 +142,12 @@ grep -q 'deleteAppLayoutForDisplayItem:' "$FQM" && grep -q 'FQMethodHasBareTypes
 echo "PASS  site checks across StatusBar.x, AppBridge.x, RecentStrip.h, MacSwitcher.h, ActMonDock.h, and ForceQuitMenu.x"
 
 # Site checks: Command-Q in Split View quits the app in use and leaves the other one
-grep -q 'SBApplication \*app = MSBDQuitAppInUse(DMActiveApp());' "$IR" && grep -q 'DMQuitAppIsExcluded(MSBDQuitAppInUse(DMActiveApp()))' "$IR" && grep -q 'SBApplication \*fg = MSBDQuitAppInUse(DMActiveApp());' "$IR"
+grep -q 'SBApplication \*app = MSBDQuitAppInUse(DMActiveApp());' "$IR" && grep -q 'DMQuitAppIsExcluded(MSBDQuitAppInUse(DMActiveApp()))' "$IR" && [ "$(grep -c 'if (DMQuitIPadKeepsCmdQ()) ' "$IR")" = 2 ]
 grep -q 'MSBDQuitPurgePlan(true, true, fgNonWin, half, 1, 0)' "$SB"
 grep -q 'if (half && afterHome && MSBDStage_DMCloseHalf(bundleID)) { DMQuitAfterHalf(\[bundleID copy\], kMSBDQuitHalfLooks, afterHome); return YES; }' "$SB"
 grep -q 'if (!MSBDQuitTakesFromCard(others)) continue;' "$SB"
 grep -q 'id vc = bundleID.length ? DMTopAffordanceOfApp(bundleID) : nil;' ../statusbar/MSBDStageManager.x
-grep -q 'if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMSMStageManagerOnNow()) return out;' "$SB"
+grep -q '^    if (DMSMEngine() || DMSMStageManagerOnNow()) return out;$' "$SB"   # (with Aerial, Zetsu and MilkyWay4 the apps under their windows: test-splitquit)
 grep -q 'MSBDQuitKeysAppFirst(false, (int)on.count, keys.length && \[on containsObject:keys\])' "$SB"
 grep -q 'MSBDQuitOtherCounts(DMQuitActsOn(b), DMAppPid(b) != 0, \[gAppsEndedByQuit containsObject:b\] || \[gAppsEndedInCrash containsObject:b\])) others++;' "$SB"
 [ "$(grep -c '^    for (NSString \*bid in stale) DMQuitPurgeSwitcherItems(sw, bid);$' "$SB")" = 1 ]      # the stale-card clean-up goes card by card too,
@@ -175,7 +175,7 @@ grep -q 'if (!DMQuitActsOn(b)) { \[gQuitPurgeUntil removeObjectForKey:b\];' "$SB
 [ "$(grep -c 'if (DMQuitActsOn(bid)) DMQuitPurgeSwitcherItems(' "$SB")" = 2 ]
 grep -q 'return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bundleID));' "$SB"
 grep -A3 'void (^kill)(void) = ^{' "$SB" | grep -q 'if (!DMQuitActsOn(bundleID))'                   # the kill asks, before anything else
-[ "$(grep -c 'DMQuitActsOn(' "$SB")" = 7 ]                                                          # (its definition + the six places that ask)
+[ "$(grep -c 'DMQuitActsOn(' "$SB")" = 8 ]                                                          # (its definition + the seven places that ask)
 grep -B1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -qx '}'                # (test-switcherquit's copy needs the two functions next to each other)
 grep -qE '(DMMemRelaunchTick|MSBDMemoryRelaunchTick)\(\);' "$SB" "$W/m08view.x"
 [ "$(grep -c 'DMOpenApp(bid)' "$MM")" = 1 ]                                                         # Relaunch opens in one place only,
@@ -188,7 +188,7 @@ echo "PASS  site checks (Relaunch): the quit's kill and removals ask MSBDQuitAct
 mtf() {
     local desc="$1" needle="$2" repl="$3"
     mkdir -p "$W/mut/common" "$W/mut/tools"
-    cp test-quitpurge.c "$W/mut/tools/"
+    cp test-quitpurge.c "$W/mut/tools/"; cp ../common/CommandKey.h "$W/mut/common/"
     python3 -I - ../common/QuitPurge.h "$W/mut/common/QuitPurge.h" "$needle" "$repl" <<'PY'
 import sys
 src, dst, old, new = sys.argv[1:5]
@@ -220,6 +220,7 @@ mtf "Split View: an app whose quit is open still counts" 'return !quitOpen && (r
 mtf "a Slide Over app put away counts as on the screen" 'return floatingConfiguration == 3 || floatingConfiguration == 4;' '(void)floatingConfiguration; return false;'
 mtf "a Slide Over app on the screen counts as put away" 'return floatingConfiguration == 3 || floatingConfiguration == 4;' 'return floatingConfiguration >= 1;'
 mtf "shared stage bails out even with per-item delete" 'd.usePerDisplayItemDelete = (matchingSoloLayouts > 0 || matchingSharedItems > 0);' 'd.usePerDisplayItemDelete = (matchingSharedItems == 0 && matchingSoloLayouts > 0);'
+mtf "Command-A on a French keyboard quits (770: the key's place alone)" 'return MSBDCommandKey(keyCode, charsIgnoreMods) == kMSBDQuitHIDQ;' '(void)charsIgnoreMods; return keyCode == kMSBDQuitHIDQ;'
 mtf "Control-Command-Q Lock Screen treated as Quit" '(modifierFlags & kMSBDQuitModMask) != kMSBDQuitModCommand' '!(modifierFlags & kMSBDQuitModCommand)'
 mtf "VM and remote desktop viewers killed by Command-Q" 'if (MSBDQuitHasSubstrCI(bundleID, kRemoteAndVMTokens[i])) return true;' '(void)kRemoteAndVMTokens;'
 mtf "Stock Status Bar or disabled MacStatusBar (state 0) swallows Command-Q in apps" 'return stateWord == kMSBDQuitStateListening;' 'return (stateWord & kMSBDQuitStateCustomYours) == 0;'

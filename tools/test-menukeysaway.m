@@ -61,6 +61,7 @@ static BOOL DMHardwareKeyboardAttached(void) { return gKeyboard; }
 static BOOL DMAXRunning(void) { return gAX; }
 static BOOL DMTestFlag(const char *p) { return NO; }
 static void DMLog(NSString *s) { }
+static UIWindow *DMOverlayKeysWindow(void) { return gMenuWindow; }
 static void DMOverlayFocus(BOOL take, UIWindow *w) { gLocked = take && gKeyboard; }
 static uint32_t Hash(const char *c) { uint32_t h = 2166136261u; for (; *c; c++) { h ^= (uint8_t)*c; h *= 16777619u; } return h; }
 static uint32_t gAsked = 0;
@@ -73,6 +74,9 @@ static uint32_t notify_get_state(int token, uint64_t *v) { *v = token == 1 ? gLe
 static uint32_t notify_set_state(int token, uint64_t v) { if (token == 1) gLease = v; return 0; }
 static uint32_t notify_cancel(int token) { return 0; }
 
+#ifndef MSBD_EXPORT
+#define MSBD_EXPORT __attribute__((unused)) static   // (MSBDMenuIsOpen, among the lines that are cut out)
+#endif
 #include "real.inc"
 
 static int checks = 0, fails = 0;

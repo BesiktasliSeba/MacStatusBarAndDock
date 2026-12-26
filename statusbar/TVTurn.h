@@ -46,7 +46,7 @@ static void DMTVTurnGo(NSString *why, void (^then)(void));
 static void DMTVTurnPlan(NSString *why);
 static void DMTVTurnFollow(NSString *why);
 static BOOL DMTVTurnLocked(void) {
-    id m = MSBDDispGet(objc_getClass("SBLockScreenManager"), "sharedInstance"); return MSBDDispGetBool(m, "isUILocked") == 1;
+    id m = MSBDDispGet(objc_getClass("SBLockScreenManager"), "sharedInstance"); return MSBDDispGetBool(m, "isUILocked") == 1 || DMCoverSheetShown();   // (an iPad without a passcode is not "locked" behind its Lock Screen)
 }
 
 static id DMTVTurnIvar(id o, const char *name) {
@@ -82,7 +82,7 @@ static NSString *DMTVTurnKeyOf(id cfg, NSDictionary *infos, NSDictionary *ids, N
     if (infos[k] || ![k hasPrefix:@"u-"]) return k;
     if (ids[k]) return ids[k];
     NSString *fp = infos.count ? DMDispFingerprintOfConfig(cfg) : nil, *one = nil; int n = 0;
-    if (fp) for (NSString *d in infos) if ([infos[d][@MSBD_DISP_FP_KEY] isEqual:fp]) { one = d; n++; }
+    if (fp) for (NSString *d in infos) if ([infos[d][@MSBD_DISP_FP_KEY] isEqual:fp] && !MSBDDispEdidOther(k.UTF8String, d.UTF8String)) { one = d; n++; }   // (a second one of the same make is another display, as for the registry: it came up turned, and went black to turn back, 691)
     if (n == 1 && like) *like = YES;
     return n == 1 ? one : k;
 }
@@ -325,12 +325,12 @@ static void DMTVTurnLight(UIWindow *black, int left, NSString *why, void (^then)
     DMTVTurnRootWindows(); DMTVTurnPlan(why);
     gDMTurnGoing = NO; UIWindow *b = DMTVTurnBlack(DMTVTurnScreen()) ?: black.windowScene ? black : nil; b.hidden = NO; b.alpha = 1;
     [UIView animateWithDuration:MSBD_TV_TURN_BLACK animations:^{ b.alpha = 0; } completion:^(BOOL f) { if (!gDMTurnGoing) b.hidden = YES; }];
-    if (then && gDMTurnTry && DMTVTurnController(NULL) && !DMTVTurnTaken()) DMTVTurnUnsaid(@"the display did not take it"); else if (then) then();   // (no question about a picture that did not turn)
+    if (then && gDMTurnTry && (!DMTVTurnController(NULL) || !DMTVTurnTaken())) DMTVTurnUnsaid(@"the display did not take it"); else if (then) then();   // (no question about a picture that did not turn, nor for a display unplugged meanwhile, 691)
     DMTVTurnFollow(@"after the change");   // (a setting that changed meanwhile)
 }
 // The display to the turn the table has for it: black, turned, laid out, back. `then` once the picture is there again.
 static void DMTVTurnGo(NSString *why, void (^then)(void)) {
-    if (!DMTVTurnController(NULL) || !DMTVTurnHooks()) { DMTVTurnTable(); if (then) then(); return; }
+    if (!DMTVTurnController(NULL) || !DMTVTurnHooks()) { DMTVTurnTable(); if (then && gDMTurnTry) DMTVTurnUnsaid(@"no display to turn"); else if (then) then(); return; }   // (no question about a display that is gone, 705)
     if (gDMTurnGoing) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMTVTurnGo(why, then); }); return; }
     if (!then && DMTVTurnTaken()) return;   // (it stands so already)
     gDMTurnGoing = YES;
@@ -370,6 +370,7 @@ static void DMTVTurnAsk(void) {
     __block __weak UILabel *line = nil;
     NSString *(^left)(void) = ^{ return [NSString stringWithFormat:@"It goes back in %d seconds.", MAX(0, (int)ceil(MSBD_TV_TURN_SECONDS - (CACurrentMediaTime() - gDMTurnTryAt)))]; };
     void (^show)(void) = ^{
+        if (!DMKeepCardMayShow()) return;   // (locked while the picture was turning: the question comes with the unlock, below)
         UILabel *l = nil; UIControl *o = DMKeepCard(@"Keep this rotation?", &l, ^(BOOL keep) { DMTVTurnEnd(keep, @"the answer"); });
         if (o) { gDMTurnQuestion = o; line = l; l.text = left(); }
     };
@@ -384,8 +385,9 @@ static void DMTVTurnAsk(void) {
         if (MSBDTVTurnNow(-1, 1, 0, CACurrentMediaTime() - gDMTurnTryAt, there) < 0) {
             DMTVTurnUnsaid(there ? @"no answer" : @"the display is gone"); return;
         }
-        if (!gDMTurnQuestion.superview && !gOverlay) show();   // (another menu or dialog had taken its place)
+        if (!gDMTurnQuestion.superview && !gOverlay && DMKeepCardMayShow()) show();   // (another menu or dialog had taken its place, or the screen went off)
     }];
+    if (gDMTurnAsked) MSBDCoreGateTimer(gDMTurnTimer);   // (asked by itself: it waits for the unlock, and with the screen off without a look, 677: it looked twice a second all night)
 }
 // A turn chosen in Settings, for the display that is connected. While the display is dark for the change before, the choice waits: that change asks
 // its question about its own turn. Of several made meanwhile the last one counts.

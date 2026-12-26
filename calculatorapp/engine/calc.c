@@ -819,16 +819,27 @@ void calc_tape_entry(const calc *c, int i, char *e, int esz, char *r, int rsz) {
     scpy(e, t->e, esz); scpy(r, t->r, rsz);
 }
 void calc_tape_clear(calc *c) { c->ntape = 0; c->tape0 = 0; }
+// A number that comes from elsewhere (the tape, the clipboard). RPN: as one that is typed, it lifts the stack where the next number would, and the number
+// after it lifts it in turn (657: it wrote over X, or the next digit wrote over it).
+static void take_value(calc *c, cval v) {
+    if (c->error) clear_all(c);
+    if (c->rpn) {
+        if (c->lift && c->has_cur) rpn_push(c, rpn_x(c));
+        set_cur(c, mkitem(c, v));
+        c->lift = 1; c->just_eq = 0; c->show_last = 0; c->rep_ok = 0;
+        return;
+    }
+    if (c->just_eq) { c->nv = c->nops = 0; }
+    set_cur(c, mkitem(c, v));
+    c->just_eq = 0; c->show_last = 0; c->rep_ok = 0;
+}
 void calc_tape_recall(calc *c, int i) {
     if (i < 0 || i >= c->ntape) return;
     const tapeent *t = &c->tape[(c->tape0 + i) % NTAPE];
     cval v = t->v;
     if (t->mode == CM_PROG && !isprog(c)) v.d = cd_u64(v.u);
     if (t->mode != CM_PROG && isprog(c)) v.u = cd_to_u64_wrap(&v.d);
-    if (c->error) clear_all(c);
-    if (c->just_eq) { c->nv = c->nops = 0; }
-    set_cur(c, mkitem(c, v));
-    c->just_eq = 0; c->show_last = 0; c->rep_ok = 0;
+    take_value(c, v);
 }
 
 void calc_copy(const calc *c, char *out, int outsz) {
@@ -853,15 +864,42 @@ void calc_copy(const calc *c, char *out, int outsz) {
     cd_format(&x.v.d, 16, 40, "", c->dec, out, outsz);
 }
 
+// The sign that groups digits here ("." or ","), met in a pasted number: 1 it groups, 0 it is the decimal sign of whoever wrote it, -1 so it is, and the decimal
+// sign of here groups there ("1.234,56" in an English one). Asked of the whole text (683): more than one groups, in twos as well (1,00,000); a single one groups
+// with one to three digits before it, not a zero alone, and exactly three after it. (657: "3.14" became 314 where the point groups.)
+static int sign_groups(const char *text, char group, char dec) {
+    const char *g = strrchr(text, group), *first = strchr(text, group), *d = dec ? strrchr(text, dec) : NULL;
+    if (!g || (d && d > g)) return 1;
+    if (d) return g == first ? -1 : 1;
+    if (g != first) return 1;
+    int before = 0, after = 0;
+    while (g - before > text && g[-before - 1] >= '0' && g[-before - 1] <= '9') before++;
+    while (g[after + 1] >= '0' && g[after + 1] <= '9') after++;
+    return after == 3 && before >= 1 && before <= 3 && !(before == 1 && g[-1] == '0') && g[4] != 'e' && g[4] != 'E';
+}
 int calc_paste(calc *c, const char *text) {
-    char t[160]; int o = 0;
+    char t[160], whole[512]; int o = 0;
+    scpy(whole, text, sizeof whole);   // (a full stop or a comma at the very end is the sentence's, not the number's: "12,34." became 1234 where the point groups)
+    for (size_t n = strlen(whole); n > 0 && strchr(" \t\r\n.,", whole[n - 1]); n--) whole[n - 1] = 0;
+    text = whole;
+    const char *group = c->group, *dec = c->dec;
+    int point = 0;   // (the grouping sign of here is the text's decimal sign)
+    if (!isprog(c) && (!strcmp(group, ".") || !strcmp(group, ","))) {
+        int g = sign_groups(text, group[0], !strcmp(dec, ".") || !strcmp(dec, ",") ? dec[0] : 0);
+        if (g < 0) { group = c->dec; dec = c->group; }
+        point = g == 0;
+    }
     for (const char *p = text; *p && o < (int)sizeof t - 2; ) {
         if (!strncmp(p, "\xE2\x88\x92", 3)) { t[o++] = '-'; p += 3; continue; }                 // U+2212 minus
         if (!strncmp(p, "\xE2\x80\xAF", 3) || !strncmp(p, "\xE2\x80\x89", 3)) { p += 3; continue; }   // thin spaces
         if (!strncmp(p, "\xC2\xA0", 2)) { p += 2; continue; }
         if (*p == ' ' || *p == '\'' || *p == '\n' || *p == '\t' || *p == '\r' || *p == '_') { p++; continue; }
-        if (c->group[0] && !strncmp(p, c->group, strlen(c->group)) && !isprog(c)) { p += strlen(c->group); continue; }
-        if (c->dec[0] && strcmp(c->dec, ".") && !strncmp(p, c->dec, strlen(c->dec))) { t[o++] = '.'; p += strlen(c->dec); continue; }
+        if (group[0] && !strncmp(p, group, strlen(group)) && !isprog(c)) {
+            if (point) t[o++] = '.';
+            p += strlen(group);
+            continue;
+        }
+        if (dec[0] && strcmp(dec, ".") && !strncmp(p, dec, strlen(dec))) { t[o++] = '.'; p += strlen(dec); continue; }
         t[o++] = *p++;
     }
     t[o] = 0;
@@ -876,10 +914,7 @@ int calc_paste(calc *c, const char *text) {
         for (char *p = s; *p; p++) if (*p >= 'a' && *p <= 'f') *p = (char)(*p - 32);
         if (strlen(s) > 64 || !parse_entry(c, s, &v) || !prog_fits(c, s)) return 0;
     } else if (!cd_parse(t, &v.d) || cd_isnan(&v.d)) return 0;
-    if (c->error) clear_all(c);
-    if (c->just_eq) { c->nv = c->nops = 0; }
-    set_cur(c, mkitem(c, v));
-    c->just_eq = 0; c->show_last = 0; c->rep_ok = 0;
+    take_value(c, v);
     return 1;
 }
 
@@ -901,6 +936,7 @@ int calc_save(const calc *c, char *out, int outsz) {
     out[0] = 0;
     snprintf(b, sizeof b, "v1\nmode\t%d\nbase\t%d\nrad\t%d\n", c->mode, c->base, c->rad); scat(out, b, outsz);
     if (c->rpn) scat(out, "rpn\t1\n", outsz);   // (1.8.9.9; an older build skips the line)
+    if (c->rpn) for (int i = 0; i < c->nv; i++) { char m[96]; vstr(c, c->vals[i].v, 0, m, sizeof m); snprintf(b, sizeof b, "stack\t%s\n", m); scat(out, b, outsz); }   // (657: the stack under X was gone when iPadOS had ended the app)
     if (c->memset) { char m[96]; vstr(c, c->mem, 0, m, sizeof m); snprintf(b, sizeof b, "mem\t%s\n", m); scat(out, b, outsz); }
     if (!c->error) { char m[96]; vstr(c, shown_item(c).v, isprog(c), m, sizeof m); snprintf(b, sizeof b, "cur\t%s\n", m); scat(out, b, outsz); }
     for (int i = 0; i < c->ntape; i++) {
@@ -920,7 +956,8 @@ int calc_restore(calc *c, const char *in) {
     char line[CT + 200];
     const char *p = in + 3;
     char curs[96] = "";
-    int rpn = 0;
+    int rpn = 0, ns = 0;
+    cval stack[sizeof c->vals / sizeof c->vals[0]];
     while (*p) {
         const char *nl = strchr(p, '\n');
         int len = nl ? (int)(nl - p) : (int)strlen(p);
@@ -934,6 +971,7 @@ int calc_restore(calc *c, const char *in) {
         else if (!strcmp(f[0], "base")) { int b = atoi(f[1]); if (b == 2 || b == 8 || b == 10 || b == 16) c->base = b; }
         else if (!strcmp(f[0], "rad")) c->rad = atoi(f[1]) ? 1 : 0;
         else if (!strcmp(f[0], "rpn")) rpn = atoi(f[1]) ? 1 : 0;
+        else if (!strcmp(f[0], "stack")) { cval v; if (ns < (int)(sizeof stack / sizeof stack[0]) && vparse(f[1], 0, &v)) stack[ns++] = v; }
         else if (!strcmp(f[0], "mem")) { cval v; if (vparse(f[1], 0, &v)) { c->mem = v; c->memset = 1; } }
         else if (!strcmp(f[0], "cur")) scpy(curs, f[1], sizeof curs);
         else if (!strcmp(f[0], "tape") && nf == 5 && c->ntape < NTAPE) {
@@ -945,6 +983,6 @@ int calc_restore(calc *c, const char *in) {
         }
     }
     if (curs[0]) { cval v; if (vparse(curs, isprog(c), &v)) { set_cur(c, mkitem(c, v)); c->just_eq = 1; } }
-    if (rpn && !isprog(c)) { c->rpn = 1; c->just_eq = 0; c->lift = 1; if (!c->has_cur) set_cur(c, mkitem(c, zero_v())); }
+    if (rpn && !isprog(c)) { c->rpn = 1; c->just_eq = 0; c->lift = 1; if (!c->has_cur) set_cur(c, mkitem(c, zero_v())); for (int i = 0; i < ns; i++) rpn_push(c, mkitem(c, stack[i])); }
     return 1;
 }

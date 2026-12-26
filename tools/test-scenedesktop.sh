@@ -18,12 +18,19 @@ fn() { awk -v p="$2" 'index($0, p) == 1 && !/;[ \t]*(\/\/.*)?$/ || (index($0, p)
 # the marks of the keys our desktop took, with the shipped SDKeys and SDKeyEvent
 keysrun() {   # <dir> <SceneDesktop.h>
   mkdir -p "$1/tools"; ln -s "$PWD/../common" "$1/common"; cp test-scenedeskkeys.m "$1/tools/"
-  { fn "$2" 'static void SDKeys('; fn "$2" '__attribute__((noinline)) static BOOL SDKeyEvent('; } > "$1/tools/scenedeskkeys.inc"
+  { fn "$2" 'static void SDKeys('; fn "$2" 'static BOOL SDPanelTakesKeys('; fn "$2" '__attribute__((noinline)) static BOOL SDKeyEvent('; fn "$2" '__attribute__((noinline)) static BOOL SDEscapes('; fn "$2" 'static void h_SDHandleKey('; } > "$1/tools/scenedeskkeys.inc"
   "${CC[@]}" -fobjc-arc -framework Foundation -o "$1/t" "$1/tools/test-scenedeskkeys.m" && "$1/t"
 }
 keysrun "$W/keys" ../statusbar/SceneDesktop.h || { echo "FAIL  the marks of the keys"; fails=$((fails+1)); }
 perl -pe 's/^        gSDKeysOurs = \(MSBDSceneDeskKeysGiven\)\{ \{ 0 \} \};\n//' ../statusbar/SceneDesktop.h > "$W/marks.h"
 if cmp -s ../statusbar/SceneDesktop.h "$W/marks.h" || ! keysrun "$W/marks" "$W/marks.h" 2>&1 | grep -q '^test-scenedeskkeys: .* [1-9][0-9]* failed$'; then echo "FAIL  made to fail: mark-left-behind is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: mark-left-behind"; fi
+perl -pe 's/ \|\| SDPanelTakesKeys\(\) \|\| gOverlay/ || gOverlay/' ../statusbar/SceneDesktop.h > "$W/front.h"
+if cmp -s ../statusbar/SceneDesktop.h "$W/front.h" || ! keysrun "$W/front" "$W/front.h" 2>&1 | grep -q '^test-scenedeskkeys: .* [1-9][0-9]* failed$'; then echo "FAIL  made to fail: the window behind takes Esc is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: the window behind takes Esc"; fi
+for m in 'escape-left-to-iPadOS:s/ \|\| SDEscapes\(event\)\)\);/));/' 'escape-only-with-the-desktop-in-use:s/ else if \(SDEscapes\(event\)\) return;/ else if (0 && SDEscapes(event)) return;/' 'escape-down-only:s/^    if \(SDEventUp\(event\)\) return was;\n/    (void)was; if (SDEventUp(event)) return NO;\n/' 'escape-kept-from-the-app:s/^    return held;$/    return YES;/'; do   # (752)
+  perl -pe "${m#*:}" ../statusbar/SceneDesktop.h > "$W/esc.h"
+  if cmp -s ../statusbar/SceneDesktop.h "$W/esc.h" || ! keysrun "$W/${m%%:*}" "$W/esc.h" 2>&1 | grep -q '^test-scenedeskkeys: .* [1-9][0-9]* failed$'; then echo "FAIL  made to fail: ${m%%:*} is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: ${m%%:*}"; fi
+done
+if [ "$(grep -c 'kSceneDesk || SDPanelTakesKeys() || gOverlay || gSDCovered' ../statusbar/SceneDesktop.h)" = 2 ]; then echo "PASS  a key that comes as a press asks the same"; else echo "FAIL  a key that comes as a press asks the same"; fails=$((fails+1)); fi
 # a note there used by VoiceOver, with the shipped code from the note's view to the display's next look
 noterun() {   # <dir> <SceneDesktop.h> <MSBDDesktopDisplay.h>
   mkdir -p "$1/tools"; ln -s "$PWD/../common" "$1/common"; cp test-scenedesknote.m "$1/tools/"
@@ -84,7 +91,7 @@ sites() {   # $1: a copy of the files
   B=$(fn "$L" '__attribute__((unused)) static id MSBDFocusLockOnDisplay('); before 'if (!MSBDFocusLocksByDisplay()) return MSBDFocusLock(ipad, why, how);' 'MSBDFocusLock(display, why, how)' && has "MSBDFocusLock(ipad, [why stringByAppendingString:" && has '@[there, here]' \
     && B=$(fn "$L" '__attribute__((unused)) static void MSBDFocusUnlock(') && has 'for (id l in (NSArray *)lock) MSBDFocusUnlock(l);'; site "16 and 17: a lock on that display's scene and one on the iPad's, with reasons of their own, both given back; 18: the iPad's scene" $?
   B=$(fn "$S" '__attribute__((noinline)) static BOOL SDTypes('); before 'if (SDEventUp(event)) { BOOL was' 'if (!gSDLock ||' && before 'if (!MSBDSceneDeskKeyTypes(&k)) return NO;' 'MSBDSceneDeskKeyGive(&gSDKeysGiven, code, 1);' && has 'gOverlay' && has 'SDLocked()' && before 'if (!MSBDSceneDeskKeyTypes(&k)) return NO;' 'k.uikit = gOverlay ? kMSBDSDUIKitAll : SDUIKitTypes(field);' && has 'field.markedTextRange != nil' \
-    && B=$(fn "$S" 'static int SDUIKitTypes(') && has 'if (!gSDLockByDisplay || !w) return kMSBDSDUIKitNo;' && has 'return SDKeyWindowIs(w) ? kMSBDSDUIKitAll : SDKeyboardDelegate() == field ? kMSBDSDUIKitText : kMSBDSDUIKitNo;' && B=$(fn "$S" 'static void h_SDHandleKey(') && has 'ours = nowhere || (!typed && SDKeyEvent(event));'; site "iPadOS types only where the field's window is UIKit's key window or its keyboard has that field, and a key is typed by one of the two, never by both" $?
+    && B=$(fn "$S" 'static int SDUIKitTypes(') && has 'if (!gSDLockByDisplay || !w) return kMSBDSDUIKitNo;' && has 'return SDKeyWindowIs(w) ? kMSBDSDUIKitAll : SDKeyboardDelegate() == field ? kMSBDSDUIKitText : kMSBDSDUIKitNo;' && B=$(fn "$S" 'static void h_SDHandleKey(') && has 'ours = nowhere || (!typed && (SDKeyEvent(event) || SDEscapes(event)));'; site "iPadOS types only where the field's window is UIKit's key window or its keyboard has that field, and a key is typed by one of the two, never by both" $?
   B=$(fn "$I" '- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {'); before 'if (!MSBDSceneDeskPressTyped(p)) continue;' '[gDesktop dm_hasKeys]' && before 'if (!MSBDSceneDeskPressTyped(p)) continue;' 'DMNativeHandlePress(p)'; site "a key typed there is no key for the iPad's desktop or windows" $?
   B=$(fn "$D" '- (void)dm_endRename:(BOOL)commit {'); has '[left isEqualToString:_ddExt' && ! has '_ddStem.length' && B=$(fn "$D" '- (BOOL)dd_key:') && before '_ddStem = [now substringToIndex:' 'if (all) {'; site "a name iPadOS typed there is the name that is kept, and an empty one never" $?
   B=$(fn "$S" 'static void h_SDHandleKey('); before 'gSDKeyEvents = YES;' 'SDKeyEvent(event)' && B=$(fn "$S" 'MSBD_INTERNAL BOOL MSBDSceneDeskPressKey(') && has '|| gSDKeyEvents ||' && ! grep -qF '|| o_SDHandleKey ||' "$S"; site "a key that comes as a press is taken too, and none twice" $?
@@ -155,7 +162,7 @@ mut typing-asked-on-its-own-scene MSBDDesktopDisplay.h 's/MSBDDeskKeyLocks\(\) \
 mut one-reason-for-two-scenes FocusLock.h 's/\[why stringByAppendingString:[^\]]*\]/why/'
 mut one-lock-kept FocusLock.h 's/for \(id l in \(NSArray \*\)lock\) MSBDFocusUnlock\(l\);/MSBDFocusUnlock([lock firstObject]);/'
 mut typed-into-another-window SceneDesktop.h 's/SDKeyboardDelegate\(\) == field \? kMSBDSDUIKitText : kMSBDSDUIKitNo/kMSBDSDUIKitText/'
-mut typed-twice SceneDesktop.h 's/\(!typed && SDKeyEvent/(SDKeyEvent/'
+mut typed-twice SceneDesktop.h 's/\(!typed && \(SDKeyEvent/((SDKeyEvent/'
 mut key-never-let-go SceneDesktop.h 's/    if \(SDEventUp\(event\)\) \{ BOOL was[^\n]*\n//'
 mut typed-key-acts-on-the-ipad MSBDInputRouter.x 's/        if \(!MSBDSceneDeskPressTyped\(p\)\) continue;/        continue;/'
 mut typing-kept-by-command-tab SceneDesktop.h 's/    if \(!take && MSBDDisplayDesktopTyping\(\)\)[^\n]*\n//'

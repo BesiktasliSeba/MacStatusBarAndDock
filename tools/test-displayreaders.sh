@@ -68,7 +68,7 @@ c_dock_hover() {   # <Dock.x>: the magnification under the pointer is its Dock's
     && fn 'static void DMDockHoverTake(UIView *platter) {' "$1" | grep -qF 'gHoverMagOn = DMDockMagOn(s); gHoverMag = DMDockMagOf(s); gHoverTaken = platter;' \
     && fn 'static void DMDockHoverTake(UIView *platter) {' "$1" | grep -qF 'UIScreen *s = platter.window ? DMDockScreenOf(platter.window) : nil;' \
     && grep -qF 'if (!gHovering || gHoverTaken != self) DMDockHoverTake(self);' "$1" && fn 'static void DMPrefsChanged(' "$1" | grep -qF 'if (gHoverTaken) DMDockHoverTake(gHoverTaken);' \
-    && grep -qF 'BOOL want = gHoverMagOn && gHovering;' "$1" && fn 'static void DMDockHoverTouchBegan(void) {' "$1" | grep -qF 'if (gHovering && gHoverMagOn && gLinkPlatter) {' \
+    && grep -qF 'BOOL want = gHoverMagOn && gHovering;' "$1" && fn 'static void DMDockHoverTouchBegan(BOOL click) {' "$1" | grep -qF 'if (gHovering && gHoverMagOn && gLinkPlatter) {' \
     && fn 'static BOOL DMDockHoverHold(UIView *platter, UIGestureRecognizer *g) {' "$1" | grep -qF 'gHovering && gHoverMagOn,' \
     && ! awk '/^- \(void\)dm_tick:/,/^}/' "$1" | grep -qE '\b(gEnabled|gMagnification)\b'
 }

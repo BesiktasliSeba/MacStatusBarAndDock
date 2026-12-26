@@ -373,7 +373,7 @@ static void GEUpdateMapping(void) {
 // when it reaches SBIconController without having done so and a menu is
 // showing, ask SpringBoard's icon manager to dismiss it ourselves.
 // ---------------------------------------------------------------------------
-static __thread BOOL gSawContextMenuView = NO;
+static NSTimeInterval gSawContextMenuAt = -1.0;
 
 static id iconManagerOf(id iconController) {
 	@try { return [iconController valueForKey:@"iconManager"]; }
@@ -395,9 +395,10 @@ static id iconManagerOf(id iconController) {
 		}
 		if (escape) {
 			const char *cls = class_getName(object_getClass(self));
-			if (strstr(cls, "_UIContextMenu")) gSawContextMenuView = YES;
+			// (for this press alone, by its time: a Home Screen icon's menu keeps the press, the mark stayed, and the next menu, a Dock icon's, needed Esc twice, 657)
+			if (strstr(cls, "_UIContextMenu")) gSawContextMenuAt = event.timestamp;
 
-			if (strcmp(cls, "SBIconController") == 0 && !gSawContextMenuView) {
+			if (strcmp(cls, "SBIconController") == 0 && gSawContextMenuAt != event.timestamp) {
 				id mgr = iconManagerOf(self);
 				SEL showing = NSSelectorFromString(@"isShowingIconContextMenu");
 				SEL dismiss = NSSelectorFromString(@"dismissIconContextMenu");
@@ -406,7 +407,6 @@ static id iconManagerOf(id iconController) {
 					((void (*)(id, SEL))objc_msgSend)(mgr, dismiss);
 				}
 			}
-			if (strcmp(cls, "SBWindowScene") == 0) gSawContextMenuView = NO;  // end of the chain
 		}
 	}
 	%orig;

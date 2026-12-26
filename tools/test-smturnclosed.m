@@ -169,6 +169,9 @@ static NSDictionary<NSString *, NSValue *> *DMSMOpenWindowFrames(void) {
     for (NSString *it in gStage.items) out[DMSMItemKey(it)] = [NSValue valueWithCGRect:TWhole(gStage.items[it], scr)];
     return out;
 }
+static int gSMIPadDesktopScope;   // (one display here: the stage worked on is the iPad's; with a TV: test-smturnbehind)
+static BOOL DMSMTurnElsewhere(void) { return NO; }
+static NSDictionary<NSString *, NSValue *> *DMSMTurnFramesNow(void) { return DMSMOpenWindowFrames(); }
 // SpringBoard's list of stages: the one on screen while it holds a window (the desktop's last window closed: the Home Screen, no stage of it), the
 // hidden ones; no list; or one stage that can't be read
 static NSArray *DMSMRecentStages(void) {

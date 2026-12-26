@@ -69,8 +69,19 @@ static BOOL FQMethodHasBareTypes(Class c, SEL s, const char *want) {
     bare[j] = '\0';
     return strcmp(bare, want) == 0;
 }
+// The app's process now, 0: none.
+static int FQPid(NSString *bundleID) {
+    Class c = objc_getClass("SBApplicationController"); SEL app = NSSelectorFromString(@"applicationWithBundleIdentifier:"), state = NSSelectorFromString(@"processState"), pid = NSSelectorFromString(@"pid");
+    id ctl = [(id)c respondsToSelector:@selector(sharedInstance)] ? ((id (*)(id, SEL))objc_msgSend)((id)c, @selector(sharedInstance)) : nil;
+    id a = [ctl respondsToSelector:app] ? ((id (*)(id, SEL, id))objc_msgSend)(ctl, app, bundleID) : nil;
+    id s = [a respondsToSelector:state] ? ((id (*)(id, SEL))objc_msgSend)(a, state) : nil;
+    return [s respondsToSelector:pid] ? ((int (*)(id, SEL))objc_msgSend)(s, pid) : 0;
+}
 static void removeFromAppSwitcher(NSString *bundleID) {
+    int was = FQPid(bundleID);
     void (^remove)(void) = ^{
+        int now = FQPid(bundleID);
+        if (now > 0 && now != was) return;   // (opened again meanwhile: its card is the new one's, 679 -- taken away, it ended the app a second time)
         // iOS 15: SBMainSwitcherViewController. iOS 16+ has SBMainSwitcherControllerCoordinator; both implement -recentAppLayouts and -deleteAppLayoutForDisplayItem:.
         id switcher = [%c(SBMainSwitcherViewController) sharedInstance];
         if (!switcher) {
@@ -91,11 +102,15 @@ static void removeFromAppSwitcher(NSString *bundleID) {
             for (id al in ([layouts isKindOfClass:[NSArray class]] ? layouts : @[])) {
                 NSArray *all = [al respondsToSelector:allSel] ? ((id (*)(id, SEL))objc_msgSend)(al, allSel) : nil;
                 if (![all isKindOfClass:[NSArray class]]) continue;
+                // (a card with another app in it stays, as in MSBDForceQuitApp: taken away by one app it goes whole, and Split View's other half or
+                //  every app of a stage ended with this one, 679)
+                int others = 0;
+                for (id it in all) { id ib = [it respondsToSelector:bidSel] ? ((id (*)(id, SEL))objc_msgSend)(it, bidSel) : nil; if (![ib isKindOfClass:[NSString class]] || ![ib isEqualToString:bundleID]) others++; }
                 for (id it in all) {
                     NSString *ib = [it respondsToSelector:bidSel] ? ((id (*)(id, SEL))objc_msgSend)(it, bidSel) : nil;
                     if ([ib isKindOfClass:[NSString class]] && [ib isEqualToString:bundleID]) {
-                        [itemsToDelete addObject:it];
-                        if (all.count > 1) sharedCount++; else soloCount++;
+                        if (MSBDQuitTakesFromCard(others)) [itemsToDelete addObject:it];
+                        if (others) sharedCount++; else soloCount++;
                     }
                 }
             }
@@ -115,11 +130,12 @@ static void removeFromAppSwitcher(NSString *bundleID) {
 
 // The Force Quit row was tapped: the one force quit, MacStatusBarCore's MSBDForceQuitApp -- the app's window closed by its window engine first
 // (with the Stage Manager engine only that window leaves its stage), then the kill and the card. Killing here and deleting every layout that holds
-// the app took the whole Stage Manager desktop with it, 1.3.5 logic test H1. Without MacStatusBarCore loaded: the plain kill.
+// the app took the whole Stage Manager desktop with it, 1.3.5 logic test H1. Without MacStatusBarCore running: the plain kill.
 static void FQForceQuit(NSString *bundleID) {
-    static void (*forceQuit)(NSString *) = NULL;
+    static void (*forceQuit)(NSString *) = NULL; static BOOL (*ready)(void) = NULL;
     if (!forceQuit) forceQuit = (void (*)(NSString *))dlsym(RTLD_DEFAULT, "MSBDForceQuitApp");
-    if (forceQuit) { forceQuit(bundleID); return; }
+    if (!ready) ready = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDForceQuitReady");
+    if (forceQuit && ready && ready()) { forceQuit(bundleID); return; }   // (loaded, but switched off or with the stock status bar: nothing of it runs that would hold an app opened again)
     // (as the App Switcher's swipe-up: its card deleted -- SpringBoard's own kill -- and the same "User Initiated Quit" request, reason 1, so iOS
     //  takes the app as quit by the user and does not launch it in the background again; reason 5 was a plain "Force Quit", see MSBDForceQuitApp)
     removeFromAppSwitcher(bundleID);

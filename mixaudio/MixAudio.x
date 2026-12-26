@@ -26,6 +26,7 @@
 #import <objc/message.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <pthread.h>
+#include <execinfo.h>
 #include "../common/MixAudioScale.h"   // (the level on an app's own output unit: the format the samples are in, the shape check, the scaling)
 #include "../common/MixAudioElleKitGuard.h"   // (clamps ElleKit 1.2's 8x [UInt8] _memcpy over-read before %hookf hits a PGM guard page)
 #if __has_include(<substrate.h>)
@@ -37,6 +38,30 @@ extern void MSHookFunction(void *symbol, void *replace, void **result);
 #if __has_feature(ptrauth_calls)
 #import <ptrauth.h>
 #endif
+
+// Who called, past other tweaks. One that hooks the same function after ours stands between: its address was taken for the app's, so AVPlayer's own reading
+// got the app's level back and undid ours, and a queue of Apple's was lowered twice (703). Only then the frames are walked. (arm64e: a return address
+// carries a signature, and dladdr knows none that does; MACallerIsApp had never taken it off, 657.)
+static const void *MAPlainAddress(const void *a) {
+#if __has_feature(ptrauth_calls)
+    return ptrauth_strip(a, ptrauth_key_return_address);
+#else
+    return a;
+#endif
+}
+static BOOL MAIsTweakImage(const char *path) { return path && (strstr(path, "/TweakInject/") || strstr(path, "/DynamicLibraries/")); }   // (never by the jailbreak's folder alone: its own apps lie there too)
+static const void *MACallerPastTweaks(const void *ret) {
+    ret = MAPlainAddress(ret);
+    Dl_info info;
+    if (!ret || !dladdr(ret, &info) || !MAIsTweakImage(info.dli_fname)) return ret;
+    void *frames[32]; int n = backtrace(frames, 32); BOOL from = NO;
+    for (int i = 0; i < n; i++) {
+        const void *a = MAPlainAddress(frames[i]);
+        if (a == ret) from = YES;
+        else if (from && a && dladdr(a, &info) && !MAIsTweakImage(info.dli_fname)) return a;
+    }
+    return ret;
+}
 
 static const char *kDisabledState = "com.besiktasliseba.mixaudio.disabled";
 
@@ -473,10 +498,7 @@ static void MATrackStartedPlayer(id player) {
     NSNumber *req = objc_getAssociatedObject(self, kMARequestedVolumeKey);
     if (!req) return %orig;
     Dl_info info;
-    void *caller = __builtin_return_address(0);
-#if __has_feature(ptrauth_calls)
-    caller = ptrauth_strip(caller, ptrauth_key_return_address);   // (arm64e: the return address carries a signature)
-#endif
+    const void *caller = MACallerPastTweaks(__builtin_return_address(0));
     if (dladdr(caller, &info) && info.dli_fname && strncmp(info.dli_fname, "/System/", 8) != 0 && strncmp(info.dli_fname, "/usr/lib/", 9) != 0) return req.floatValue;
     return %orig;
 }
@@ -498,19 +520,45 @@ static void MATrackStartedPlayer(id player) {
 }
 %end
 
+// (657: a player whose volume the app never sets, that starts at a time, or that fades, was in no list: the slider and Mute did not reach it. depth: one of
+//  these can be the other's own way inside Apple's code; the level is laid on once)
+static __thread int gMAPlayerVolumeDepth;
 %hook AVAudioPlayer
 - (BOOL)play {
     if (!self.playing) MARefreshMixBeforeActivation([AVAudioSession sharedInstance]);   // (as AVPlayer -setRate: above)
+    MATrackStartedPlayer(self);
     return %orig;
 }
+- (BOOL)playAtTime:(NSTimeInterval)time {
+    if (!self.playing) MARefreshMixBeforeActivation([AVAudioSession sharedInstance]);
+    MATrackStartedPlayer(self);
+    return %orig;
+}
+- (void)setVolume:(float)volume fadeDuration:(NSTimeInterval)duration {
+    if (gMAPlayerVolumeDepth) {
+        %orig;
+        return;
+    }
+    objc_setAssociatedObject(self, kMARequestedVolumeKey, @(volume), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MATrackPlayer(self);
+    gMAPlayerVolumeDepth++;
+    %orig(volume * MAOwnVolumeMultiplier(), duration);
+    gMAPlayerVolumeDepth--;
+}
 - (void)setVolume:(float)volume {
+    if (gMAPlayerVolumeDepth) {
+        %orig;
+        return;
+    }
     objc_setAssociatedObject(self, kMARequestedVolumeKey, @(volume), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     MATrackPlayer(self);
     float mult = MAOwnVolumeMultiplier();
 #if DEBUG
     MATraceLog([NSString stringWithFormat:@"[%@] AVAudioPlayer setVolume: requested=%.3f mult=%.3f -> real=%.3f", [NSBundle mainBundle].bundleIdentifier, volume, mult, volume * mult]);
 #endif
+    gMAPlayerVolumeDepth++;
     %orig(volume * mult);
+    gMAPlayerVolumeDepth--;
 }
 - (float)volume {
     NSNumber *req = objc_getAssociatedObject(self, kMARequestedVolumeKey);
@@ -733,7 +781,12 @@ static void MAInstallQueueRest(void);
 }
 %hookf(OSStatus, AudioUnitSetProperty, AudioUnit unit, AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement elem, const void *data, UInt32 size) {
     OSStatus r = %orig;
-    if (prop == kAudioUnitProperty_StreamFormat) { MAUnitState *st = MAStateFor(unit); if (st) MSBDMixScaleForget(&st->scale); }   // re-read on the next render
+    if (prop == kAudioUnitProperty_StreamFormat) {   // re-read on the next render (under the list's lock: another thread may be taking the unit out of it, 657)
+        pthread_mutex_lock(&gMAUnitsLock);
+        MAUnitState *st = MAStateFor(unit);
+        if (st) MSBDMixScaleForget(&st->scale);
+        pthread_mutex_unlock(&gMAUnitsLock);
+    }
     return r;
 }
 %end
@@ -749,6 +802,7 @@ typedef struct { AudioQueueRef queue; float requested; } MAQueueState;
 static MAQueueState gMAQueues[MA_MAX_QUEUES];
 static pthread_mutex_t gMAQueuesLock = PTHREAD_MUTEX_INITIALIZER;
 static BOOL MACallerIsApp(const void *ret) {   // the caller's image is inside the app, not the system
+    ret = MACallerPastTweaks(ret);
     Dl_info info;
     if (!ret || !dladdr(ret, &info) || !info.dli_fname) return NO;
     return strncmp(info.dli_fname, "/System/", 8) != 0 && strncmp(info.dli_fname, "/usr/lib/", 9) != 0;

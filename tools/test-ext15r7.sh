@@ -109,7 +109,7 @@ sites() {   # $1 Ext15Desktop.m, $2 not used here, $3 quiet: the number of site 
   before "$B" 'if (XEventIsRightClick(event)) { gShieldHeardAt = CACurrentMediaTime(); if (!gPress.down) XCursorRightClick(); return; }' '[self press:t phase:0];' \
     && ok "right: the press with the right button is sent on, and is no click and no drag" || no "right: the right button is not told apart"
   # -- the press
-  has 'if (!gOnTV || !XTouchIsPointer(t)) return;' && fn "$E" '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -qF 'return !ptr;' && [ "$(grep -c 'phase:[123]\]; }$' "$E")" = 3 ] \
+  has 'if (!gOnTV || !t) return;' && has 'UITouch *t = XPointerTouch(touches);' && fn "$E" '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -qF 'return !ptr;' && [ "$(grep -cE 'phase:[123]\]; }( })?$' "$E")" = 3 ] \
     && ok "press: a pointer's touch is a press from its first moment to its last, the tap is a finger's only" || no "press: the pointer's touches do not all reach the press"
   B=$(fn "$E" '- (void)press:(UITouch *)t phase:(int)phase {')
   has 'gTVCursorPos = gPressCursor; XDragBegin(NO); gTVCursorPos = at;' && ok "press: a drag begins where the button went down" || no "press: a drag begins where it was noticed"

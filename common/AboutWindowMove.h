@@ -54,7 +54,9 @@ static inline int MSBDOwnWindowBackgroundMoves(int inTitleArea, int onControl, i
 
 // A hardware key while a native window is active: Esc goes to one of our menus or questions when one is open (it closes the menu, as on a Mac),
 // never to the window under it -- About This iPad closes on Esc, and SpringBoard's two press hooks (the menus' and the native windows') run in the
-// order they went in, which is not the same on every iPad. Every other key: the window, as before.
-static inline int MSBDOwnWindowTakesKey(int menuOpen, int isEscape) {
-    return !(menuOpen && isEscape);
+// order they went in, which is not the same on every iPad. Space, Return, the arrows stay out of that window too (696: Return began a rename behind the
+// menu); a Command shortcut is still the window's. And none of its keys, while a text field outside it has the typing: the Wi-Fi password, the search
+// in the Downloads stack, a banner's reply (Command-V put the password into an open TextEdit file, Command-Delete Finder's selection into the Trash).
+static inline int MSBDOwnWindowTakesKey(int menuOpen, int isEscape, int withCommand, int typingElsewhere) {
+    return !typingElsewhere && !(menuOpen && (isEscape || !withCommand));
 }

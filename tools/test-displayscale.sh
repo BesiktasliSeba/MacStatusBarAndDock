@@ -49,13 +49,13 @@ check "  ... the set's completion takes no parameters (their shape never read) a
    && fn 'static void DMMoreSpaceReadBack(NSString *display, int want, int was, int tries, DMMoreSpaceThen then) {' $MS && grep -q 'BOOL took = MSBDDispScaleSetTook(info != nil, now, want);' \$W/fn \
    && grep -q 'dispscale_shape' "$SP" && grep -q '_protocol_getMethodTypeEncoding' "$SP""
 check "  ... the start's revert keeps its record until taken (or nothing to take back, or 2 min over), tried again when a display connects" \
-  "fn 'static void DMMoreSpaceStartRevert(NSString *why) {' $MS && grep -q 'if (MSBDDispScaleStartRevertDrop(took, listed, mask, was, old, (long)time(NULL), at)) {' \$W/fn \
+  "fn 'static void DMMoreSpaceStartRevert(NSString *why) {' $MS && grep -q ' : MSBDDispScaleStartRevertDrop(took, listed, mask, was, old, (long)time(NULL), at)) {' \$W/fn \
    && [ \$(grep -c 'DMMoreSpaceDropRecord(display, at)' \$W/fn) = 2 ] && ! grep -q 'DMMoreSpacePending(display, nil)' \$W/fn \
    && fn 'static void DMMoreSpaceInit(void) {' $MS && grep -q 'DMMoreSpaceStartRevert(@\"a display connected\"); DMMoreSpaceRead(@\"a display connected\");' \$W/fn \
    && grep -q 'DMMoreSpaceStartRevert(@\"SpringBoard started\");' \$W/fn && grep -q 'DMMoreSpaceStartRevert(@\"2 min since the change\");' \$W/fn"
 check "  ... the keep-or-revert question closes only its own card, and shows again if another menu took its place" \
   "fn 'static void DMMoreSpaceAsk(NSString *display, int old) {' $MS && grep -q 'if (q && gOverlay == q) DMCloseOverlay();' \$W/fn && [ \$(grep -c 'DMCloseOverlay()' \$W/fn) = 1 ] \
-   && grep -q 'if (!answered && !gDMMoreSpaceQuestion.superview && !gOverlay) {' \$W/fn && grep -q 'gDMMoreSpaceQuestion = o; wc = count;' \$W/fn"
+   && grep -q 'if (!answered && !gDMMoreSpaceQuestion.superview && !gOverlay && DMKeepCardMayShow()) {' \$W/fn && grep -q 'gDMMoreSpaceQuestion = o; wc = count;' \$W/fn"
 check "its own switch (displayScale) and Display Settings' gate the reads, the row and the sets; Settings asks by a request key SpringBoard takes" \
   "fn 'static inline BOOL MSBDDispStoreScaleOn(NSDictionary *all) {' $ST && grep -q 'MSBDDispStoreSwitchOn(all, MSBD_DISP_SCALE_SWITCH_KEY)' \$W/fn && grep -q '#define MSBD_DISP_SCALE_SWITCH_KEY \"displayScale\"' $ST && grep -q 'MSBDDispStoreLayerOn(all)' \$W/fn \
    && grep -q 'static BOOL DMMoreSpaceOn(void) { return MSBDDispStoreScaleOn(MSBDDispStoreAll()); }' $MS && grep -q 'if (!DMMoreSpaceOn()) return;' $MS \

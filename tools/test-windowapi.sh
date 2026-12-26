@@ -30,7 +30,7 @@ exportline() {   # $1 a Makefile: the build's check of the three names in both s
 }
 check "  ... in MacStatusBarCore (MSBDInputRouter.x's translation unit, near its end), and the build fails when one is not exported in either slice" \
   "[ \$(grep -c '^// ==== SECTION: WindowAPI.h ====$' $IR) = 1 ] \
-   && ! awk 'f {print} /^\/\/ ==== END SECTION: CustomShortcuts\.h ====$/ {f=1}' $IR | grep -vE '^([[:space:]]|\$)' | grep -qvE '^(static [A-Za-z_ *]+\\(.*\\) \\{\$|MSBD_INTERNAL [^=;]*\\) \\{|#(if|endif|else)( |\$)|\\}\$|//)' && exportline $M"
+   && ! awk 'f {print} /^\/\/ ==== END SECTION: CustomShortcuts\.h ====$/ {f=1}' $IR | grep -vE '^([[:space:]]|\$)' | grep -qvE '^(static [A-Za-z_ *]+\\(.*\\) \\{(\$| .*\\})|MSBD_INTERNAL [^=;]*\\) \\{|#(if|endif|else)( |\$)|\\}\$|//)' && exportline $M"
 # (87: Wave 1's cross-unit bridges (MSBD_INTERNAL functions, under #if DEBUG where debug only) follow too: functions, no data)
 # (1.8.9.2 put the Command-Q helpers between Custom Shortcuts and the last headers, so the include is no longer in the last 12 lines: still once, under
 #  its own note, and after it only headers and plain static functions -- no hook, constructor or data -- so it is still at the end of the unit)

@@ -38,5 +38,5 @@ mtf "only the iPad's windows, whatever screen the drag is on" 's/return \(w\.scr
 mtf "a drag on the display reaches the iPad's Finder windows, as up to 1.9.5.1" 's/    if \(!DMFDOnIPad\(\)\) return nil;\n//'
 mtf "a drag on the display reaches the iPad's desktop, as up to 1.9.5.1" 's/return DMFDOnIPad\(\) \? DMDesktopFolderAt\(sp, icon\) : nil;/return DMDesktopFolderAt(sp, icon);/'
 mtf "the folder menu of the display's stack opens on the iPad, as up to 1.9.5.1" 's/ \|\| !DMFDOnIPad\(\) \|\| !DMNCSwitchOn\(\)/ || !DMNCSwitchOn()/'
-mtf "the display's drag leaves its screen to the next one" 's/gFD = d; gFDScreen = nil;/gFD = d;/; s/    gFDScreen = screen;\n/    if (screen) gFDScreen = screen;\n/'
+mtf "the display's drag leaves its screen to the next one" 's/gFD = d; gFDScreen = nil;/gFD = d;/; s/    gFDScreen = screen; gFDStack = gFD;\n/    if (screen) gFDScreen = screen; gFDStack = gFD;\n/'
 [ $fails = 0 ] && echo "test-dragscreen.sh: all checks pass" || { echo "test-dragscreen.sh: FAILED"; exit 1; }

@@ -48,7 +48,7 @@ check "  ... Return keeps it, a tap in the text or the typing's end keeps it, Es
   "cls DMNotesState | grep -qF 'textFieldShouldReturn:(UITextField *)tf { if (tf == _nameField) [_desk dm_noteRenameEnd:YES refocus:YES]; return NO; }' \
    && cls DMNotesState | grep -qF 'textFieldDidEndEditing:(UITextField *)tf { if (tf == _nameField) [_desk dm_noteRenameEnd:YES refocus:NO]; }' \
    && fnf '- (void)dm_noteEnd:(NSString *)why {' '$DN' | awk '/if \\(!ed\\) return;/{a=NR} /\\[self dm_noteRenameEnd:YES refocus:NO\\];/{b=NR} /_notes.editor = nil;/{c=NR} END{exit !(a && b == a + 1 && c == b + 1)}' \
-   && fnf '- (BOOL)dm_noteKey:(UIKey *)key {' '$DN' | grep -qF 'if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0) { [self dm_noteRenameEnd:NO refocus:YES]; return YES; }' \
+   && fnf '- (BOOL)dm_noteKey:(UIKey *)key {' '$DN' | grep -qF 'if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape && m == 0 && !MSBDComposing(_notes.nameField)) { [self dm_noteRenameEnd:NO refocus:YES]; return YES; }' \
    && fnf '- (BOOL)dm_noteKey:(UIKey *)key {' '$DN' | awk '/if \\(_notes.nameField\\) \\{/{a=NR} /\\[self dm_noteEnd:@\"Esc\"\\]/{b=NR} END{exit !(a && b > a)}'"
 check "  ... a double click or tap on the bar of the note typed in: a tap on the editor's bar within the double tap time of the one before" \
   "grep -qF '_barTap = [[UITapGestureRecognizer alloc] initWithTarget:target action:@selector(dm_noteBarTap:)];' '$DN' && grep -qF '_barTap.name = @\"dm.note.bartap\";' '$DN' \

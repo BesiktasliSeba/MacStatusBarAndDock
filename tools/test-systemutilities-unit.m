@@ -130,6 +130,7 @@ static int gShowCallCount = 0;
 - (void)zoom {}
 - (UIView *)dm_titleArea { return nil; }   // (174: the base's, a window that draws its own frame names its own)
 - (BOOL)dm_isChrome:(UIView *)v { return v == _titleBar; }
+- (BOOL)dm_comesLast { return NO; }
 @end
 
 @implementation DMNativeWindow (Sheet)
@@ -175,6 +176,7 @@ MSBD_INTERNAL id MSBDSBManager(const char *cls) {
     return nil;
 }
 MSBD_INTERNAL SBApplication *MSBDFrontApp(void) { return nil; }
+MSBD_INTERNAL NSArray<NSString *> *MSBDAudioPlayingBundleIDsGet(void) { return nil; }
 MSBD_INTERNAL UIView *MSBDStageForBundle(NSString *bundleID) { (void)bundleID; return nil; }
 MSBD_INTERNAL void MSBDOpenApp(NSString *bundleID) {
     if (!gOpenedBundles) gOpenedBundles = [NSMutableArray array];
@@ -238,10 +240,13 @@ MSBD_INTERNAL int MSBDCorePidForApp(SBApplication *app) { (void)app; return 0; }
 // (the end of an app the user quit, MSBDForceQuit.x: none here; test-reopenending runs the real ones)
 MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID) { (void)bundleID; return 0; }
 MSBD_INTERNAL BOOL MSBDWin_DMAppIsEnding(NSString *bundleID) { (void)bundleID; return NO; }
+MSBD_INTERNAL int MSBDWindowAppPlacement(NSString *bundle); MSBD_INTERNAL int MSBDWindowAppPlacement(NSString *bundle) { (void)bundle; return 0; }   // (test-autoquitaudio)
+MSBD_INTERNAL UIScreen *MSBDDisp_DMExternalScreenOf(UIView *v); MSBD_INTERNAL UIScreen *MSBDDisp_DMExternalScreenOf(UIView *v) { (void)v; return nil; }   // (test-whosescreen)
 MSBD_INTERNAL void MSBDWin_DMAppEndOver(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID) { (void)bundleID; }
 MSBD_INTERNAL BOOL MSBDWin_DMAppQuitRecently(NSString *bundleID) { (void)bundleID; return NO; }
 MSBD_INTERNAL BOOL MSBDStage_DMSMTVEmptyAwaited(NSString *bundleID) { (void)bundleID; return NO; }   // (MSBDStageDesktops.x)
+MSBD_INTERNAL UIView *MSBDCoreMakePanelLike(NSArray *items, UIView *old) { (void)items; (void)old; return nil; }
 MSBD_INTERNAL void MSBDCoreForceQuitBundle(NSString *bundleID) {
     if (!gForceQuitBundles) gForceQuitBundles = [NSMutableArray array];
     if (bundleID) [gForceQuitBundles addObject:bundleID];

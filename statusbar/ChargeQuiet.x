@@ -9,6 +9,7 @@
 // collapses whenever iPad draws from it: an 18.5 iPad, 9 Dec, ~200 chimes in 80 minutes -- and every return of it for 10 minutes after two such within 2
 // minutes, and any return of it while the job says its cut is up (a job that ended mid-cut lets the power back in without its note): the rule is
 // common/ChargeLimit.h MSBDChargeReplugQuiet. What it needs -- the adapter while on power, when the power went -- is read at iPadOS's power notes.
+#include "../common/SteadyClock.h"
 #import <Foundation/Foundation.h>
 #import <IOKit/IOKitLib.h>
 #import <objc/runtime.h>
@@ -79,14 +80,14 @@ static void CQPowerSeen(void) {   // (iPadOS's power note: the adapter while on 
     if (!CQLimitOn(CQWord())) return;
     int c = CQConnected();
     if (c < 0) return;
-    MSBDChargeReplugSeen(&gCQReplug, c, CQAdapterNow(), CFAbsoluteTimeGetCurrent());
+    MSBDChargeReplugSeen(&gCQReplug, c, CQAdapterNow(), MSBDSteadyNow());
 }
 
 // The same adapter back within 30 s of going, a storm of such returns, or a return while the job says its cut is up (1.8.9.8): quiet.
 static BOOL CQQuietReplug(NSString *what) {
     uint64_t w = CQWord();
     if (!CQLimitOn(w)) return NO;
-    CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
+    CFAbsoluteTime t = MSBDSteadyNow();
     MSBDChargeAdapter now = CQAdapterNow();
     double went = gCQReplug.wentAt;
     if (!MSBDChargeReplugQuiet(&gCQReplug, 1, CQCutUp(w), now, t)) return NO;
@@ -97,7 +98,7 @@ static BOOL CQQuietReplug(NSString *what) {
 // Inside the window after our own cut ended, with the same adapter: quiet.
 static BOOL CQQuiet(NSString *what) {
     if (gCQCutEndAt <= 0) return CQQuietReplug(what);
-    CFAbsoluteTime since = CFAbsoluteTimeGetCurrent() - gCQCutEndAt;
+    CFAbsoluteTime since = MSBDSteadyNow() - gCQCutEndAt;
     if (since < 0 || since > kCQWindow) return CQQuietReplug(what);
     MSBDChargeAdapter now = CQAdapterNow();
     if (!MSBDChargeQuietAfterCut(since, gCQAdapterAtEnd, now)) {
@@ -150,7 +151,7 @@ __attribute__((visibility("default"))) void MSBDChargeQuietInit(void) {
     notify_register_dispatch("com.apple.system.powersources", &power, dispatch_get_main_queue(), ^(int t) { CQPowerSeen(); });
     CQPowerSeen();
     notify_register_dispatch(MSBD_CHARGE_CUT_ENDING, &token, dispatch_get_main_queue(), ^(int t) {
-        gCQCutEndAt = CFAbsoluteTimeGetCurrent();
+        gCQCutEndAt = MSBDSteadyNow();
         gCQAdapterAtEnd = CQAdapterNow();
         CQLog([NSString stringWithFormat:@"the Charge Limit's cut ends: chime and power wake quiet for %.0f s (adapter %lld W, kind %llx)", kCQWindow,
                gCQAdapterAtEnd.watts, (unsigned long long)gCQAdapterAtEnd.familyCode]);

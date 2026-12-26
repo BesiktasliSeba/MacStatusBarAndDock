@@ -114,7 +114,7 @@ static UIView *DMFirstStringView(UIView *c) { return objc_getAssociatedObject(c,
 static CGRect DMBarRect(UIView *fg, BOOL rtl, CGRect r) { if (rtl) r.origin.x = fg.bounds.size.width - CGRectGetMaxX(r); return r; }
 #define MSBD_MENU_BAR_SHARED static
 KEY(kLogoKey) KEY(kBarLookLockedKey) KEY(kClockButtonKey) KEY(kSpotLockHidKey) KEY(kTrailShiftKey) KEY(kPill16KBIconKey) KEY(kPill16KBButtonKey) KEY(kPill16MicIconKey) KEY(kPill16MicButtonKey)
-KEY(kWiFiIconKey) KEY(kWiFiButtonKey) KEY(kVPNIconKey) KEY(kVPNButtonKey) KEY(kSSHIconKey) KEY(kSSHButtonKey) KEY(kMuteIconKey)
+KEY(kWiFiIconKey) KEY(kWiFiButtonKey) KEY(kVPNIconKey) KEY(kVPNButtonKey) KEY(kSSHIconKey) KEY(kSSHButtonKey) KEY(kMuteIconKey) KEY(kMemMenuIconKey) KEY(kMemMenuButtonKey)
 static BOOL gWiFiMenuOn = YES, gVPNActive = NO, gSSHActive = NO, gMuted = NO;
 static void DMShowTimeProxy(UIView *fg, BOOL on) {}
 static BOOL DMBarRTL(UIView *fg) { return fg.rtl; }

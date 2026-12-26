@@ -492,6 +492,7 @@ MSBD_INTERNAL void MSBDWin_DMTryHookWindowLaunch(int attempt);
 MSBD_INTERNAL void MSBDWin_DMWakeAllStages(NSString *why);
 MSBD_INTERNAL void MSBDWin_DMWindowPinTick(void);
 MSBD_INTERNAL BOOL MSBDWin_DMWindowsOwnStatusBar(void);
+MSBD_INTERNAL void MSBDWin_DMWindowingNoteStart(void);
 extern MSBD_INTERNAL int (*MSBDWin_gA5PrefsState_ref(void));
 extern MSBD_INTERNAL NSMutableDictionary<NSString *, NSValue *> * __strong (*MSBDWin_gAccessibilitySceneFrame_ref(void));
 extern MSBD_INTERNAL CGFloat (*MSBDWin_gCCScale_ref(void));

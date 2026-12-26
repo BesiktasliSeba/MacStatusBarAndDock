@@ -25,6 +25,7 @@
 #endif
 #include <notify.h>
 #include "MPDisplayGeometry.h"
+#include "../../common/PointerHost.h"   // (692: SpringBoard's pid, for its words that outlive it)
 #include "../../common/NotifyCache.h"   // (1.8.9.3: SpringBoard's states read once per change, MPState)
 #include "../../common/PointerFade.h"   // (1.8.8, D48: the pointer's fade said to SpringBoard -- the traffic lights' hold ends at it)
 #include "../../common/TVRotation.h"   // (the build switch MSBD_TV_TURN)
@@ -203,7 +204,7 @@ static void MPUpdateAll(void) { MPUpdate(gMPShapeView); for (PUIDPointerShapeVie
 static const void *kMPClientTurnKey = &kMPClientTurnKey;
 #endif
 static __weak UIViewController *gMPController;
-static BOOL gMPWeHidRoot = NO;
+static NSHashTable *gMPHidRoots;   // (the root views we hid, weak: with an external display each display has its own controller, and the one hidden need not be the one that is given back -- the iPad's pointer stayed away for good, 650)
 static const void *kMPCursorKey = &kMPCursorKey, *kMPHidNativeKey = &kMPHidNativeKey;
 // SpringBoard's three states (config, orientation, hide; gMPWords in that order) are read at the start and again at each "changed" note SpringBoard
 // posts after setting them (MPReadWords, common/NotifyCache.h), and kept between: MPState runs on every pointer update and every position iPadOS
@@ -446,6 +447,20 @@ static CGFloat MPRotationFor(UIView *view) {
 //    behind the Mac pointer.
 // Auto-hide: when the system hides the pointer (idle, a touch on the screen, typing), the Mac pointer fades out with it, completely, and comes back at once.
 static BOOL gMPAutoHidden = NO;
+// Two displays, two pointer views: each has faded or not for itself (650: the display without the pointer faded, and the arrow on the other one went with it).
+static const void *kMPAutoHiddenKey = &kMPAutoHiddenKey;
+static BOOL MPAutoHiddenOn(UIView *view) { NSNumber *n = objc_getAssociatedObject(view, kMPAutoHiddenKey); return n ? n.boolValue : gMPAutoHidden; }
+static void MPAutoHiddenNote(UIView *view) {   // (the state just read is that view's; written only when it changed)
+    NSNumber *n = objc_getAssociatedObject(view, kMPAutoHiddenKey);
+    if (!n || n.boolValue != gMPAutoHidden) objc_setAssociatedObject(view, kMPAutoHiddenKey, @(gMPAutoHidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+// The outline: once a second at most, at once when the settings change -- for each of the views: the first one took the change, the other kept its old colour.
+static BOOL MPStyleDue(UIView *view, uint64_t config, CFTimeInterval now) {
+    static CFTimeInterval lastStyle = 0; static uint64_t lastConfig = UINT64_MAX; static __weak UIView *lastView;
+    if (config == lastConfig && view == lastView && now - lastStyle <= 1.0) return NO;
+    lastConfig = config; lastStyle = now; lastView = view;
+    return YES;
+}
 // Another display: each display has its own rendering controller and pointer view. When the pointer moves to the other display, the system hides
 // the pointer on the one it left (the controller's hidePointer: its visibility state changes and the pointer's content fades to alpha 0); the Mac
 // pointer is a layer of its own beside that content, so it stayed on the iPad's status bar while the pointer was on the TV (iPad 2 + TV, 29 Sep).
@@ -897,7 +912,8 @@ static void MPUpdate(PUIDPointerShapeView *view) {
         }
     }
     MPUpdateNativeShake(view, !want && shakeHere);
-    float fadeTarget = gMPAutoHidden ? 0.0f : 1.0f;
+    BOOL faded = MPAutoHiddenOn(view);
+    float fadeTarget = faded ? 0.0f : 1.0f;
     // nothing to change (the usual case: this runs with the pointer's own updates): no transaction at all
     BOOL nativesShown = NO; for (UIView *v in natives) if (!v.layer.hidden) { nativesShown = YES; break; }
     BOOL settled = want ? (a.superlayer == host && host.sublayers.lastObject == a && !a.hidden && CGAffineTransformEqualToTransform(a.affineTransform, t) && !nativesShown && a.opacity == fadeTarget && hasKey == wantKey)
@@ -932,7 +948,7 @@ static void MPUpdate(PUIDPointerShapeView *view) {
         [CATransaction commit];
         // auto-hide: fade out completely with the system (0.35 s), back at once
         if (want && a.opacity != fadeTarget) {
-            if (gMPAutoHidden) {
+            if (faded) {
                 CABasicAnimation *f = [CABasicAnimation animationWithKeyPath:@"opacity"];
                 f.fromValue = @(a.presentationLayer ? a.presentationLayer.opacity : a.opacity); f.toValue = @0; f.duration = 0.35;
                 f.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
@@ -942,10 +958,7 @@ static void MPUpdate(PUIDPointerShapeView *view) {
         }
     }
     if (want) {
-        static CFTimeInterval lastStyle = 0; static uint64_t lastConfig = UINT64_MAX;
-        uint64_t config = MPState(gMPConfigToken);
-        if (config != lastConfig || CACurrentMediaTime() - lastStyle > 1.0) {   // (the outline: once a second at most, at once when the settings change)
-            lastConfig = config; lastStyle = CACurrentMediaTime();
+        if (MPStyleDue(view, MPState(gMPConfigToken), CACurrentMediaTime())) {
             UIView *ring = MPIvar(view, "_axColorStroke");
             NSArray *hidNow = objc_getAssociatedObject(view, kMPHidNativeKey);
             [CATransaction begin]; [CATransaction setDisableActions:YES];
@@ -966,19 +979,52 @@ static void MPUpdate(PUIDPointerShapeView *view) {
 // Hide in Virtual Mac: never write the root view's hidden unless we hid it (the system fades the pointer out with it). Standing aside (1.8.8.2: that
 // can now begin while the pointer runs): never hidden by us, and given back if we had hidden it.
 static void MPApplyVisibility(void) {
-    UIViewController *c = gMPController; if (!c) return;
+    UIViewController *c = gMPController;
     BOOL hide = !gMPStandDown && MPState(gMPHideToken) == 1;
 #if MSBD_EXT15
     if (gCarryHid || (!gMPStandDown && MSBDNotifyWordLive(&gMPTVWord) == 1)) hide = YES;   // (iPadOS 15: the pointer is on the TV desktop, which draws its own cursor)
 #endif
-    if (!hide && !gMPWeHidRoot) return;   // (the usual case, with the pointer's updates: nothing to read)
+    if (!hide) {   // (the usual case, with the pointer's updates: nothing to read)
+        if (gMPHidRoots.count) { for (UIView *v in gMPHidRoots.allObjects) v.hidden = NO; [gMPHidRoots removeAllObjects]; }
+        return;
+    }
+    if (!c) return;   // (asked only now: the display with the pointer unplugged, and Virtual Mac left, gives the iPad's own back all the same, 698)
     UIView *root = MPIvar(c, "_pointerRootView");
     if (!root) { @try { root = [c valueForKey:@"_pointerRootView"]; } @catch (id e) {} }
     if (![root isKindOfClass:[UIView class]]) return;
-    if (hide) { if (!root.hidden) root.hidden = YES; gMPWeHidRoot = YES; }
-    else { root.hidden = NO; gMPWeHidRoot = NO; }
+    if (!root.hidden) root.hidden = YES;
+    if (!gMPHidRoots) gMPHidRoots = [NSHashTable weakObjectsHashTable];
+    [gMPHidRoots addObject:root];
 }
 
+// The SpringBoard that hid the pointer has ended: its words go back (common/PointerHost.h). Watched only while one of them hides it, by the kernel's own word
+// of that process's end: nothing runs meanwhile.
+static pid_t gMPHostPid;
+static dispatch_source_t gMPHostExit;
+static void MPHostGone(void) {
+    if (gMPHostExit) { dispatch_source_cancel(gMPHostExit); gMPHostExit = nil; }
+    gMPHostPid = 0;
+    if (gMPWords[2].token) notify_set_state(gMPWords[2].token, 0);
+#if MSBD_EXT15
+    if (gMPTVWord.token) notify_set_state(gMPTVWord.token, 0);
+#endif
+    MPReadWords(); MPUpdateAll(); MPApplyVisibility();
+}
+static void MPHostWatch(void) {
+    BOOL hides = MPState(gMPHideToken) == 1;
+#if MSBD_EXT15
+    hides = hides || MSBDNotifyWordLive(&gMPTVWord) == 1;
+#endif
+    if (!hides) return;
+    static int token = 0; uint64_t said = 0;
+    if (!token && notify_register_check(MSBD_MP_HOST, &token) != NOTIFY_STATUS_OK) { token = 0; return; }
+    if (notify_get_state(token, &said) != NOTIFY_STATUS_OK || said <= 1 || said > INT_MAX || (pid_t)said == gMPHostPid) return;   // (0: a SpringBoard of before 1.9.5.3)
+    pid_t pid = (pid_t)said;
+    if (gMPHostExit) dispatch_source_cancel(gMPHostExit);
+    gMPHostPid = pid;
+    dispatch_source_t s = gMPHostExit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    if (s) { dispatch_source_set_event_handler(s, ^{ if (gMPHostPid == pid) MPHostGone(); }); dispatch_resume(s); }
+}
 #include "MPCarry.h"   // (1.9.4, iPadOS 15 only: the pointer on an external display)
 #include "MPTurn.h"    // (1.9.5, iPadOS 16 and later: the pointer on an external display that stands turned)
 
@@ -1043,8 +1089,11 @@ static void MPApplyVisibility(void) {
 }
 - (BOOL)setPointerState:(id)state options:(unsigned long long)options updateHandlerCollection:(id)collection error:(id *)error {
     CGRect content = CGRectZero; @try { content = [[state valueForKey:@"contentBounds"] CGRectValue]; } @catch (id e) {}
+    BOOL wasHovering = gMPHovering, wasAutoHidden = gMPAutoHidden;   // (the two are this display's until the end of this method, and stay so only when it has the pointer)
     gMPHovering = !CGRectIsEmpty(content);
     @try { gMPAutoHidden = [[state valueForKey:@"pointerAutoHidden"] boolValue]; } @catch (id e) {}
+    UIView *mine = MPIvar(self, "_pointerShapeView");
+    if ([mine isKindOfClass:[UIView class]]) MPAutoHiddenNote(mine);
 #if DEBUG
     {   // (only when something changed: this is called with the pointer's updates, and the debug build is the one tested)
         static long long lastType = -2; static int lastFlags = -1;
@@ -1112,6 +1161,7 @@ static void MPApplyVisibility(void) {
     if ([own isKindOfClass:[UIView class]] && !objc_getAssociatedObject(own, kMPClientTurnKey)) { @try { CATransform3D ct = [[state valueForKey:@"clientCoordinateSpaceTransformToDisplay"] CATransform3DValue];
         bool ok = false; int q = MPQuarterTurns(ct.m11, ct.m12, &ok); objc_setAssociatedObject(own, kMPClientTurnKey, ok ? @(q) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } @catch (id e) {} }
 #endif
+    if (gMPShapeViews.count > 1 && [mine isKindOfClass:[UIView class]] && MPHiddenBySystem(mine)) { gMPHovering = wasHovering; gMPAutoHidden = wasAutoHidden; }   // (another display has the pointer)
     MPApplyVisibility();
     return r;
 }
@@ -1169,7 +1219,7 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
             sv ? NSStringFromClass([sv class]) : @"-", NSStringFromCGRect(sv.frame), win ? [NSString stringWithFormat:@"%@ %@ window %p", NSStringFromClass([win class]), NSStringFromCGRect(win.frame), sv.window] : @"-",
             sv ? MPDisplayInfoFor(sv).reason != 0 : 0, sv.window.screen ? NSStringFromCGRect(sv.window.screen.bounds) : @"-", NSStringFromCGRect([UIScreen mainScreen].bounds),
             shape.shapeType, NSStringFromCGRect(shape.bounds), gMPHovering, gMPAutoHidden, a ? a.opacity : -1, MPEnabled(), MPSize(sv), sv ? MPRotationFor(sv) : MPRotation(),
-            a ? @"yes" : @"no", a.hidden, a.superlayer == sv.layer, t.a, t.b, t.c, t.d, native.layer.hidden, (int)[objc_getAssociatedObject(sv, kMPHidNativeKey) count], [[gMPController valueForKey:@"_pointerRootView"] isHidden], gMPWeHidRoot, gMPStandDown, gMPAside, gMPAsideSeen, gMPMissing, gMPNow, rz];
+            a ? @"yes" : @"no", a.hidden, a.superlayer == sv.layer, t.a, t.b, t.c, t.d, native.layer.hidden, (int)[objc_getAssociatedObject(sv, kMPHidNativeKey) count], [[gMPController valueForKey:@"_pointerRootView"] isHidden], (int)gMPHidRoots.count, gMPStandDown, gMPAside, gMPAsideSeen, gMPMissing, gMPNow, rz];
         // one line per pointer view (per display): which display and why, the turns between the pointer and that display, the final turn
         NSMutableString *all = [st mutableCopy];
         for (PUIDPointerShapeView *v in [gMPShapeViews allObjects]) {
@@ -1211,12 +1261,13 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
     if ([[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) MPTurnOpen();
 #endif
     int changed = 0;
-    BOOL watched = notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;
+    BOOL watched = notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPHostWatch(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;
     for (int i = 0; i < 3; i++) gMPWords[i].watched = watched;
 #if MSBD_EXT15
     gMPTVWord.watched = watched;
 #endif
     MPReadWords();    // (1.8.9.3: once the note is watched -- a change from here on reads them again)
+    MPHostWatch();    // (a word that was there before us: its SpringBoard may have ended already)
     MPResizeRead();   // (1.8.9: Mac Resize Pointers, from the config word as it stands)
     // (1.8.9, F51: SpringBoard's resize fact, kept at each change -- the order of it and the pointer's own update does not matter, whichever
     //  comes last decides)

@@ -101,6 +101,7 @@ static BOOL DMButtonPointerEffects(void) {
 #import "MSBDNativeWindowFinder.h"
 #import "MSBDSystemMenus.h"
 #import "MSBDMacSwitcher.h"   // (Wave 1 M13: the Mac Switcher module, MSBDMacSwitcher.m)
+#import "MSBDGenie.h"   // (MSBDGenieCut)
 #import "MSBDDisplayRegistry.h"   // (Wave 2 M03: the Display Registry & per-display layer module, MSBDDisplayRegistry.m)
 #import "MSBDDebugTriggers.h"
 #import "MSBDInputRouter.h"   // (Wave 2 M10: the Input Router, Pointer, Shortcuts & Window API module, MSBDInputRouter.x)
@@ -438,7 +439,7 @@ static NSString *DMDateString(void) {
     static NSString *format = nil;
     static NSString *want = nil; static unsigned wantGen = 0;   // (the format from the template: worked out again only when the region / language changes)
     if (!want || wantGen != gDMLocaleGen) {
-        wantGen = gDMLocaleGen;
+        wantGen = gDMLocaleGen; formatter = nil;
         want = [[NSDateFormatter dateFormatFromTemplate:@"EEEMMMd" options:0 locale:[NSLocale autoupdatingCurrentLocale]] stringByReplacingOccurrencesOfString:@"," withString:@""];
     }
     if (!formatter || ![want isEqualToString:format]) {
@@ -487,10 +488,21 @@ static BOOL DMGARefuses(NSString *what) {
     DMLog([NSString stringWithFormat:@"[guided] %@: not while Guided Access runs", what]);
     return YES;
 }
+MSBD_INTERNAL void MSBDNativeBeforeRestart(void);   // (MSBDNativeWindowFinder.m: text windows saved, a running copy stopped cleanly)
+// A respring somebody else asked for (an update, our Settings pages, Control Center's buttons; MSBDBarLook.x): the same steps as before ours, which come
+// from DMRespring. Up to 1.9.5.2 only ours had them, and it left out Finder's own windows (692).
+MSBD_INTERNAL void MSBDWindowStateFlush(void);   // (MSBDWindowState.x: written, and waited for: it went to a queue nobody waited for, 692)
+MSBD_INTERNAL void MSBDCoreBeforeOthersRestart(void) {
+    MSBDWindowStateFlush();
+    DMStickyFlush();
+    MSBDNativeBeforeRestart();
+    DMGiveBackStartupAssertionNow(@"before a respring asked for from outside");
+}
 static void DMRespring(void) {
     DMLog(@"[action] respring");
-    DMSaveWindowState();   // the windows come back after the respring
+    MSBDWindowStateFlush();   // the windows come back after the respring
     DMStickyFlush();   // (1.8.8.1: a sticky note being typed in and the notes written first, waited for)
+    MSBDNativeBeforeRestart();
     DMGiveBackStartupAssertionNow(@"before our respring");   // (this SpringBoard's start-up assertion would outlive it: battery drain F1b)
     if (!DMTestFlag("/tmp/msb-sbreload")) {   // (debug: /tmp/msb-sbreload takes the old sbreload path, for comparing)
         DM_FEATURE_MARK("respring-relaunch-action");
@@ -509,10 +521,11 @@ static void DMRespring(void) {
 // ElleKit (Dopamine's injector) checks for this marker file when SpringBoard is
 // spawned; while it exists, SpringBoard tweaks are not injected. ElleKit's own
 // alert (tap the status bar) offers the way back out.
+static CFTimeInterval gOwnRespringAt;   // (below)
 static void DMEnterSafeMode(void) {
     BOOL ok = [[NSData data] writeToFile:@"/var/mobile/.eksafemode" atomically:NO];
     DMLog([NSString stringWithFormat:@"[action] enter safe mode, marker written=%d", ok]);
-    if (ok) DMRespring();
+    if (ok) { gOwnRespringAt = CACurrentMediaTime(); DMRespring(); }   // (ours: the hook does not take the same steps, up to 1.2 s, once more, 705)
 }
 // Our Respring buttons (the Apple menu's, the engine switch's): the VPN warning first when a respring could hang (VPNRespring.h). Safe Mode's
 // respring needs none (no tweak loads there, Aerial included).
@@ -627,8 +640,8 @@ static BOOL DMAppNeedsFullScreen(NSString *bundleID) {
         if (testID.length && [testID isEqualToString:bundleID]) return YES;
     }
 #endif
-    static NSMutableDictionary<NSString *, NSNumber *> *cache;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    static NSMutableDictionary<NSString *, NSNumber *> *cache; static unsigned gen;
+    if (!cache || gen != MSBDAppsGen()) { gen = MSBDAppsGen(); cache = [NSMutableDictionary dictionary]; }
     // The Camera app: iPadOS pauses the camera for any app that is not alone on the screen (as in Split View), so in a window it only shows black.
     // Always full screen (2026-09-26). Other apps that use the camera cannot be told apart here (a known limitation in the docs).
     // iPadOS 18 with the Stage Manager engine (1.6.0): Apple's own Stage Manager keeps the Camera running in a window (KT, A12Z 18.5, 25 Oct: the
@@ -667,8 +680,8 @@ BOOL MSBExt15NeedsFullScreen(NSString *bundle) { return DMAppNeedsFullScreen(bun
 #include "MedusaRule.h"
 static int DMAppMedusaFlagOnly(NSString *bundleID, NSString **why) {
     if (!bundleID.length) return -1;
-    static NSMutableDictionary<NSString *, NSArray *> *cache;   // bundle -> @[answer, when read, what was read]
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    static NSMutableDictionary<NSString *, NSArray *> *cache; static unsigned gen;   // bundle -> @[answer, when read, what was read]
+    if (!cache || gen != MSBDAppsGen()) { gen = MSBDAppsGen(); cache = [NSMutableDictionary dictionary]; }
     NSArray *known = cache[bundleID];
     if (known && ([known[0] intValue] >= 0 || CACurrentMediaTime() - [known[1] doubleValue] < 5.0)) { if (why) *why = known[2]; return [known[0] intValue]; }
     NSURL *url = nil; @try { url = [DMProxyForBundle(bundleID) valueForKey:@"bundleURL"]; } @catch (id e) {}
@@ -766,7 +779,7 @@ static UIView *gCover = nil;
 // comes out turned a quarter turn.
 static UIWindow *DMStatusBarWindow(void) {
     for (UIWindow *w in DMAllWindows())
-        if (DMSBIs(NSStringFromClass([w class]), "UIStatusBarWindow") && !w.hidden) return w;
+        if (DMSBIs(NSStringFromClass([w class]), "UIStatusBarWindow") && !w.hidden && !DMExternalScreenOf(w)) return w;   // (the iPad's: covers, the App Library and the App Switcher are its, 1.9.5.3)
     return nil;
 }
 static void DMCoverRemove(void) {
@@ -928,6 +941,8 @@ static void DMNoteOwnPasteboardCopy(void) { MSBDNativeNoteOwnPasteboardCopy(); }
 #endif
 @end
 #define kMemMenuTextKey (MSBDMemoryMenuTextKey())
+#define kMemMenuIconKey (MSBDMemoryMenuIconKey())
+#define kMemMenuButtonKey (MSBDMemoryMenuButtonKey())
 static inline CGFloat DMMemMonLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, UIFont *barFont, CGFloat k) { return MSBDMemoryMonitorLayoutIcon(fg, left, midY, barFont, k); }
 // M12 MSBDDesktopNotes.m interfaces & sibling shims (keeps NativeWindow.h, Finder.h, DriveEject.h, DockTrash.h, MacSwitcher*.h, RecentStrip.h, LightMagnify.h untouched)
 @interface DMDesktopItemView : UIView
@@ -1061,6 +1076,7 @@ static void DMGAWindowsApply(BOOL active) {
         BOOL away = active && gGASessionBundle.length && b.length && ![b isEqualToString:gGASessionBundle];
         NSNumber *alphaWas = objc_getAssociatedObject(st, kGAWindowAlphaKey);
         if (away && !alphaWas) {
+            MSBDGenieCut(st);   // (on its way into the Dock or out of it: its animation went on drawing it over the session, 701)
             objc_setAssociatedObject(st, kGAWindowAlphaKey, @(st.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(st, kGAWindowTouchKey, @(st.userInteractionEnabled), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             st.alpha = 0.0; st.userInteractionEnabled = NO;   // (fully transparent: the render server sends it no touches either)
@@ -1100,7 +1116,10 @@ static void DMGuidedAccessChanged(BOOL active) {
         DMLog([NSString stringWithFormat:@"[guided] Guided Access started (%@): our menus, windows, desktop and traffic lights step aside", gGASessionBundle ?: @"no app known"]);
         if (gOverlay) DMOverlayEscape(nil);   // (a menu, dialog, panel or the Today View: closed, a question answered as its Cancel / Esc answers)
         if (DMMSWIsOpen()) DMMSWClose(nil, YES);   // (the Mac Switcher's view too: no other desktop or window while the session runs -- MacSwitcher.h)
+        DMDispPanelClose(@"Guided Access began");   // (a display's Display Settings panel: it holds the keyboard)
     } else DMLog(@"[guided] Guided Access ended: everything is given back");
+    DMCSFrontChanged();   // (Custom Shortcuts: the apps leave the session's app its keys, and take them again after it)
+    DMQuitPublishCmdQYours();   // (... and Command-Q)
     gGALightsInert = active;
     for (DMLightGroup *g in gLightGroups.allObjects) DMGALightsContainerInert(g.container, active);
     if (DMActiveEngine() != DMEngineNone || !active) DMGAWindowsApply(active);
@@ -1360,6 +1379,7 @@ MSBD_INTERNAL NSArray<DMFinderItem *> *MSBDCoreDeskFinderList(NSString *path, BO
 MSBD_INTERNAL void MSBDCoreDeskFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void)) { DMFinderLooseSheet(title, message, action, destructive, then, cancel); }
 MSBD_INTERNAL void MSBDCoreDeskFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag) { DMFinderMenuPanel(o, rows, anchor, beside, tag); }
 MSBD_INTERNAL UIAction *MSBDCoreDeskFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return DMFinderInstallAction(it, w, before); }
+MSBD_INTERNAL NSArray<UIMenuElement *> *MSBDCoreDeskFinderCompressRows(NSArray<DMFinderItem *> *items, DMFinderWindow *w) { return DMFinderCompressRows(items, w); }
 MSBD_INTERNAL UIMenu *MSBDCoreDeskFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return DMFinderOpenWithMenu(it, w, before); }
 MSBD_INTERNAL DMFinderWindow *MSBDCoreDeskFinderOps(void) { return DMFinderOps(); }
 MSBD_INTERNAL NSString *MSBDCoreDeskFinderOrigin(NSString *p) { return DMFinderOrigin(p); }
@@ -1603,6 +1623,7 @@ MSBD_INTERNAL UIView *MSBDCoreMakePanelLike(NSArray *items, UIView *old) { retur
 MSBD_INTERNAL CGFloat MSBDCoreMenuBarHeightHere(void) { return DMMenuBarHeightHere(); }
 MSBD_INTERNAL UIColor *MSBDCoreMenuDividerColor(void) { return DMMenuDividerColor(); }
 MSBD_INTERNAL CGFloat MSBDCoreMenuHostWidth(UIView *host) { return DMMenuHostWidth(host); }
+MSBD_INTERNAL CGFloat MSBDCoreMenuHostHeight(UIView *host) { return DMMenuHostHeight(host); }
 MSBD_INTERNAL CGFloat MSBDCoreMenuRowH(void) { return DMMenuRowH(); }
 MSBD_INTERNAL CGFloat MSBDCoreMenuScreenHeight(void) { return DMMenuScreenHeight(); }
 MSBD_INTERNAL CGFloat MSBDCoreMenuSepH(void) { return DMMenuSepH(); }
@@ -1640,9 +1661,7 @@ MSBD_INTERNAL CGFloat MSBDCCCore_DMEffectiveAlpha(UIView *v) { return DMEffectiv
 MSBD_INTERNAL void MSBDCCCore_DMForceLeftToRight(UIView *v, int depth) { DMForceLeftToRight(v, depth); }
 MSBD_INTERNAL SBApplication * MSBDCCCore_DMFrontApp(void) { return DMFrontApp(); }
 MSBD_INTERNAL BOOL MSBDCCCore_DMGARefuses(NSString *what) { return DMGARefuses(what); }
-#if DEBUG
 MSBD_INTERNAL BOOL MSBDCCCore_DMHardwareKeyboardAttached(void) { return DMHardwareKeyboardAttached(); }
-#endif
 MSBD_INTERNAL UIView * MSBDCCCore_DMHostFor(UIView *fg) { return DMHostFor(fg); }
 MSBD_INTERNAL BOOL MSBDCCCore_DMIsExtMenuHost(UIView *host) { return DMIsExtMenuHost(host); }
 #if DEBUG

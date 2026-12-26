@@ -46,6 +46,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #import "MSBDCoreInternal.h"
 #import "MSBDMacSwitcherCore.h"
 #import "MSBDMacSwitcher.h"
+#include "../common/StateWriter.h"
 #include "../common/IconThemeIDs.h"
 #include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 
@@ -127,6 +128,7 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
 static CGRect DMRStripHomeAreaBeside(CGRect area);
 static BOOL DMRStripHomeBandOn(void);
 static void DMMSWOurWallChanged(void);
+static void DMMSWDeskShotsDrop(void);
 static BOOL DMMSWSMRequestEmpty(id identity, NSString *why);
 static BOOL gMSWSMEmptyTaken;
 static id DMMSWSMStateStage(id identity);
@@ -905,6 +907,7 @@ static void DMMSWWallLazy(void) {
 static void DMMSWOurWallChanged(void) {
     BOOL wasOurs = gMSWWallOurs;
     if (!wasOurs && !DMWPDesktopPictureView()) return;   // (iPadOS's wallpaper taken, and it is still what the desktop shows: kept)
+    DMMSWDeskShotsDrop();   // (how the other desktops looked when they were left: with the picture before, 702. Drawn from their parts, and taken again when next left)
     id was = gMSWWallContents;   // (the picture taken before: the log below says whether our view's layer still holds it)
     gMSWWallContents = nil; gMSWWallKey = nil; gMSWWallOurs = NO;
     NSString *what = wasOurs ? @"our Desktop Picture changed" : @"our Desktop Picture chosen over iPadOS's wallpaper", *back = nil;
@@ -1153,10 +1156,14 @@ static void DMMSWSwitchTo(NSUInteger to, NSString *why, void (^done)(void));
 
 static BOOL DMMSWAppKeysOnly(void);
 // A desktop's windows now (its apps, sorted), to tell a stale picture. (With an engine of windows by app a Stage Manager window's record is no window here.)
+// The app that was full screen on it when it was left counts (every engine but Stage Manager, whose records have it): it has no window record, so the
+// desktop's picture, which shows it from edge to edge, stayed after it was locked or hidden with Face ID (D54), quit or brought to another desktop.
 static NSArray *DMMSWWindowSet(NSInteger did) {
     NSMutableArray *a = [NSMutableArray array];
     BOOL appsOnly = DMMSWAppKeysOnly();
     for (NSString *b in gMSWWinDesk) if (gMSWWinDesk[b].integerValue == did && MSWRecordIsWindowHere(b, appsOnly)) [a addObject:b];
+    NSString *fs = DMSMEngine() ? nil : gMSWFullScreen[[@(did) stringValue]];
+    if (fs && ![a containsObject:fs]) [a addObject:fs];
     return [a sortedArrayUsingSelector:@selector(compare:)];
 }
 // (D54: iPadOS 18 covers a locked or hidden app with its own question as soon as it is left; a picture we kept of its window, or of a desktop it is
@@ -1169,6 +1176,12 @@ static void DMMSWDropProtectedPictures(void) {
     for (NSString *k in gMSWWinShots.allKeys) if (has(@[k])) { [gMSWWinShots removeObjectForKey:k]; windows++; }
     for (NSNumber *d in gMSWShots.allKeys) if (has(gMSWShotSet[d]) || has(DMMSWWindowSet(d.integerValue))) { [gMSWShots removeObjectForKey:d]; [gMSWShotSet removeObjectForKey:d]; desks++; }
     if (desks || windows) DMLog([NSString stringWithFormat:@"[macswitcher] kept pictures let go (locked or hidden apps): %lu desktops, %lu windows", (unsigned long)desks, (unsigned long)windows]);
+}
+// (written from a serial background queue, in order: the file write cost SpringBoard's main thread ~4 ms in the middle of a desktop switch, F5)
+static dispatch_queue_t DMMSWSaveQueue(void) {
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("MacStatusBar.macswitcher.save", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)); });
+    return q;
 }
 static void DMMSWSave(void) {
     gMSWDesksDirty = NO;
@@ -1184,15 +1197,12 @@ static void DMMSWSave(void) {
     static NSDictionary *last;
     if ([st isEqualToDictionary:last]) return;
     last = st;
-    // (written from a serial background queue, in order: the file write cost SpringBoard's main thread ~4 ms in the middle of a desktop switch, F5)
-    static dispatch_queue_t q; static dispatch_once_t once;
-    dispatch_once(&once, ^{ q = dispatch_queue_create("MacStatusBar.macswitcher.save", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)); });
-    NSString *path = DMMSWStatePath();
-    dispatch_async(q, ^{ [st writeToFile:path atomically:YES]; });
+    MSBDStateWrite(DMMSWSaveQueue(), st, DMMSWStatePath(), ^BOOL{ return last == st; });
     DMLog([NSString stringWithFormat:@"[macswitcher] desktops saved: %@, current %ld, %lu window records%@", [ids componentsJoinedByString:@","], (long)MSWDispCurId(gMSWMain), (unsigned long)gMSWWinDesk.count,
            gMSWModels.count ? [NSString stringWithFormat:@"; %lu other display(s)", (unsigned long)gMSWModels.count] : @""]);
 }
 static void DMMSWLoad(void) {
+    dispatch_sync(DMMSWSaveQueue(), ^{});   // (switched off and on again at once: what was saved last is in the file first, else the desktops of before came back, 645)
     NSDictionary *st = [NSDictionary dictionaryWithContentsOfFile:DMMSWStatePath()];
     // (the iPad's desktops as version 1 read them; the other displays' from version 2's "displays" -- MSWDisplays.h; the model in use the iPad's)
     DMMSWM();
@@ -3680,6 +3690,8 @@ static void DMMSWEndOtherDisplay(NSString *why) {
     DMMSWSlDrop();
     if (gMSWSwitching) DMMSWSMAbort();
     gMSWSwitching = NO; gMSWTrack = 0;
+    gMSWPendingSide = 0;   // (a second swipe made there on the way is not the iPad's: its next switch went one desktop too far, 691)
+    DMMSWSave();   // (a window just dropped on another desktop: its own save comes a moment later, for the model in use then, and wrote nothing)
     if (gMSWWindow) gMSWWindow.hidden = YES;
     gMSWModel = gMSWMain; gMSWWindow = gMSWMainWindow;
 }
@@ -4509,6 +4521,7 @@ static void DMMSWDeskTakesWindow(NSInteger toId, UIView *pic, DMMSWMoveInfo info
     CGRect bounds = gMSWRoot ? gMSWRoot.bounds : DMMSWScreen().bounds;
     if (!gMSWShots) gMSWShots = [NSMutableDictionary dictionary];
     if (!gMSWShotSet) gMSWShotSet = [NSMutableDictionary dictionary];
+    if (!gMSWShots[key]) info.shotOK = NO;   // (let go for want of memory while the window flew: drawn from its parts then, not the window alone on black, 695)
     UIView *base = info.shotOK ? gMSWShots[key] : DMMSWComposedDesktop(toId, bounds);
     if (!info.shotOK && base && !DMTestFlag("/tmp/msw-drawnshared-old")) {
         // (drawn from its parts: the window goes in among its windows' pictures, and that picture itself is kept -- marked drawn, its window pictures
@@ -4953,7 +4966,17 @@ static void DMMSWStockTick(void) {
 // laid out again once the screen has kept its shape for 0.8 s.
 static void DMMSWKeysRefresh(void);
 static void DMMSWSMApplyDisplays(void);   // (MacSwitcherSM.h: the other displays' records follow what they show)
+static void DMMSWDeskShotsDrop(void) { [gMSWShots removeAllObjects]; [gMSWShotSet removeAllObjects]; }
+static void DMMSWStyleWatch(void) {   // (Light / Dark switched: the kept pictures of the other desktops and their windows are in the old one, 702)
+    static UIUserInterfaceStyle last = UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle now = [UIScreen mainScreen].traitCollection.userInterfaceStyle;
+    if (now == last || gMSWSwitching) return;
+    BOOL first = last == UIUserInterfaceStyleUnspecified;
+    last = now;
+    if (!first && (gMSWShots.count || gMSWWinShots.count)) DMMSWFreePictures(@"Light / Dark switched");
+}
 static void DMMSWTick(void) {
+    DMMSWStyleWatch();
     DMMSWStockTick();   // (iPadOS's own App Switcher asked for from the menu: is it still up)
     DMMSWKeysRefresh();   // (the Control-arrows SpringBoard is to get: registered again when that changes)
     // (1.8.7: no session runs -- the iPad's model in use again; a display's view asked for while one ran opens now, if asked within 5 s)
@@ -7406,6 +7429,7 @@ static BOOL gWinCardSaving = NO;   // (our own -saveSuspendSnapshot: is running:
 static BOOL DMWinCardPicture(UIView *stage, NSString *b, NSString *why) {
     DMWinPicMode mode = DMWinCardPicMode();
     if (mode == DMWinPicOff || !stage || !b.length) return NO;
+    if (!MSBDAppPictureAllowed(b)) return NO;   // (D54: none is taken of an app locked or hidden with Face ID; its card shows what iPadOS shows of it)
     id sw = DMWinCardSwitcher();
     id item = sw ? DMWinCardItem(sw, b) : nil;
     id owner = nil; DMWinCardWindowScene(sw, stage, &owner);   // (the switcher of the window's screen: 15's view controller, 16+'s SBSwitcherController)
@@ -7443,6 +7467,7 @@ static BOOL DMWinCardPicture(UIView *stage, NSString *b, NSString *why) {
 static void DMWinCardAdopt(NSString *b, id handle) {
     DMWinPicMode mode = DMWinCardPicMode();
     if (mode == DMWinPicOff || mode == DMWinPicRaw || !b.length || !handle || DMWinCardsOff() || DMSMEngine() || DMActiveEngine() == DMEngineNone || DMWinCardAppGoing(b)) return;
+    if (!MSBDAppPictureAllowed(b)) return;   // (D54: SpringBoard's own picture of a locked or hidden app goes after its 5 s, not after our 30 min)
     UIView *stage = nil;
     for (UIView *st in DMAerialStagesAll()) if ([DMStageBundle(st) isEqualToString:b] && ![objc_getAssociatedObject(st, kStageClosingKey) boolValue]) { stage = st; break; }
     id sw = stage ? DMWinCardSwitcher() : nil;
@@ -7716,6 +7741,7 @@ static void DMWinCardsTick(void) {
             BOOL mayAsk = asked == 0 || (asked < 3 && now - at > 5.0);
             BOOL closing = [objc_getAssociatedObject(st, kStageClosingKey) boolValue];
             if (MSBDWinCardHasCard(b, cards) || !mayAsk || closing) continue;
+            if ([MSBDSystemHiddenApps() containsObject:b]) continue;   // (D54: iPadOS keeps an app hidden with Face ID out of its App Switcher)
             if (![running containsObject:b]) { scanDue = YES; continue; }   // (still starting, or quit with its window still going: asked again)
             NSString *sid = DMWinCardSceneID(st, b);
             if (!MSBDWinCardShouldAsk(b, NO, closing, sid != nil, cards)) { scanDue = YES; continue; }   // (no scene yet: the next tick)
@@ -8248,12 +8274,13 @@ static void DMRStripTouched(void) { gRStripTouchedAt = CACurrentMediaTime(); gRS
 @property (nonatomic) CFTimeInterval downAt, lastAt, prevAt;
 @property (nonatomic) BOOL pointer, secondary;
 @property (nonatomic) UIKeyModifierFlags mods;
+@property (nonatomic, weak) UITouch *finger;               // (the one that has the card: a second one took it along and let it go, 693)
 @end
 @implementation DMRStripPress
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
     if (self.state != UIGestureRecognizerStatePossible || touches.count != 1) { if (self.state == UIGestureRecognizerStatePossible) self.state = UIGestureRecognizerStateFailed; return; }
-    UITouch *t = touches.anyObject;
+    UITouch *t = self.finger = touches.anyObject;
     self.pointer = t.type == UITouchTypeIndirectPointer;
     self.secondary = (event.buttonMask & UIEventButtonMaskSecondary) != 0;
     self.mods = self.modifierFlags;
@@ -8263,20 +8290,22 @@ static void DMRStripTouched(void) { gRStripTouchedAt = CACurrentMediaTime(); gRS
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesMoved:touches withEvent:event];
-    UITouch *t = touches.anyObject;
-    if (!t || self.state == UIGestureRecognizerStatePossible) return;
+    UITouch *t = self.finger;
+    if (!t || ![touches containsObject:t] || self.state == UIGestureRecognizerStatePossible) return;
     self.prev = self.last; self.prevAt = self.lastAt;
     self.last = [t locationInView:gRStripRoot]; self.lastAt = t.timestamp;
     self.state = UIGestureRecognizerStateChanged;
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesEnded:touches withEvent:event];
-    UITouch *t = touches.anyObject;
+    UITouch *t = self.finger;
+    if (t && ![touches containsObject:t]) return;
     if (t) { self.prev = self.last; self.prevAt = self.lastAt; self.last = [t locationInView:gRStripRoot]; self.lastAt = t.timestamp; }
     self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateEnded;
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesCancelled:touches withEvent:event];
+    if (self.finger && ![touches containsObject:self.finger]) return;
     self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateCancelled;
 }
 @end
@@ -9580,6 +9609,8 @@ static void DMRStripPressed(DMRStripPress *g) {
     DMRStripCard *c = [g.view isKindOfClass:[DMRStripCard class]] ? (DMRStripCard *)g.view : nil;
     if (!c) return;
     double held = g.lastAt - g.downAt, moved = hypot(g.last.x - g.down.x, g.last.y - g.down.y);
+    // (another card's finger while one is dragged out: that drag went over to it, was dropped where it was lifted, or was called off, 682)
+    if (gRStripCardDrag && ![c.key isEqualToString:gRStripCardDrag.key]) { if (g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged) { c.pressed = NO; c.fingerDown = NO; DMRStripLiftTo(c); } return; }
     switch (g.state) {
         case UIGestureRecognizerStateBegan:
             DMRStripTouched();
@@ -10601,8 +10632,10 @@ static void DMMSWSMApply(void) {
     } else model->tickPending = nil;
     // closed windows are forgotten (not in the first seconds after a respring: the stages may not be read back yet); a record by app (an older
     // build's) goes to each of the app's windows by its own key, then the app's record goes (two windows of the app can then be on two desktops)
+    // (... nor in the first seconds after a display was connected: its stages are not there yet either, and every window of its desktops was forgotten as
+    //  it came back; and a display with no stage at all says nothing about its windows, but for those that stand on another one now, 691)
     NSArray *recent = DMSMRecentStages();
-    if (recent.count && now - gMSWSMFirstTick > 20.0) {
+    if (recent.count && now - MAX(gMSWSMFirstTick, main ? 0.0 : model->connectedAt) > 20.0) {
         NSMutableSet<NSString *> *alive = [NSMutableSet set], *aliveApps = [NSMutableSet set];
         NSMutableArray<NSString *> *windows = [NSMutableArray array];
         for (id al in recent) {
@@ -10619,9 +10652,11 @@ static void DMMSWSMApply(void) {
             gMSWWinDesk[k] = gMSWWinDesk[DMSMKeyBundle(k)]; dirty = YES;
             DMLog([NSString stringWithFormat:@"[macswitcher] %@: recorded by its own window now (its app's record of %@)", DMSMKeyText(k), gMSWWinDesk[k]]);
         }
+        NSMutableSet<NSString *> *elsewhere = nil;   // (a display with no stage: only what stands on another one has left it)
+        if (!main && !alive.count) { elsewhere = [NSMutableSet set]; for (id al in recent) for (id it in DMSMStageItemsMap(al)) { NSString *k = DMSMItemKey(it); if (k.length) [elsewhere addObject:k]; } }
         for (NSString *k in gMSWWinDesk.allKeys) {
             MSWDispFate own = MSWDispRecordFate(gMSWWinDesk[k], model, gMSWMain, gMSWModels, [alive containsObject:k]);
-            if (own != MSWDispFateForget) continue;   // (that window -- or, told apart by app, that app's window -- is there; or the record is another display's)
+            if (own != MSWDispFateForget || (elsewhere && ![elsewhere containsObject:k])) continue;   // (that window -- or, told apart by app, that app's window -- is there; or the record is another display's)
             // (a window's record while windows are told apart by app this time -- DMSMPerWindow off: the window keys are their apps' -- goes to its app's
             //  record when the app is there, instead of being forgotten with its desktop)
             MSWSMRecordFate fate = MSWSMRecordFateOf(k, DMSMPerWindow(), aliveApps);

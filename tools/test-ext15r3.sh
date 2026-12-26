@@ -132,7 +132,7 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
     && ok "any disconnect clears gTVOrigDesc and gTVLastModeAsk, also while switched off" || no "unplugging while switched off keeps the old TV's mode memory"
   B=$(cfn "$E" 'static void XWatchLock(void) {')
   has '"com.apple.springboard.lockstate"' && has '"com.apple.springboard.hasBlankedScreen"' && has 'gTVLocked = XTVLockedNow(&how);' \
-    && ok "XWatchLock reads the state as it is now (locked: SpringBoard's own answer first; screen off), not only its changes" || no "XWatchLock only hears changes, or takes the lock state word at the start"
+    && [ "$(printf '%s\n' "$B" | grep -A1 -F 'gTVLocked = XTVLockedNow(&how);' | grep -cF 'XLockRelook();')" = 1 ] && ok "XWatchLock reads the state as it is now (locked: SpringBoard's own answer first; screen off), not only its changes" || no "XWatchLock only hears changes, or takes the lock state word at the start"
   has 'notify_register_dispatch("com.apple.springboard.lockstate", &gLockTok, dispatch_get_main_queue(), ^(int t) { XLockLook(@"lockstate"); });' && ! has 'XLockChanged(st != 0' \
     && ok "a lockstate notice is a moment to look (XLockLook): the word it carries is not taken as the state" || no "the lockstate notice's word is taken as the state"
   [ "$(grep -c 'XTVLockedFrom(' "$E")" = 2 ] && [ "$(grep -c 'notify_get_state(gLockTok' "$E")" = 1 ] \
@@ -303,6 +303,8 @@ if [ -z "$E15_M$E15_A$E15_X$E15_D$E15_P" ] && [ -z "$E15_NO_MTF" ]; then
   mtf "locked by the state word OR SpringBoard, either one (the rule until beta1-4: black after a respring that skipped the Lock Screen)" E 's/\{ return uiKnown \? uiLocked : \(stateKnown && state != 0\); \}/{ return (stateKnown \&\& state != 0) || uiLocked; }/'
   mtf "locked only by the state word (not at a start at the Lock Screen)" E 's/\{ return uiKnown \? uiLocked : \(stateKnown && state != 0\); \}/{ return stateKnown \&\& state != 0; }/'
   mtf "the state word never counts (no answer from SpringBoard = unlocked)" E 's/\{ return uiKnown \? uiLocked : \(stateKnown && state != 0\); \}/{ return uiKnown \&\& uiLocked; }/'
+  mtf "behind the Lock Screen of an iPad without a passcode the TV shows its windows, as up to 1.9.5.2" E 's/    if \(gLockByCover\) ui = YES;\n//'
+  mtf "started over a Lock Screen without a passcode: nobody looks for its end (681)" E 's/(    gTVLocked = XTVLockedNow\(&how\);\n)    XLockRelook\(\);[^\n]*\n/$1/'
   mtf "a lockstate notice's word is taken as the state again" E 's/\^\(int t\) \{ XLockLook\(\@"lockstate"\); \}/^(int t) { uint64_t st = 0; notify_get_state(t, \&st); XLockChanged(st != 0, \@"lockstate"); }/'
   mtf "the look at a notice reads the word, not SpringBoard" E 's/\{ BOOL locked = XTVLockedNow\(NULL\); if/{ uint64_t w = 0; BOOL locked = gLockTok \&\& notify_get_state(gLockTok, \&w) == NOTIFY_STATUS_OK \&\& w != 0; if/'
   mtf "SpringBoard is asked once and its answer kept" E 's/    BOOL uiKnown = NO, ui = XTVUILocked\(&uiKnown\);/    static BOOL uiKnown, ui, asked; if (!asked) { asked = YES; ui = XTVUILocked(\&uiKnown); }/'

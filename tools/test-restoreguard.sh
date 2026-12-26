@@ -6,7 +6,8 @@
 # copies: each must fail.
 # RGD_WIN=<file> RGD_SM=<file> RGD_TV=<file>: other sources, e.g. those of 1.9.4 (the test must fail on them).
 cd "$(dirname "$0")" || exit 1
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+W=$(mktemp -d); W=$(cd "${W:?}" && pwd -P) || exit 1   # (its real place: a folder named under /tmp, as on another machine, is sent on to itself by the test's own /tmp)
+trap 'rm -rf "${W:?}"' EXIT
 WIN=${RGD_WIN:-../statusbar/MSBDWindowState.x}; SM=${RGD_SM:-../statusbar/MSBDStageDesktops.x}; TV=${RGD_TV:-../statusbar/MSBDMacSwitcher.m}; RULE=../common/RestoreGuard.h; REP=../common/CrashReports.h
 rc=0
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function of a file, from its first line
@@ -59,6 +60,9 @@ bad() {   # $1 what, $2 rule|rep|win|sm|tv, $3 sed: the copy must build and the 
   if "$W/t/run" > "$W/bad.txt" 2>&1; then echo "FAIL  made-to-fail: not caught: $1"; rc=1; else echo "PASS  caught: $1 ($(grep -c '^FAIL' "$W/bad.txt"))"; fi
 }
 bad "a restore that waits for the unlock is given up after 20 min (1.9.4)" win 's/^        int mine = \+\+generation;/        if (now - waitStart > 1200.0) { gWindowSaveOn = YES; return; }\n&/'
+bad "every saved app is started in the dark on an iPad without a passcode, as up to 1.9.5.2" win 's/BOOL asleep = !locked \&\& \(gDMScreenOff \|\| DMCoverSheetShown\(\)\);/BOOL asleep = NO;/'
+bad "behind the Lock Screen it is looked at every 2 s only (a first state of 1.9.5.3)" win 's/asleep \&\& !gDMScreenOff \&\& now - waitStart < 5\.0 \? 0\.25 : 2\.0/2.0/'
+bad "four looks a second as long as the Lock Screen stays (a first state of 1.9.5.3)" win 's/ \&\& now - waitStart < 5\.0 \? 0\.25/ ? 0.25/'
 bad "the looks never end" rule 's/\(!locked \|\| sinceNote <= kMSBDRestoreLooksFor\)/1/'
 bad "looks with the screen off" rule 's/return !screenOff && /return /'
 bad "a menu open at the unlock ends the looks too" rule 's/\(!locked \|\| sinceNote <= kMSBDRestoreLooksFor\)/sinceNote <= kMSBDRestoreLooksFor/'
@@ -83,6 +87,7 @@ bad "Stage Manager: switched off, the time counts from the first look" sm 's/ \&
 bad "Stage Manager: any end counts as a crash (1.9.5)" sm 's/\*ends >= 0 && DMSMRestoreCrashedAt\(at\)/*ends >= 0/'
 bad "Stage Manager: no crash counts" sm 's/\*ends >= 0 && DMSMRestoreCrashedAt\(at\)/0/'
 bad "Stage Manager: the report is not waited for" sm 's/^    if \(says == MSBDRestoreWait\) return;/    if (says == MSBDRestoreWait) says = MSBDRestoreGo;/'
+bad "Stage Manager: iPadOS 18's number of windows left to the watcher (up to 1.9.5.2)" sm 's/^    if \(gSMLimitLater\) DMSMLimitTick\(\);$//'
 bad "Stage Manager: a skipped desktop leaves its mark" sm 's/^    if \(says == MSBDRestoreSkip\) unlink\(mark\);//'
 bad "Stage Manager: a crash long after it counts" rule 's/^#define kMSBDSMRestoreEndsIn 30.0/#define kMSBDSMRestoreEndsIn 1e9/'
 bad "another display: a mark of this start is asked about" tv 's/^    if \(gMSWTVAsked\) return MSBDRestoreGo;//'

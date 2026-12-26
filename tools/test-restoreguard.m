@@ -70,8 +70,9 @@ static char gReports[600];
 #include "../common/RestoreGuard.h"
 #endif
 
-typedef struct { int restored, saveOn, looks, smAsked, smDone, ended, smBack, smSkipped, tvBack[2]; double restoredAt, smBackAt, tvBackAt[2]; } Out;
+typedef struct { int restored, saveOn, looks, smAsked, smDone, ended, smBack, smSkipped, tvBack[2]; double restoredAt, smBackAt, tvBackAt[2]; int smCap, coverAsked; } Out;
 static Out *gOut;   // (shared with the test)
+static BOOL DMCoverSheetShown(void);
 static BOOL gLocked, gDMScreenOff, gWindowSaveOn, gRestoringWindows, gRestoreRefitTop, gRestoreRefitSize;
 static id gOverlay, gRestorePlan, gRestorePlaced;
 static int gRestorePending, gDMWindowsRoomPending = -1, gDMBarSize;
@@ -134,6 +135,9 @@ static void DMRestoreStep(NSArray *wins, NSUInteger i, NSDictionary *state, int 
 // ---- Stage Manager's side
 static BOOL gSMRestoreDone, gSMRestoreTimedOut, gSMHomeOn = YES, gAtHome, gCover, gEngineOff;   // (gEngineOff: iPadOS's Stage Manager is switched off)
 static double gSMHomeStart;
+static BOOL gSMLimitLater = NO;                             // (iPadOS 18: how many windows a desktop takes is not read yet)
+static int gCap = 7;                                        // (... and what is planned with until then: 4)
+static void DMSMLimitTick(void) { if (gSMLimitLater) { gSMLimitLater = NO; gCap = 7; } }
 static void DMSMRoomTick(void) { }
 static BOOL DMSMFree(void) { return !gEngineOff; }
 static BOOL DMSMEngine(void) { return !gEngineOff; }
@@ -141,7 +145,7 @@ static NSArray *DMSMRecentStages(void) { return @[@1]; }
 static id DMSMHomeCurrentState(void) { return @1; }
 static BOOL DMSMHomeStateOf(id s, long long *env, id *shown) { (void)s; *env = gAtHome ? 1 : 2; *shown = nil; return YES; }
 static BOOL DMSMHomeUILocked(void) { return gLocked; }
-static BOOL DMCoverSheetShown(void) { return gCover; }
+static int gCoverAsked; static BOOL DMCoverSheetShown(void) { gCoverAsked++; return gCover; }
 static BOOL DMSMSwitchOnSettled(void) { return YES; }
 static BOOL DMMSWForMain(void) { return gAtHome; }   // (stands for the lines after it: an app in front is not the Home Screen)
 #define MSBD_STAGE_MODULE_SHARED static
@@ -150,7 +154,7 @@ static BOOL DMMSWForMain(void) { return gAtHome; }   // (stands for the lines af
 static void SimDesk(int says, int ends) {
     if (says == MSBDRestoreSkip) { gOut->smSkipped++; return; }
     MSBDRestoreMarkWrite(MSBD_SM_RESTORE_MARK, ends + 1);
-    gOut->smBack++; gOut->smBackAt = gNow;
+    gOut->smBack++; gOut->smBackAt = gNow; gOut->smCap = gCap;
     if (gCrashAfter >= 0) { SimAfter(gCrashAfter, ^{ if (gReportLate >= 0) PendingReport(gNow, gNow + gReportLate); gDead = YES; }); return; }
     if (gEndAfter >= 0) { SimAfter(gEndAfter, ^{ gDead = YES; }); return; }
     SimAfter(20.0, ^{ unlink(MSBD_SM_RESTORE_MARK); });
@@ -222,7 +226,7 @@ static Out Start(double at, double until, void (^script)(void)) {
                 @autoreleasepool { ((void (^)(void))next[2])(); }
                 SimStampNow();
             }
-            gOut->saveOn = gWindowSaveOn; gOut->smDone = gSMRestoreDone; gOut->ended = gDead;
+            gOut->coverAsked = gCoverAsked; gOut->saveOn = gWindowSaveOn; gOut->smDone = gSMRestoreDone; gOut->ended = gDead;
         }
         _exit(0);
     }
@@ -253,7 +257,16 @@ int main(void) { @autoreleasepool {
     check("unlocked: the windows come back at 3.5 s, saving goes on, no mark is left", o.restored == 1 && o.saveOn && fabs(o.restoredAt - 1003.5) < 0.01 && !MarkThere());
     Fresh(); o = Start(1000, 120, ^{ gLocked = YES; At(40, ^{ Unlock(); }); });
     check("locked for 40 s: they come back at the unlock", o.restored == 1 && fabs(o.restoredAt - 1040) < 0.01);
+    // (677: an iPad without a passcode is never "locked" for SpringBoard, only dark or behind its Lock Screen)
+    Fresh(); o = Start(1000, 9 * 3600, ^{ gDMScreenOff = YES; At(8 * 3600, ^{ gCover = YES; Wake(); }); At(8 * 3600 + 20, ^{ gCover = NO; Post("com.apple.springboard.lockstate"); }); });
+    check("no passcode, SpringBoard started anew in the dark: no app is opened in the night, nor behind the Lock Screen", o.restored == 1 && o.restoredAt >= 1000 + 8 * 3600 + 20 && o.restoredAt < 1000 + 8 * 3600 + 23);
 
+    Fresh(); o = Start(1000, 120, ^{ gLocked = YES; At(40, ^{ gCover = YES; Unlock(); }); At(41.5, ^{ gCover = NO; }); });
+    check("unlocked while the Lock Screen still slides away: a moment after it is gone, not 2 s later over what the user opened", o.restored == 1 && o.restoredAt >= 1041.5 && o.restoredAt < 1041.9);
+    Fresh(); o = Start(1000, 120, ^{ gLocked = YES; At(40, ^{ gCover = YES; Unlock(); }); At(40.6, ^{ gCover = NO; }); });
+    check("... a quick one: within a quarter of a second", o.restored == 1 && o.restoredAt >= 1040.6 && o.restoredAt < 1041);
+    Fresh(); o = Start(1000, 700, ^{ gCover = YES; At(600, ^{ gCover = NO; Post("com.apple.springboard.lockstate"); }); });
+    check("no passcode, ten minutes at the Lock Screen with the screen on: a look every 2 s, not four a second, and they come back when it goes", o.restored == 1 && o.restoredAt >= 1600 && o.restoredAt < 1601 && o.coverAsked > 200 && o.coverAsked < 700);
     printf("-- locked for long (fault 1)\n");
     Fresh(); o = Start(1000, 22 * 60 + 60, ^{ gLocked = YES; At(30, ^{ Sleep(); }); At(21 * 60, ^{ Wake(); }); At(21 * 60 + 3, ^{ Unlock(); }); });
     check("locked for 21 min with the screen off: the windows come back at the unlock", o.restored == 1 && fabs(o.restoredAt - (1000 + 21 * 60 + 3)) < 0.01);
@@ -335,6 +348,11 @@ int main(void) { @autoreleasepool {
     #define SM_MARK() ({ struct stat st_; stat("/tmp/macstatusbar-smrestore-guard", &st_) == 0; })
     Fresh(); o = Start(1000, 60, home);
     check("the usual start: it comes back after a second, no mark is left 20 s later", o.smBack == 1 && o.smBackAt <= 1001.5 && !SM_MARK());
+    check("  ... planned with SpringBoard's own number of windows", o.smCap == 7);
+    Fresh(); o = Start(1000, 60, ^{ gSMLimitLater = YES; gCap = 4; At(8, ^{ DMSMLimitTick(); }); home(); });   // (the watcher's first look: 8 s after the start)
+    check("iPadOS 18, where that number is read later: read before the desktop is planned (five to seven windows were given up at the fifth)", o.smBack == 1 && o.smBackAt <= 1001.5 && o.smCap == 7);
+    Fresh(); o = Start(1000, 60, ^{ gSMLimitLater = YES; gCap = 4; gLocked = YES; At(8, ^{ DMSMLimitTick(); }); At(12, ^{ gLocked = NO; }); home(); });
+    check("  ... locked until after the watcher's first look: as before", o.smBack == 1 && o.smBackAt >= 1012 && o.smCap == 7);
     Fresh(); o = Start(1000, 60, ^{ gEndAfter = 5; home(); });
     check("(a respring 5 s after it was asked for leaves its mark)", o.smBack == 1 && o.ended && SM_MARK());
     o = Start(1010, 60, home);

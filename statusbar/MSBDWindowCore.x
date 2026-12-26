@@ -359,6 +359,11 @@ static void DMInvalidateEngineCache(void);
 // had windowing off gets it back on for free.
 // Cached like DMActiveEngine (kept a second, dropped on a preferences change): it read the preferences on every call, and the Stage Manager engine
 // asks through DMSMEngine() on every touch event and every window card / grabber layout (logic test 29 Sep, P1).
+// Turned off, it is off from the next respring on, as its question says ("Later"): an engine whose library is loaded goes on until then. Taken as gone at once,
+// Apple's Stage Manager came on beside it ten seconds later, its own settings were given back while it ran, and the Window menu and a display's desktop went
+// with its windows still up (694). Stage Manager as the engine has no library: it goes off in its own time, as before.
+static BOOL gWindowingRan;   // (on as this SpringBoard started)
+MSBD_INTERNAL BOOL MSBDStage_DMSMThirdPartyLoaded(void);
 static int gDMWindowingCache = -1;
 static CFTimeInterval gDMWindowingCacheAt = 0;
 static BOOL DMWindowingEnabled(void) {
@@ -369,9 +374,18 @@ static BOOL DMWindowingEnabled(void) {
     CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("windowingEnabled"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (v) { on = CFGetTypeID(v) == CFBooleanGetTypeID() ? CFBooleanGetValue(v) : YES; CFRelease(v); }
     else on = ![gEnginePref isEqualToString:@"off"];   // no switch value yet: fall back to the old picker's "Off", if that is what was chosen before
+    if (!on && gWindowingRan && MSBDStage_DMSMThirdPartyLoaded()) on = YES;
     gDMWindowingCache = on; gDMWindowingCacheAt = now;
     return on;
 }
+MSBD_INTERNAL void MSBDWin_DMWindowingNoteStart(void);
+MSBD_INTERNAL void MSBDWin_DMWindowingNoteStart(void) { gWindowingRan = NO; gDMWindowingCache = -1; gWindowingRan = DMWindowingEnabled(); }   // (once, when the settings are first read)
+// The user has windows off -- by the switch of today, or by the old picker's "Off" where the switch was never touched. (652: an icon's tap asked the picker
+// alone. With an old "Off" in it and the switch on again, every app opened full screen; with the switch off, Aerial still took the tap.) Not with the stock
+// status bar: the engine runs on its own there.
+static BOOL DMWindowingIsOff(void) { return !gStockBar && !DMWindowingEnabled(); }
+MSBD_INTERNAL BOOL MSBDWin_DMWindowingIsOff(void);
+MSBD_INTERNAL BOOL MSBDWin_DMWindowingIsOff(void) { return DMWindowingIsOff(); }
 static DMEngine DMActiveEngineUncached(void);
 // Cached: it read the preferences on every one of its ~95 call sites (several per 0.2 s tick). The answer is kept for a second, dropped at once on
 // a preferences change (DMPrefsChanged) and whenever one of the things it depends on changes (the crash-loop guard, Aerial's flavour, the engine pick).
@@ -1413,6 +1427,7 @@ static double DMDockSideStripNow(CGSize screen, int side) {
     if (gDMDockSideStripHeld > 0) return gDMDockSideStripHeld;
     double measured = -1.0; BOOL other = NO;
     for (UIWindow *w in DMAllWindows()) {
+        if (DMExternalScreenOf(w)) continue;   // (the iPad's Dock: a display of the iPad's size has one as well)
         if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || fabs(w.bounds.size.width - screen.width) >= 0.5 || fabs(w.bounds.size.height - screen.height) >= 0.5) continue;
         NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
         while (stack.count) {
@@ -1482,7 +1497,7 @@ MSBD_WINDOW_CORE_SHARED CGRect DMUsableArea(void) {
     CGFloat dockTop = portrait ? screen.height : screen.height - 84.0;
     BOOL foundDock = NO;
     for (UIWindow *w in DMAllWindows()) {
-        if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || DMExternalScreenOf(w)) continue;   // (the iPad's, also beside a display of its size)
         NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
@@ -1546,7 +1561,7 @@ MSBD_WINDOW_CORE_SHARED CGRect DMUsableArea(void) {
 static BOOL DMDockOnScreen(void) {
     CGSize screen = [UIScreen mainScreen].bounds.size;
     for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || w.alpha < 0.01 || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (w.hidden || w.alpha < 0.01 || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || DMExternalScreenOf(w)) continue;   // (the iPad's)
         NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
@@ -1562,7 +1577,7 @@ static BOOL DMDockOnScreen(void) {
 static CGFloat DMDockCenterX(void) {   // where the middle of the Dock is (the screen's middle when it cannot be measured)
     CGFloat centre = [UIScreen mainScreen].bounds.size.width / 2.0;
     for (UIWindow *w in DMAllWindows()) {
-        if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || DMExternalScreenOf(w)) continue;   // (another display has a Dock of its own, 1.9.5.3)
         NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
@@ -2078,7 +2093,7 @@ static void DMFixKeyboardHostIOS15(void) {
         long appSide = DMSceneSide(DMKeyboardHostOwningScene(host)); if (appSide != 3 && appSide != 4) appSide = so;
         long screenSide = ((long (*)(id, SEL))objc_msgSend)([UIApplication sharedApplication], NSSelectorFromString(@"activeInterfaceOrientation"));
         if (landscapeScreen && (so == 3 || so == 4)) { bounds = CGSizeMake(MIN(screen.width, screen.height), MAX(screen.width, screen.height)); t = CGAffineTransformMakeRotation(so == 4 && DMTestFlag("/tmp/msb-kbfix-old") ? M_PI_2 : DMKeyboardQuarterTurn(appSide, screenSide)); }
-        else if (!landscapeScreen && so == 1) { bounds = w.bounds.size; t = CGAffineTransformIdentity; }
+        else if (!landscapeScreen && (so == 1 || so == 2)) { bounds = w.bounds.size; t = CGAffineTransformIdentity; }   // (2: upside down, the window turns with it as for the two landscape sides; passed over, the keyboard kept the quarter turn of before, 678)
         else continue;   // scene and screen do not agree yet (a moment after a turn): nothing to set
         if (CGSizeEqualToSize(host.bounds.size, bounds) && CGAffineTransformEqualToTransform(host.transform, t) && fabs(host.center.x - centre.x) < 0.5 && fabs(host.center.y - centre.y) < 0.5) continue;
 #if DEBUG
@@ -2304,12 +2319,13 @@ static CGFloat DMMeasureKeyboardHosts(CGFloat *barLevelOut, NSString **hostDebug
     for (UIWindow *w in DMAllWindows()) {
         NSString *wc = NSStringFromClass([w class]);
         BOOL onMain = !w.screen || w.screen == mainScreen;
-        if ([wc isEqualToString:@"SBTransientOverlayWindow"]) { if (onMain && !w.hidden && w.alpha >= 0.01 && w.windowLevel + 1.0 > gPillTransientFloor) gPillTransientFloor = w.windowLevel + 1.0; continue; }
+        // (Spotlight's alone: over a call, an alarm or a Shortcuts question the keyboard's pill has no business, and took the taps in that corner, 701)
+        if ([wc isEqualToString:@"SBTransientOverlayWindow"]) { if (onMain && !w.hidden && w.alpha >= 0.01 && w.windowLevel + 1.0 > gPillTransientFloor && [NSStringFromClass([w.rootViewController class]) isEqualToString:@"SBSpotlightTransientOverlayViewController"]) gPillTransientFloor = w.windowLevel + 1.0; continue; }
         if ([wc isEqualToString:@"AXPassthroughWindow"]) { if (onMain) for (UIView *v in w.subviews) if ([NSStringFromClass([v class]) isEqualToString:@"_UIKeyboardLayerHostView"]) milkyWayKeyboard = v; continue; }
         if ([wc isEqualToString:@"SBMedusaHostedKeyboardWindow"]) { if (onMain) medusa = w; continue; }
         if ([wc isEqualToString:@"AerialKeyboardWindow"]) { if (onMain) aerialKeyboard = w; continue; }
         if (![wc isEqualToString:@"UITextEffectsWindow"]) continue;
-        if (w.hidden) continue;   // (a hidden one always counts 0 below: its views are not walked)
+        if (w.hidden || !onMain) continue;   // (a hidden one always counts 0 below: its views are not walked; another display's keyboard covers nothing of the iPad's, 1.9.5.3)
         NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
@@ -3207,7 +3223,9 @@ __attribute__((noinline)) static BOOL DMOpenRequestKept(id request, NSString *bu
 }
 %end
 %end
+static BOOL gQuitHooksIn;
 static void DMHookQuitTapHold(void) {
+    gQuitHooksIn = YES;
     static BOOL done = NO; if (done) return;
     done = YES;
     Method request = class_getInstanceMethod(objc_getClass("SBMainWorkspace"), @selector(_handleOpenApplicationRequest:options:activationSettings:origin:withResult:));
@@ -3495,7 +3513,7 @@ static void DMCPUSample(double seconds) {
 %group WindowingOff
 %hook SBIconView
 - (void)_handleTap {
-    if ([gEnginePref isEqualToString:@"off"] && DMAerialInstalled() && DMAerialToggleOn()) {
+    if (DMWindowingIsOff() && DMAerialInstalled() && DMAerialToggleOn()) {
         MSBDAerialTapBegins();
         %orig;
         MSBDAerialTapEnds();
@@ -3549,6 +3567,8 @@ static void DMCPUSample(double seconds) {
 // does it first -- with the Stage Manager engine only that window leaves its stage, also from a stage not on screen -- then the app killed and its
 // switcher card removed where it is alone. ForceQuitMenu killed the app and deleted every layout holding it: every other window of the Stage
 // Manager desktop went with it (1.3.5 logic test H1, iPad 2: Maps and Clock lost with a Settings force quit from its icon).
+static BOOL gQuitHooksIn = NO;   // (DMHookQuitTapHold ran: the status bar part runs, and an app opened again during its quit is held)
+__attribute__((visibility("default"))) BOOL MSBDForceQuitReady(void) { return gQuitHooksIn; }   // (forcequitmenu/ForceQuitMenu.x, found with dlsym)
 __attribute__((visibility("default"))) void MSBDForceQuitApp(NSString *bundleID) { DM_FEATURE_MARK("force-quit-one-path"); DMForceQuitBundle(bundleID); }
 __attribute__((visibility("default"))) NSSet<NSString *> *MSBDAppsWithWindows(void) {
     if (!DMSMEngine()) return nil;

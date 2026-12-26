@@ -19,6 +19,8 @@
 #import "CrashGuard.h"
 #import "CrashExplain.h"
 #include "Asked.h"
+#include "ChoicyLets.h"   // (Choicy's list for every process, and the programs that overwrite it)
+#include "EnginesApply.h"   // (the root helper's word that it has given the engines back, or lets them load again)
 
 #define MSBD_TWEAKDIR @"/var/jb/usr/lib/TweakInject"
 #define MSBD_CHOICY @"/var/jb/var/mobile/Library/Preferences/com.opa334.choicyprefs.plist"
@@ -42,7 +44,7 @@ static BOOL MSBDLineEnabled(NSString *line) {
 	if (!MSBDFileExists(dylib) && MSBDFileExists(disabled)) return NO;   // iCleaner Pro
 	if (!MSBDChoicyInstalled()) return YES;
 	NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:MSBD_CHOICY];
-	if ([c[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] && [c[@"globalDeniedTweaks"] containsObject:line]) return NO;
+	if ([c[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] && [c[@"globalDeniedTweaks"] containsObject:line] && MSBDChoicyGlobalCounts(c, kMSBDChoicySpringBoard)) return NO;
 	NSDictionary *sb = [c[@"appSettings"] isKindOfClass:[NSDictionary class]] ? c[@"appSettings"][@"com.apple.springboard"] : nil;
 	if ([sb isKindOfClass:[NSDictionary class]] && [sb[@"customTweakConfigurationEnabled"] boolValue] && ![sb[@"tweakInjectionDisabled"] boolValue]) {
 		NSInteger mode = MSBDChoicyMode(sb);
@@ -72,7 +74,7 @@ static BOOL MSBDChoicySetLine(NSString *line, BOOL on) {
 	if (!on && ![global containsObject:line]) { [global addObject:line]; MSBDRecord(record, @"globalDeniedTweaks", line, YES); changed = YES; }
 	if (on && [global containsObject:line]) { while ([global containsObject:line]) [global removeObject:line]; MSBDRecord(record, @"globalDeniedTweaks", line, NO); changed = YES; }
 	prefs[@"globalDeniedTweaks"] = global;
-	if (on) {   // SpringBoard's own Choicy configuration, when in force, must not keep it off either
+	if (on || !MSBDChoicyGlobalCounts(prefs, kMSBDChoicySpringBoard)) {   // SpringBoard's own Choicy configuration, when in force, must not keep it off either -- nor on, where it overwrites the list for every process
 		NSMutableDictionary *apps = [prefs[@"appSettings"] isKindOfClass:[NSDictionary class]] ? [prefs[@"appSettings"] mutableCopy] : nil;
 		NSMutableDictionary *sb = [apps[@"com.apple.springboard"] isKindOfClass:[NSDictionary class]] ? [apps[@"com.apple.springboard"] mutableCopy] : nil;
 		NSInteger mode = MSBDChoicyMode(sb);
@@ -80,8 +82,10 @@ static BOOL MSBDChoicySetLine(NSString *line, BOOL on) {
 			NSString *key = mode == 2 ? @"deniedTweaks" : @"allowedTweaks";
 			NSMutableArray *list = [sb[key] isKindOfClass:[NSArray class]] ? [sb[key] mutableCopy] : [NSMutableArray new];
 			NSString *rk = [@"app.com.apple.springboard." stringByAppendingString:key];
-			if (mode == 2 && [list containsObject:line]) { while ([list containsObject:line]) [list removeObject:line]; MSBDRecord(record, rk, line, NO); changed = YES; }
-			if (mode == 1 && ![list containsObject:line]) { [list addObject:line]; MSBDRecord(record, rk, line, YES); changed = YES; }
+			if (!on && mode == 2 && ![list containsObject:line]) { [list addObject:line]; MSBDRecord(record, rk, line, YES); changed = YES; }
+			if (!on && mode == 1 && [list containsObject:line]) { while ([list containsObject:line]) [list removeObject:line]; MSBDRecord(record, rk, line, NO); changed = YES; }
+			if (on && mode == 2 && [list containsObject:line]) { while ([list containsObject:line]) [list removeObject:line]; MSBDRecord(record, rk, line, NO); changed = YES; }
+			if (on && mode == 1 && ![list containsObject:line]) { [list addObject:line]; MSBDRecord(record, rk, line, YES); changed = YES; }
 			sb[key] = list; apps[@"com.apple.springboard"] = sb; prefs[@"appSettings"] = apps;
 		}
 	}
@@ -123,6 +127,7 @@ static BOOL MSBDAskLine(NSString *line, BOOL on) {
 static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, void (^refresh)(void)) {
 	NSString *title = nil, *message = nil;
 	BOOL respring = NO;
+	uint64_t asked = [line isEqualToString:@"MacStatusBar"] && MSBDFileExists(@"/var/jb/usr/libexec/sshtoggled") ? MSBDEnginesNow() : 0;
 	if (MSBDChoicyInstalled()) {
 		MSBDChoicySetLine(line, on);
 		respring = MSBDLineEnabled(line) == on;
@@ -146,6 +151,8 @@ static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, vo
 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 			for (int i = 0; i < 30 && MSBDLineEnabled(line) != on; i++) [NSThread sleepForTimeInterval:0.1];
 			[NSThread sleepForTimeInterval:0.4];   // (the helper gives the engines back as soon as it sees the switch-off)
+			// (... and is waited for, 3 s at most: with Choicy the line above is true at once, and on a slow iPad the respring came with half of it given back, 694)
+			for (int i = 0; asked && i < 30 && !MSBDEnginesDoneSince(asked); i++) [NSThread sleepForTimeInterval:0.1];
 			dispatch_async(dispatch_get_main_queue(), ^{ MSBDRespring(); });
 		});
 	}]];
@@ -156,13 +163,28 @@ static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, vo
 // "Enable Anyway" (only shown on an untested iPadOS version, see VersionGate.h): saved, then the respring that makes it real is offered.
 #define MSBD_UNTESTED_CHANGED "com.besiktasliseba.macstatusbaranddock.untestedChanged"
 static inline BOOL MSBDLineRuns(NSString *line) { return MSBDLineEnabled(line) && MSBDGateWanted(); }   // (the Settings rows' On / Off)
+// Turned on again: the other window engines, BigSurCenter and Destra may load since the start without us (the root helper let them go). It keeps them out again before
+// the respring, or that start ran with all of them at once and asked for another one (SG-2). Waited for as the other Respring Now buttons do, 4 s at most.
+static uint64_t MSBDAskEnginesForStart(void) {
+	if (!MSBDFileExists(@"/var/jb/usr/libexec/sshtoggled")) return 0;
+	uint64_t asked = MSBDEnginesNow();
+	notify_post(MSBD_ENGINES_APPLY);
+	return asked;
+}
+static void MSBDRespringOnceApplied(uint64_t asked) {
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		for (int i = 0; asked && i < 40 && !MSBDEnginesDoneSince(asked); i++) [NSThread sleepForTimeInterval:0.1];
+		dispatch_async(dispatch_get_main_queue(), ^{ MSBDRespring(); });
+	});
+}
 static void MSBDSetUntested(BOOL on, UIViewController *presenter, void (^refresh)(void)) {
 	CFPreferencesSetValue(CFSTR(MSBD_GATE_KEY), on ? kCFBooleanTrue : kCFBooleanFalse, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	CFPreferencesSetValue(CFSTR(MSBD_GUARD_ACTION_KEY), NULL, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);   // (the crash guard's note goes)
 	CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	notify_post(MSBD_UNTESTED_CHANGED);
+	uint64_t asked = on ? MSBDAskEnginesForStart() : 0;
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:on ? @"MacStatusBar&Dock turns on after a respring." : @"MacStatusBar&Dock turns off after a respring." preferredStyle:UIAlertControllerStyleAlert];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespring(); }]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespringOnceApplied(asked); }]];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
 	[presenter presentViewController:alert animated:YES completion:nil];
 }
@@ -174,8 +196,9 @@ static void MSBDLeaveSafeMode(UIViewController *presenter, void (^refresh)(void)
 	CFPreferencesSetValue(CFSTR(MSBD_GUARD_ACTION_KEY), NULL, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	notify_post(MSBD_UNTESTED_CHANGED);
+	uint64_t asked = MSBDAskEnginesForStart();
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:message preferredStyle:UIAlertControllerStyleAlert];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespring(); }]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespringOnceApplied(asked); }]];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
 	[presenter presentViewController:alert animated:YES completion:nil];
 }

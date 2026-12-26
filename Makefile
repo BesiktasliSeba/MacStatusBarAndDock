@@ -52,6 +52,8 @@ endif
 SUBPROJECTS += statusbar macsettings dock appbridge mixaudio forcequitmenu graveescape tabmute volumeglobe brightnesskey spotlight prewarmblock ccmodule installanyway
 # The Dock's Trash ejects a drive dropped on it through this helper (it has StorageKit's eject entitlement; SpringBoard does not): ejecthelper/.
 SUBPROJECTS += ejecthelper
+# Finder's archives (zip, rar, 7z, tar ...) are read and made in a process of its own: archivehelper/ with third_party/libarchive.
+SUBPROJECTS += archivehelper
 # The Charge Limit's job (launchd com.besiktasliseba.chargelimit, root): holds the battery at the limit set in Settings: chargehelper/.
 SUBPROJECTS += chargehelper
 # Settings > Displays > Rotation, iPadOS 16 to 18: turns the motion of mice and trackpads while a display stands turned: tvpointerhelper/.
@@ -95,6 +97,7 @@ internal-stage::
 	$(ECHO_NOTHING)set -e; T="$(THEOS_STAGING_DIR)"; D="$$T/Library/MobileSubstrate/DynamicLibraries"; P="$$T/usr/lib/MacStatusBarAndDock"; \
 	mkdir -p "$$P"; \
 	mkdir -p "$$P/third_party/KeyPilot"; cp -f third_party/KeyPilot/LICENSE "$$P/third_party/KeyPilot/LICENSE"; \
+	mkdir -p "$$P/third_party/libarchive"; cp -f third_party/libarchive/COPYING "$$P/third_party/libarchive/COPYING"; \
 	for n in $(PAYLOADS); do mv -f "$$D/$$n.dylib" "$$P/$$n.dylib"; rm -f "$$D/$$n.plist"; done; \
 	mv -f "$$D/MacInstallAnyway.dylib" "$$D/MacInstallAnyway.plist" "$$P/"; \
 	left=$$(ls "$$D" | grep -v -E '^(MacStatusBar|MacDock)\.(dylib|plist)$$' || true); [ -z "$$left" ] || { echo "unexpected files in the tweak folder: $$left"; exit 1; }; \
@@ -114,3 +117,10 @@ internal-stage::
 	{ echo "commit $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "dirty $$(if [ -n "$$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then echo 1; else echo 0; fi)"; \
 	  echo "debug $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),1,0)"; echo "version $(MSBD_BUILD_VERSION)"; } > "$$P/BuildInfo.txt"$(ECHO_END)
+
+# A release package is packed again with settings made for arm64 code: about 150 KB less to download, the same files (tools/pack-tighter.py). A debug
+# build is packed quickly and stays so.
+ifeq ($(findstring DEBUG,$(_THEOS_ON_SCHEMA)),)
+after-package::
+	$(ECHO_NOTHING)python3 -I tools/pack-tighter.py "$(_THEOS_DEB_PACKAGE_FILENAME)"$(ECHO_END)
+endif

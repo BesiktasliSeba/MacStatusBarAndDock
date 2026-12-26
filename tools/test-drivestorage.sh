@@ -80,6 +80,20 @@ if [ -d "$FWK/UIKit.framework" ]; then
     fi
 fi
 
+broke_scan() {   # broke_scan <what> <exact old text> <new text>: a copy of DriveStorageMeasure.h that must fail the live run
+    local d="$W/bs$((++bsn))"; mkdir -p "$d/macsettings/sshtoggled" "$d/tools" "$d/run"; ln -s "$PWD/../common" "$d/common"; cp ../macsettings/sshtoggled/*.h "$d/macsettings/sshtoggled/"
+    A="$2" B="$3" perl -0pe 's/\Q$ENV{A}\E/$ENV{B}/' ../macsettings/sshtoggled/DriveStorageMeasure.h > "$d/macsettings/sshtoggled/DriveStorageMeasure.h"; cp test-drivestorage-state.m "$d/tools/"
+    if cmp -s ../macsettings/sshtoggled/DriveStorageMeasure.h "$d/macsettings/sshtoggled/DriveStorageMeasure.h"; then echo "FAIL  broken copy ($1): its line is not there"; fails=1; return; fi
+    if ! (cd "$d/tools" && build_state "$d/t" "$d/run" "8589934592ULL" "-O1") > "$d/log" 2>&1; then echo "FAIL  broken copy ($1) does not build"; cat "$d/log" | head -5; fails=1; return; fi
+    "$d/t" "$d/run" > "$d/log" 2>&1 && { echo "FAIL  not caught: $1"; fails=1; return; }
+    grep -q '^FAIL  eject' "$d/log" && echo "PASS  caught: $1" || { echo "FAIL  not caught by an eject row: $1"; fails=1; }
+}
+bsn=0
+broke_scan "the scan goes on through an eject" 'if (__atomic_load_n(&gDSHold, __ATOMIC_SEQ_CST))' 'if (0)'
+broke_scan "nobody waits for it" 'dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));' ''
+broke_scan "a scan that was cut is not asked for again" '__atomic_store_n(&gDSCut, 1, __ATOMIC_SEQ_CST);' ''
+broke_scan "one is asked for after every eject" 'if (__atomic_exchange_n(&gDSCut, 0, __ATOMIC_SEQ_CST))' ''
+
 echo "-- 3. Wiring checks"
 H=../macsettings/sshtoggled/main.m; M=../macsettings/sshtoggled/DriveStorageMeasure.h; S=../common/DriveStorage.h; T=../common/DriveStorageState.h
 E=../common/DriveEject.h; R=../layout/DEBIAN/postrm; U=../macsettings/StorageDrives.m; MK=../macsettings/Makefile
@@ -90,6 +104,8 @@ check "helper: DriveStorageMeasure.h is part of the root helper and scans only o
 check "helper: at rest nothing runs; one pass at a time; a request that comes while one runs is done again after it" \
   "awk '/^static void DSDriveWork\(NSString \*why\) \{/{f=1} f&&/for \(;;\)/{a=1} f&&a&&/__atomic_exchange_n\(&gDSAgain, 0, __ATOMIC_SEQ_CST\)\) SIDSDriveRequest/{print \"ok\"; exit}' $M | grep -q ok \
    && grep -q 'if (gDSBusy) { __atomic_store_n(&gDSAgain, 1, __ATOMIC_SEQ_CST); return; }' $M && grep -q 'QOS_CLASS_UTILITY' $M"
+check "helper: an eject stops the scan first, waits until it has let go of the drive, and lets it go on at the end (700)" \
+  "awk '/^static void EjectRequest/{f=1} f&&/SIDSEjectBegins\(\);/{a=1} f&&a&&/SIDSEjectWait\(\);/{b=1} f&&b&&/MSBDRunHelperTimed\(kMSBDEjectHelperPath/{c=1} f&&c&&/gEjectBusy = 0;/{d=1} f&&d&&/SIDSEjectEnded\(\);/{print \"ok\"; exit} f&&/^}/{exit}' $H | grep -q ok"
 check "helper: throttled disk I/O with @try/@catch and default policy always restored after" \
   "grep -q 'setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE);' $M && grep -q '@try {' $M && grep -q '@catch (NSException' $M \
    && grep -q 'setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_DEFAULT);' $M"

@@ -85,7 +85,7 @@ check "  ... its hosts: on the iPad a native window (Display Settings; Esc and C
    && grep -q 'UIScreen \*screen = DMDispDesktopScreen(display, DMDispScreens());' \$W/fn && grep -q 'DMDispPanelWatchTouches();' \$W/fn && grep -q 'DMDispPanelKeys(YES, @\"opened\");' \$W/fn"
 check "  ... the TV panel closes by its red light, Esc (SpringBoard's key handling, after an open menu) and the escape gesture, and with its display" \
   "grep -q 'DMDispPanelClose(@\"the red light\");' $D && grep -q 'if (!gOverlay && DMDispPanelEscape(presses)) return;' $S \
-   && awk '/if \(gOverlay\) for \(UIPress \*p in presses\) if \(p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape\)/{a=NR} /if \(!gOverlay && DMDispPanelEscape\(presses\)\) return;/{b=NR} END{exit !(a && b > a)}' $S \
+   && awk '/if \(gOverlay && !MSBDComposingNow\(\)\) for \(UIPress \*p in presses\) if \(p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape\)/{a=NR} /if \(!gOverlay && DMDispPanelEscape\(presses\)\) return;/{b=NR} END{exit !(a && b > a)}' $S \
    && grep -q 'DMDispPanelClose(@\"its display went away\");' $D && fn 'static BOOL DMDispPanelAXEscape(UIWindow \*self, SEL _cmd) {' $D && grep -q 'DMDispPanelClose' \$W/fn"
 # (review: the TV's panel held SpringBoard's keys for as long as it was open -- no typing in any app on the TV or the iPad, and Esc in any app closed
 #  it -- and kept them while the screen was off, over the Lock Screen's passcode)

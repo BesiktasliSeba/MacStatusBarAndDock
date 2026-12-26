@@ -43,6 +43,7 @@
 #import <fcntl.h>
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
+#include "../common/SteadyClock.h"   // (every "since" in here: the wall clock set back held a cut and kept the iPad awake on battery, 699)
 #import "../common/ChargeLimit.h"
 #import "../common/SleepGuard.h"
 #import "../common/DeviceGate.h"
@@ -588,7 +589,7 @@ static int LiveKeepAwake(NSString **what) {
     CFDictionaryRef all = NULL;
     if (IOPMCopyAssertionsByProcess(&all) != kIOReturnSuccess || !all) return -1;
     NSDictionary *byPID = (__bridge_transfer NSDictionary *)all;
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     NSMutableArray *live = [NSMutableArray array];
     for (id pid in byPID) {
         if (![pid respondsToSelector:@selector(intValue)] || [pid intValue] == getpid()) continue;
@@ -1036,7 +1037,7 @@ static void PowerdStartedOver(void) {
     RaiseAgainAfter(&gHold, @"ChargeInhibit", @"MacStatusBar&Dock Charge Limit (on hold)");
     RaiseAgainAfter(&gDown, @"DisableInflow", @"MacStatusBar&Dock Charge Limit (coming down to the limit)");
     Lower(&gAwakeNext);
-    RaiseAgainAfter(&gAwake, @"PreventUserIdleSystemSleep", AwakeName(gAwakeSlot)); gAwakeSince = [NSDate date].timeIntervalSince1970;
+    RaiseAgainAfter(&gAwake, @"PreventUserIdleSystemSleep", AwakeName(gAwakeSlot)); gAwakeSince = MSBDSteadyNow();
     gHoldPulsed = gCutPulsed = NO; gLastPulse = 0; gLastRefresh = gAwakeSince; gNoAnswer = 0;
 }
 
@@ -1059,7 +1060,7 @@ static void Publish(uint64_t w) {
 // and raises nothing until it is stopped (common/ChargeLimit.h MSBDChargeStopping).
 static double gStopAsked;
 static void LetGoForStop(BOOL first) {
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     if (first) gStopAsked = now;
     if (gPMU) SetPredictiveInhibit(NO);
     SocHoldOff();
@@ -1132,7 +1133,7 @@ static int PowerTimedDue(double now) {
 static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callbacks have no pool of their own, and the job runs for weeks)
     NSDictionary *b = gPrefetchedBatteryProps ?: BatteryProps();
     gPrefetchedBatteryProps = nil;
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     gLastPowerSnap = PowerSnapFrom(b);
     gLastEvalAt = now;
     if (MSBDChargeStopping(gStopAsked, now)) { LetGoForStop(NO); return; }   // (about to be stopped: nothing raised again)
@@ -1472,7 +1473,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             cdEval = Dict(b[@"ChargerData"]);
             evalNcr = [cdEval[@"NotChargingReason"] respondsToSelector:@selector(unsignedLongLongValue)] ? [cdEval[@"NotChargingReason"] unsignedLongLongValue] : 0;
             Log(@"cleared what an earlier job left with powerd (%@): %@; left now: %@", lo.what, r, after.hold || after.cut ? after.what : @"nothing");
-            gLeftoverSince = after.hold || after.cut || after.failed ? [NSDate date].timeIntervalSince1970 : 0;
+            gLeftoverSince = after.hold || after.cut || after.failed ? MSBDSteadyNow() : 0;
             gLeftoverInWaySince = 0; gLeftoverWhy = NULL;
         }
     }
@@ -1571,7 +1572,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
         if (!gHoldPulsed) {
             if (gPMU) SetPredictiveInhibit(NO);
             if (explicitHoldOff ? PulseOncePowerdAnswers(@"ChargeInhibit") : Pulse(@"ChargeInhibit")) {
-                gHoldPulsed = YES; gLastPulse = [NSDate date].timeIntervalSince1970;
+                gHoldPulsed = YES; gLastPulse = MSBDSteadyNow();
                 Log(@"self-check: not charging at %d %% though allowed (adapter %d W, %@, reasons 0x%llx; why: %s): hold raised and let go", soc, wi.watts, current, wi.ncr, MSBDBattWhyName(whyNot));
             }
         }
@@ -1592,7 +1593,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     }
     SocRemoveLeftovers();   // (a kept policy that is not the hold now: removed, looked at every minute until it is)
     gPrev = o.action;
-    SetTimer((plugged && holdOn) || gCutSeenSince > 0 || gLeftoverInWaySince > 0 || gSocLeft > 0 || (!wantCharge && (lo.failed || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30))));
+    SetTimer((plugged && holdOn && in.running) || gCutSeenSince > 0 || gLeftoverInWaySince > 0 || gSocLeft > 0 || ((!wantCharge || !in.running) && (lo.failed || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30))));   // (switched off: as with no limit, 682)
     // (218b: the battery service's own notes while our cut is up, in the 30 s after it ends and through the blip grace: common/ChargeLimit.h)
     BattServiceWatch(MSBDChargeServiceWatchOn(gDown && o.action == kMSBDChargeDown, gOwnCutEnded > 0 ? now - gOwnCutEnded : -1, gBlips.graced));
     SmcWatch(MSBDChargeSmcWatchOn(gSmcTrust.trust, gDown && o.action == kMSBDChargeDown));   // (304)
@@ -1602,7 +1603,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
 
 static void PowerLook(NSString *why) {   // (a note: looked at when what the job acts on changed, or a time it waits for has come)
     NSDictionary *b = BatteryProps();
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     MSBDChargePowerSnap cur = PowerSnapFrom(b);
     if (!MSBDChargePowerShouldEvaluate(&gLastPowerSnap, &cur, gLastEvalAt, now, gTimerFast == 1, PowerTimedDue(now))) return;
     gPrefetchedBatteryProps = b;
@@ -1636,7 +1637,7 @@ static void SmcWatch(BOOL on) {
 static IONotificationPortRef gBattNotePort;
 static io_object_t gBattNote;   // the interest note while the watch is on (0: off)
 static void BatteryServiceNote(void *refcon, io_service_t service, uint32_t type, void *arg) { @autoreleasepool {
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     if (!MSBDChargeServiceWatchOn(gDown && gPrev == kMSBDChargeDown, gOwnCutEnded > 0 ? now - gOwnCutEnded : -1, gBlips.graced)) { BattServiceWatch(NO); return; }
     NSMutableDictionary *few = [NSMutableDictionary dictionary];
     for (NSString *k in @[ @"AdapterDetails", @"AppleRawExternalConnected", @"ExternalConnected" ]) {
@@ -1697,7 +1698,7 @@ static BOOL ChargeWanted(void) {
 static void EndIdle(NSString *why) {
     // only once nothing of ours is raised (a cut ending is given its 30 s to settle, as Evaluate does) and no kept policy of iPadOS's charge limit
     // is left to remove (it would keep charging stopped at its level with the job gone): else the next tick looks again
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     SocRemoveLeftovers();
     if (gChteOn) SmcHoldSet(NO);
     if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;
@@ -1732,7 +1733,7 @@ static void EndIdle(NSString *why) {
 static double gFreshStartAt;   // (this job's own fresh start, or one that failed: when; 0: none)
 static void FreshCopyIfIdle(NSString *why) {
     if (!gPrefsCopyOld || !gIsJob || !gRunning) return;
-    double now = [NSDate date].timeIntervalSince1970;
+    double now = MSBDSteadyNow();
     if (gFreshStartAt > 0 && now - gFreshStartAt < 600) return;
     if (gStopAsked > 0 || MSBDChargeStopping(gStopAsked, now)) return;
     if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;   // (as EndIdle)
@@ -1835,7 +1836,7 @@ int main(int argc, char **argv) {
             // (275: the SMC's own charge inhibit: its value, whether the job set it, and whether the hold moved to it on this iPadOS build)
             NSDictionary *stFile = [NSDictionary dictionaryWithContentsOfFile:@kStateFile], *smcKnown = Dict(stFile[@"smcHold"]);
             int chte = gBattery && !gPMU ? SmcChteRead() : -1;
-            double smcAt = [smcKnown[@"at"] respondsToSelector:@selector(doubleValue)] ? [smcKnown[@"at"] doubleValue] : 0, nowS = [NSDate date].timeIntervalSince1970;
+            double smcAt = [smcKnown[@"at"] respondsToSelector:@selector(doubleValue)] ? [smcKnown[@"at"] doubleValue] : 0, nowS = MSBDSteadyNow();
             BOOL smcApplies = chte >= 0 && !socHere && [smcKnown[@"key"] isKindOfClass:[NSString class]] &&
                               MSBDChargeHoldKnownIgnored([smcKnown[@"key"] UTF8String], smcAt, SmcHoldKey().UTF8String, nowS);
             printf("the SMC's charge inhibit (CHTE): %s%s; the hold moved to it: %s\n", chte < 0 ? "not here" : chte ? "1 (charging inhibited)" : "0",
@@ -1852,7 +1853,7 @@ int main(int argc, char **argv) {
             gSoc = jobSoc; gSmcHold = jobSmc;
             NSDictionary *known = Dict([NSDictionary dictionaryWithContentsOfFile:@kStateFile][@"holdIgnored"]);
             NSString *was = [known[@"key"] isKindOfClass:[NSString class]] ? known[@"key"] : nil;
-            double at = [known[@"at"] respondsToSelector:@selector(doubleValue)] ? [known[@"at"] doubleValue] : 0, nowT = [NSDate date].timeIntervalSince1970;
+            double at = [known[@"at"] respondsToSelector:@selector(doubleValue)] ? [known[@"at"] doubleValue] : 0, nowT = MSBDSteadyNow();
             if (!was.length) printf("hold remembered as not taking: none (this adapter: %s)\n", key.UTF8String);
             else printf("hold remembered as not taking: %s, %.1f days ago: %s (this adapter: %s)\n", was.UTF8String, (nowT - at) / 86400,
                         MSBDChargeHoldKnownIgnored(was.UTF8String, at, key.UTF8String, nowT) ? "applies to this adapter (tried again when the hold is due)" : "not this adapter, or more than 7 days ago",
@@ -1874,7 +1875,7 @@ int main(int argc, char **argv) {
         gIsJob = YES;   // (its reads of the settings follow cfprefsd's restarts: PrefsCopyOld)
         // First of all, before anything that could fail: what an earlier run can have left (the PMU key, a hold in the driver) is let go. (A fresh
         // start of this job: the one before held nothing, FreshCopyIfIdle.)
-        if (fresh) { gFreshStartAt = [NSDate date].timeIntervalSince1970; Log(@"started over as a fresh process (cfprefsd had started over): settings read anew"); }
+        if (fresh) { gFreshStartAt = MSBDSteadyNow(); Log(@"started over as a fresh process (cfprefsd had started over): settings read anew"); }
         else ResetCharging(nil, NO, NO);
         // (660: a charge inhibit of an earlier run (CHTE) that could not be written back just now is still ours: tried again at every look, whether
         //  something is set or not. Forgotten at the start, the iPad did not charge any more: with the limit on the job took charging for allowed,
@@ -1911,7 +1912,7 @@ int main(int argc, char **argv) {
             dispatch_resume(signals[i]);
         }
         gState = [NSMutableDictionary dictionaryWithContentsOfFile:@kStateFile] ?: [NSMutableDictionary dictionary];
-        double now = [NSDate date].timeIntervalSince1970;
+        double now = MSBDSteadyNow();
         if (!StateDouble(@"firstStart")) gState[@"firstStart"] = @(now);
         // a start loop (5 starts in 10 minutes): idle for this run, holding nothing (a fresh start is no new start)
         NSMutableArray *starts = [NSMutableArray array];
@@ -1952,7 +1953,7 @@ int main(int argc, char **argv) {
         int t5 = 0, t6 = 0;
         notify_register_dispatch(MSBD_CHARGE_STOP, &t5, dispatch_get_main_queue(), ^(int t) { LetGoForStop(YES); });
         notify_register_dispatch(MSBD_SG_POWERD, &t6, dispatch_get_main_queue(), ^(int t) {
-            if (MSBDChargeStopping(gStopAsked, [NSDate date].timeIntervalSince1970)) return;
+            if (MSBDChargeStopping(gStopAsked, MSBDSteadyNow())) return;
             PowerdStartedOver(); Log(@"powerd was started over (the Sleep Guard, or msbdcharge --reset): ours raised anew"); Evaluate(@"powerd started over");
         });
         gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());

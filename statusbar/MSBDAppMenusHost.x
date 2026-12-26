@@ -72,6 +72,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "TitleBarRule.h"
 #include "WindowMinSize.h"
 #include "SMWindowKey.h"
+#include "../common/ArchiveRule.h"   // (MSBD_ARCHIVES_SHIPPED)
 #include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
 #include "../common/CrossPartAPI.h"
 #include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
@@ -212,6 +213,7 @@ static BOOL DMWindowedLaunchEligible(NSString *bundleID) {   // would this launc
     if ([bundleID isEqualToString:@"com.apple.springboard"] || !DMHasHomeIcon(bundleID)) return NO;   // only apps with an icon
     id lock = DMSBManager("SBLockScreenManager");
     if (DMLockUp(lock)) return NO;   // Camera from the lock screen etc.
+    if (MSBDGuidedAccessActive()) return NO;   // (iPadOS's own way, which Guided Access refuses: a window of another app came up inside the session, 701)
     NSNumber *until = gWindowLaunchUntil[bundleID];
     if (until && CACurrentMediaTime() < until.doubleValue) return NO;   // the launch we started ourselves
     return YES;
@@ -978,7 +980,7 @@ __attribute__((noinline)) static void DMAMApplyPref(BOOL on) {
 MSBD_MENU_BAR_SHARED CGFloat DMAMTitleWidth(NSString *text, UIFont *baseFont) {
     static NSMutableDictionary<NSString *, NSNumber *> *widths;
     if (!widths) widths = [NSMutableDictionary dictionary];
-    NSString *k = [NSString stringWithFormat:@"%.2f|%@", baseFont.pointSize, text ?: @""];
+    NSString *k = [NSString stringWithFormat:@"%.2f%d|%@", baseFont.pointSize, UIAccessibilityIsBoldTextEnabled(), text ?: @""];
     NSNumber *w = widths[k];
     if (!w) {
         UIFont *f = [UIFont systemFontOfSize:baseFont.pointSize weight:UIFontWeightRegular];
@@ -1212,13 +1214,20 @@ MSBD_MENU_BAR_SHARED void DMOpenFinderFileMenu(UIButton *btn) {
     NSArray *items = @[
         [[DMRow alloc] initWithTitle:@"New Finder Window" enabled:YES handler:DMCloseThen(^{ DMFinderOpen(nil, YES); })],
         DMFinderRow(@"New Folder", @"⇧⌘N", f, here, ^(DMFinderWindow *w) { [w dm_newFolder]; }),
+        DMFinderRow([f dm_selectedItems].count > 1 ? [NSString stringWithFormat:@"New Folder with Selection (%lu Items)", (unsigned long)[f dm_selectedItems].count] : @"New Folder with Selection", @"⌃⌘N", f, sel && [f dm_canGroup], ^(DMFinderWindow *w) { [w dm_groupSelected]; }),
         DMFinderRow(@"New Text File", nil, f, here, ^(DMFinderWindow *w) { [w dm_newTextFile]; }),
         [NSNull null],
         DMFinderRow(@"Open", @"⌘O", f, sel, ^(DMFinderWindow *w) { [w dm_openSelected]; }),
         DMFinderRow(@"Quick Look", @"Space", f, sel, ^(DMFinderWindow *w) { [w dm_quickLookSelected]; }),
         DMFinderRow(@"Get Info", @"⌘I", f, sel, ^(DMFinderWindow *w) { [w dm_infoSelected]; }),
-        DMFinderRow(@"Rename", @"\u21A9\uFE0E", f, change && [f dm_selectedItems].count == 1, ^(DMFinderWindow *w) { [w dm_renameSelected]; }),
+        [f dm_selectedItems].count > 1 ? DMFinderRow([NSString stringWithFormat:@"Rename %lu Items…", (unsigned long)[f dm_selectedItems].count], nil, f, change, ^(DMFinderWindow *w) { [w dm_renameManySelected]; })
+            : DMFinderRow(@"Rename", @"\u21A9\uFE0E", f, change, ^(DMFinderWindow *w) { [w dm_renameSelected]; }),
         DMFinderRow(@"Duplicate", @"⌘D", f, sel && here, ^(DMFinderWindow *w) { [w dm_duplicateSelected]; }),
+#if MSBD_ARCHIVES_SHIPPED
+        DMFinderRow(@"Compress", nil, f, sel && [f dm_canCompressSelected], ^(DMFinderWindow *w) { [w dm_compressSelected]; }),
+#endif
+        DMFinderRow(@"Make Alias", @"⌃⌘A", f, sel && [f dm_canMakeAlias], ^(DMFinderWindow *w) { [w dm_makeAliases]; }),
+        DMFinderRow(@"Show Original", @"⌘R", f, sel && [f dm_canShowOriginal], ^(DMFinderWindow *w) { [w dm_showOriginal]; }),
         [NSNull null],
         inTrash ? DMFinderRow(@"Put Back", @"⌘⌫", f, sel, ^(DMFinderWindow *w) { [w dm_trashSelected]; })
                 : DMFinderRow(@"Move to Trash", @"⌘⌫", f, change, ^(DMFinderWindow *w) { [w dm_trashSelected]; }),
@@ -1299,10 +1308,20 @@ MSBD_MENU_BAR_SHARED void DMOpenFinderViewMenu(UIButton *btn) {
 }
 MSBD_MENU_BAR_SHARED NSString *DMNativeActiveAppName(void) { return DMNativeActiveApp().appName; }
 
+// The Finder window a bar's Finder menu is about: the one in front on its own display (649: Empty Trash there turned the iPad's window to the Trash).
+static DMFinderWindow *DMFinderFrontForBar(UIView *bar) {
+#if MSBD_EXT15
+    if (DM_DISPDESK && MSBDDeskIsView(bar)) return MSBDFinderFrontOnDisplay();
+#endif
+    return DMFinderFront();
+}
 static void DMOpenFinderMenu(UIButton *btn) {
     NSMutableArray *finder = [NSMutableArray array];
     if (gFinderOn) [finder addObject:[[DMRow alloc] initWithTitle:@"New Finder Window" enabled:YES handler:DMCloseThen(^{ DMFinderOpen(nil, YES); })]];
-    if (DMFinderFront()) [finder addObject:[[DMRow alloc] initWithTitle:@"Empty Trash…" enabled:YES handler:DMCloseThen(^{ DMFinderWindow *f = DMFinderFront(); [f go:kFinderTrash]; [f emptyTrash]; })]];
+    __weak UIView *bar = btn;
+    if (DMFinderFrontForBar(btn)) { DMRow *empty = [[DMRow alloc] initWithTitle:@"Empty Trash…" enabled:YES handler:DMCloseThen(^{ DMFinderWindow *f = bar ? DMFinderFrontForBar(bar) : nil; [f go:kFinderTrash]; [f emptyTrash]; })];
+        empty.hint = @"⇧⌘⌫"; [finder addObject:empty];
+    }
     {
 #if MSBD_EXT15
         DMRow *pinRow = (DM_EXT15 && MSBExt15IsTVView(btn)) ? nil : DMWindowPinMenuRow(nil, NO);
@@ -1357,11 +1376,12 @@ static DMRow *DMShortcutRow(NSString *title, NSString *hint, BOOL enabled, uint3
 static void DMOpenFinderEditMenu(UIButton *btn, DMFinderWindow *f) {
     NSArray *items = @[
         DMFinderRow([f dm_undoTitle], @"⌘Z", f, [f dm_canUndo], ^(DMFinderWindow *w) { [w dm_undo]; }),
-        [[DMRow alloc] initWithTitle:@"Redo" enabled:NO handler:nil],
+        DMFinderRow([f dm_redoTitle], @"⇧⌘Z", f, [f dm_canRedo], ^(DMFinderWindow *w) { [w dm_redo]; }),
         [NSNull null],
         [[DMRow alloc] initWithTitle:@"Cut" enabled:NO handler:nil],
         DMFinderRow(@"Copy", @"⌘C", f, [f dm_selectedItem] != nil, ^(DMFinderWindow *w) { [w dm_keyCopy:nil]; }),
         DMFinderRow(gFinderClipboard.count > 1 ? [NSString stringWithFormat:@"Paste %lu Items", (unsigned long)gFinderClipboard.count] : @"Paste Item", @"⌘V", f, gFinderClipboard.count && [f dm_canWriteHere], ^(DMFinderWindow *w) { [w dm_keyPaste:nil]; }),
+        DMFinderRow(gFinderClipboard.count > 1 ? [NSString stringWithFormat:@"Move %lu Items Here", (unsigned long)gFinderClipboard.count] : @"Move Item Here", @"⌥⌘V", f, [f dm_canMoveHere], ^(DMFinderWindow *w) { [w dm_moveHere]; }),
         [NSNull null],
         DMFinderRow(@"Find…", @"⌘F", f, YES, ^(DMFinderWindow *w) { [w dm_keyFind:nil]; }),
     ];
@@ -2071,6 +2091,7 @@ MSBD_MENU_BAR_SHARED void DMOpenGoMenu(UIButton *btn) {
         NSString *p = r[@"p"];
         DMRow *row = [[DMRow alloc] initWithTitle:r[@"t"] enabled:YES handler:DMCloseThen(^{ DMFinderOpen(p, NO); })];
         if ([r[@"desktop"] boolValue]) row.hint = @"⇧⌘D";   // (Go > Desktop, as on a Mac)
+        else if (DMFinderFrontForBar(btn)) row.hint = @{@"Home": @"⇧⌘H", @"Documents": @"⇧⌘O", @"iCloud Drive": @"⇧⌘I", @"Applications": @"⇧⌘A", @"iPad": @"⇧⌘C", @"Downloads": @"⌥⌘L"}[r[@"t"]];   // (a Finder window's keys, FinderEdit.h)
         [places addObject:row];
     }
     NSMutableArray *items = [NSMutableArray array];
@@ -2454,10 +2475,12 @@ MSBD_MENU_BAR_SHARED void DMOpenAppMenu(UIButton *btn) {
         if (DM_EXT15 && MSBExt15IsTVView(btn)) [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ MSBExt15TVWindowAction(@"min"); })]];
         else
 #endif
-        if (DMBarFrontTVFills(DMExternalScreenOf(btn))) {   // (Zetsu: the app that fills that display, by its yellow light's way)
+        if (DMBarFrontTVFills(DMExternalScreenOf(btn))) {   // (any engine but Stage Manager: the app that fills that display, by its yellow light's way)
             UIScreen *tv = DMExternalScreenOf(btn);
             [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:YES handler:DMCloseThen(^{ DMBarFrontTVLight(tv, 1); })]];
-        } else
+        } else if (DMBarFrontTVForeign(DMExternalScreenOf(btn)))   // (several of iPadOS's windows there: none of ours to put away, 698)
+            [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:NO handler:nil]];
+        else
         [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })]];
 #if MSBD_EXT15
         DMRow *pinRow = (DM_EXT15 && MSBExt15IsTVView(btn)) ? nil : DMWindowPinMenuRow(barKey, otherBar);

@@ -84,7 +84,7 @@ C11
 run_c11() {
     local QP=$1 RN=$2 d=$3 flags=$4 q=$5
     mkdir -p "$d"
-    cp "$QP" "$d/QuitPurge.h" && cp "$RN" "$d/RecentSwitchNote.h" || return 99
+    cp "$QP" "$d/QuitPurge.h" && cp ../common/CommandKey.h "$d/CommandKey.h" && cp "$RN" "$d/RecentSwitchNote.h" || return 99
     xcrun clang -std=c11 -Wall -Wextra -Werror -Wpedantic $flags -I"$d" -o "$d/tr" "$W/test_rules.c" 2>"$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     local out
     out=$("$d/tr" "$d/recent.txt")

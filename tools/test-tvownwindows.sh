@@ -55,7 +55,7 @@ check() {
   grep -q '^    if (DM_DISPDESK) { UIView \*onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }' "$nw" || { echo "FAIL  a drag out of a window on the display rides on that display"; bad=1; }
   fnf '__attribute__((noinline)) static void DMFinderDragMove(' "$nw" | grep -q '^    if (DM_DISPDESK && MSBDDisplayDragMove(d, sp, option)) return;' || { echo "FAIL  a drag on the display asks the display what it is over"; bad=1; }
   fnf 'static void DMFinderDragEnd(' "$nw" | grep -q '^    if (DM_DISPDESK && MSBDDisplayDragEnd(d, sp, drop, option)) return;' || { echo "FAIL  a drag on the display ends on the display"; bad=1; }
-  awk '/^- \(void\)dm_dragPress:/{f=1} f{print} f && /^}/{exit}' "$nw" | grep -B3 '^                \[s dm_menuByHoldIn:v at:down\];' | tr -d '\n' | grep -q '#if MSBD_EXT15                if (DM_DISPDESK && MSBDDisplayWinIs(s)) return;.*#endif                \[s dm_menuByHoldIn:v at:down\];' \
+  awk '/^- \(void\)dm_dragPress:/{f=1} f{print} f && /^}/{exit}' "$nw" | grep -B3 '^                \[s dm_menuByHoldIn:v at:down of:held\];' | tr -d '\n' | grep -q '#if MSBD_EXT15                if (DM_DISPDESK && MSBDDisplayWinIs(s)) return;.*#endif                \[s dm_menuByHoldIn:v at:down of:held\];' \
     || { echo "FAIL  a held press in a window on the display opens no menu (the secondary click does)"; bad=1; }
   # 8 what has to reach a window by what it shows goes through every window of ours, the ones on the display too; closing Finder's windows as well
   fnf 'static NSArray<DMNativeWindow *> *DMNativeWindowsEverywhere(void) {' "$nw" | tr -d '\n' | grep -q '#if MSBD_EXT15    return MSBDDisplayWinsWith(gNativeWindows);#else    return \[gNativeWindows copy\];#endif' \

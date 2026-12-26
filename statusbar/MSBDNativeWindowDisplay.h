@@ -32,6 +32,8 @@ static BOOL MSBDDisplayWinIs(DMNativeWindow *w) { return DWIs(w); }
 static BOOL MSBDDisplayWinIsActive(DMNativeWindow *w) { return w && w == gDWActive; }
 static int MSBDDisplayWinEnter(DMNativeWindow *w) { if (!DWIs(w)) return 0; gDWScope++; return 1; }
 static void MSBDDisplayWinLeave(int *entered) { if (*entered && gDWScope > 0) gDWScope--; }
+MSBD_INTERNAL int MSBDDisplayWinScopeIn(DMNativeWindow *w) { return MSBDDisplayWinEnter(w); }   // (the title bar's double tap: MSBDWindowChrome.x)
+MSBD_INTERNAL void MSBDDisplayWinScopeOut(int *entered) { MSBDDisplayWinLeave(entered); }
 static BOOL MSBDDisplayWinDesk(CGRect *out) {
     if (gDWScope <= 0) return NO;
     CGRect a = MSBDDeskArea();
@@ -157,7 +159,8 @@ static BOOL MSBDDisplayWinShow(DMNativeWindow *w) {
     }
     w.hidden = NO;
     w.frame = DWClamp(w.frame, w.minSize);
-    DWSetActive(w);
+    if (gNativeQuiet && gDWActive != w) { [gDWList removeObjectIdenticalTo:w]; [gDWList addObject:w]; MSBDDeskFront(DWHolder(w)); [w setNeedsLayout]; }   // (nobody asked for it now: the active one stays)
+    else DWSetActive(w);
     BOOL back = w.dm_wasMinimized || MSBDGenieFlies(w);   // (or on its way with the Genie Effect still: turned round, or going on)
     CGRect target = (back && !MSBReduceMotion()) ? MSBDDeskDockRect() : CGRectNull;
     w.dm_wasMinimized = NO;
@@ -184,7 +187,7 @@ static BOOL MSBDDisplayWinClosed(DMNativeWindow *w) {
     objc_setAssociatedObject(w, &kDWHolderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBDDeskHolderGone(holder); });
     if (gDWActive == w) {
-        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && MSBDDeskHere(DWHolder(x))) next = x;
+        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && !x.dm_wasMinimized && MSBDDeskHere(DWHolder(x)) && (!next || next.dm_comesLast || !x.dm_comesLast)) next = x;
         DWSetActive(next);
     }
     return YES;
@@ -207,7 +210,7 @@ static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now) {
         if (!MSBDGenieIn(w, target, MSBDDockBottom, w.superview, landed)) MSBAnimateSpring(kMSBDSpringCalm, 0, UIViewAnimationOptionBeginFromCurrentState, ^{ w.transform = t; w.alpha = 0.0; }, landed);
     } else landed(YES);
     if (gDWActive == w) {
-        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && x != w && !x.dm_wasMinimized && MSBDDeskHere(DWHolder(x))) next = x;
+        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && x != w && !x.dm_wasMinimized && MSBDDeskHere(DWHolder(x)) && (!next || next.dm_comesLast || !x.dm_comesLast)) next = x;
         DWSetActive(next);
     }
     DMLog([NSString stringWithFormat:@"[native] %@ goes into the display's Dock", NSStringFromClass([w class])]);
@@ -224,7 +227,10 @@ static BOOL MSBDDisplayFinderDockTapped(void) {
     if (!MSBDDeskAsked()) return NO;
     NSMutableArray<DMNativeWindow *> *open = [NSMutableArray array], *mini = [NSMutableArray array];
     for (DMNativeWindow *w in gDWList ?: @[]) if ([w isKindOfClass:[DMFinderWindow class]] && MSBDDeskHere(DWHolder(w))) [(w.hidden || w.dm_wasMinimized) ? mini : open addObject:w];
+    DMNativeWindow *asks = DMProgressAsking();
     if (open.count) { for (DMNativeWindow *w in open) MSBDDeskFront(DWHolder(w)); DWSetActive(open.lastObject); }
+    if (asks && DWIs(asks) && MSBDDeskHere(DWHolder(asks))) DMProgressToFront();
+    else if (open.count) {}
     else if (mini.count) [mini.lastObject show];
     else DMFinderOpen(nil, YES);
     DMLog([NSString stringWithFormat:@"[finder] the display's Dock icon: %lu open there, %lu put away", (unsigned long)open.count, (unsigned long)mini.count]);
@@ -324,6 +330,7 @@ MSBD_INTERNAL void MSBDDisplayWinMenu(UIView *hit, CGPoint windowPoint) {
         if (!list && ([v isKindOfClass:[UITableView class]] || [v isKindOfClass:[UICollectionView class]])) list = v;
         if ([v isKindOfClass:[DMNativeWindow class]]) { w = (DMNativeWindow *)v; break; }
     }
+    if (list && DWIs(w) && [list.superview isKindOfClass:DMArchiveView.class]) { [(DMArchiveView *)list.superview dm_secondaryAt:[list convertPoint:windowPoint fromView:nil]]; return; }   // (Quick Look's list of what is in an archive)
     if (!list || !DWIs(w) || ![w isKindOfClass:[DMFinderWindow class]]) return;
     gDWSecondaryIn = list;
     ((void (*)(id, SEL, UIView *, CGPoint))objc_msgSend)(w, @selector(dm_secondaryClickIn:at:), list, [list convertPoint:windowPoint fromView:nil]);
@@ -334,7 +341,9 @@ MSBD_INTERNAL void MSBDDisplayWinStepBack(NSString *why) {   // (something else 
     DMLog([NSString stringWithFormat:@"[native] on the display: %@", why]);
     DWSetActive(nil);
 }
+static void DWDragCut(NSString *why);   // (below)
 MSBD_INTERNAL void MSBDDisplayWinsToIPad(NSString *why) {
+    DWDragCut(why);
     if (!gDWList.count) { gDWActive = nil; return; }
     for (DMNativeWindow *w in [gDWList copy]) DWToIPad(w, why);
     gDWActive = nil;
@@ -348,6 +357,15 @@ MSBD_INTERNAL void MSBDDisplayWinsArea(void) {   // (the display's free area cha
 }
 // ---- dragging files on the display: Finder's own drag (its picture, its rules, its file work); what lies under it is asked of the display ----
 static __weak DMFDrag *gDWDrag;   // (the drag that began in a window on the display)
+// The display goes with a file on the finger: it is put back. Its window goes to the iPad, the press in it with it, and the let go was then taken for one
+// over the iPad: into the folder, the app or the Trash that stood at the same numbers there (691).
+static void DWDragCut(NSString *why) {
+    DMFDrag *d = gDWDrag;
+    gDWDrag = nil;
+    if (!d || d.finished) return;
+    DMLog([NSString stringWithFormat:@"[fdrag] on the display: put back (%@)", why]);
+    DMFDFinish(d, NO);
+}
 static DMFinderWindow *DWFinderOf(UIView *hit) {
     for (UIView *v = hit; v; v = v.superview) if ([v isKindOfClass:[DMFinderWindow class]]) return (DWIs((DMNativeWindow *)v) && !v.hidden) ? (DMFinderWindow *)v : nil;
     return nil;
@@ -457,7 +475,8 @@ MSBD_INTERNAL BOOL MSBDDisplayWinKey(long code, long mods, BOOL down, NSString *
         return YES;
     }
     if (field && (mods & UIKeyModifierCommand) && !(mods & (UIKeyModifierControl | UIKeyModifierAlternate))) {   // (the text's own Command keys)
-        SEL act = code == 4 ? @selector(selectAll:) : code == 6 ? @selector(copy:) : code == 27 ? @selector(cut:) : code == 25 ? @selector(paste:) : NULL;
+        long at = MSBDCommandKey(code, plain.UTF8String);   // (the letter the layout types there, 770)
+        SEL act = at == 4 ? @selector(selectAll:) : at == 6 ? @selector(copy:) : at == 27 ? @selector(cut:) : at == 25 ? @selector(paste:) : NULL;
         if (act && [field canPerformAction:act withSender:nil]) {
             handledDown = code;
             ((void (*)(id, SEL, id))objc_msgSend)(field, act, nil);

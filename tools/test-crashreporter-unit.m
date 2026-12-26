@@ -6,6 +6,7 @@
 //  3. MSBDCrashReporterOpen() with MSBDNativeMayOpen == YES allocates and shows 620x520 DMCrashReportWindow : DMNativeWindow, lays out Summary / Backtrace / Raw .ips tabs, runs background 3-tier symbolication, and routes Reopen to MSBDOpenApp();
 //  4. Exported MSBDOpenLatestSpringBoardCrashReport() discovers the newest SpringBoard-*.ips in MSBD_CRASH_LOGS_PATH and opens DMCrashReportWindow.
 //  5. An unread report older than three minutes gets no card, a new one does; both count as read.
+//  7. What the reporter knows of an app that was opened later (653): in view in a window, since when it ran; a report still being written; crashes behind the Lock Screen.
 
 #import "../statusbar/MSBDCrashReporter.h"
 #define MSBD_CRASH_RULE_NO_IMPL 1
@@ -53,18 +54,40 @@ static int gLockAsked = 0;   // (asked once for each card that is about to come 
 @interface SBApplication ()
 @property (nonatomic, copy) NSString *testBundleID;
 @property (nonatomic, copy) NSString *testDisplayName;
+@property (nonatomic, strong) id testState, testInfo;
+@end
+@interface TestState : NSObject   // (SBApplication's processState)
+@property (nonatomic) int pid;
+@property (nonatomic) BOOL isForeground;
+@end
+@implementation TestState
+@end
+@interface TestInfo : NSObject
+@property (nonatomic, strong) NSURL *executableURL, *bundleURL;
+@end
+@implementation TestInfo
+@end
+@interface TestExit : NSObject   // (the exit's context: -underlyingContext -> -process -> -pid)
+@property (nonatomic) int pid;
+@end
+@implementation TestExit
+- (id)underlyingContext { return self; }
+- (id)process { return self; }
 @end
 @implementation SBApplication
 - (NSString *)bundleIdentifier { return _testBundleID; }
 - (NSString *)displayName { return _testDisplayName; }
+- (id)processState { return _testState; }
+- (id)info { return _testInfo; }
 @end
 
 @interface TestSBAppController : NSObject
-@property (nonatomic, strong) NSArray<SBApplication *> *apps;
+@property (nonatomic, strong) NSArray<SBApplication *> *apps, *running;
 - (NSArray *)allApplications;
 @end
 @implementation TestSBAppController
 - (NSArray *)allApplications { return _apps ?: @[]; }
+- (NSArray *)runningApplications { return _running ?: @[]; }
 @end
 
 // ---- Stand-in DMNativeWindow matching MSBDCoreInternal.h ----
@@ -113,6 +136,7 @@ static NSMutableArray<DMNativeWindow *> *gShownWindows = nil;
 - (void)zoom {}
 - (UIView *)dm_titleArea { return nil; }   // (174: the base's, a window that draws its own frame names its own)
 - (BOOL)dm_isChrome:(UIView *)v { return v == _titleBar; }
+- (BOOL)dm_comesLast { return NO; }
 @end
 
 @implementation DMNativeWindow (Sheet)
@@ -169,6 +193,18 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppWaitsForEngine(NSString *bu
 MSBD_INTERNAL UIWindow *MSBDNativeLayerWindow(void) { return nil; }
 MSBD_INTERNAL void MSBDMemorySetUserQuitCallback(MSBDUserQuitCallbackFn fn) { gRegisteredQuitFn = fn; }
 
+static int gCounted = 0;   // (how often the limits counted a crash)
+@implementation MSBDCrashRateLimiter (Test)
+- (MSBDRateDecision)t_evaluateBundle:(NSString *)b at:(double)now outCount:(int *)c outDefaultIgnore:(BOOL *)d { gCounted++; return [self t_evaluateBundle:b at:now outCount:c outDefaultIgnore:d]; }
+@end
+#ifdef MSBD_TEST_OLD_FRONT   // (the code up to 1.9.5.2 has none)
+static void NoteFront(void) {}
+static void LookAgain(void) {}
+#else
+static void NoteFront(void) { MSBDCrashReporterNoteFront(); }
+static void LookAgain(void) { MSBDCrashReporterLookAgain(); }
+#endif
+
 static UITextView *FindTextView(UIView *root) {
     if ([root isKindOfClass:[UITextView class]]) return (UITextView *)root;
     for (UIView *sub in root.subviews) {
@@ -205,6 +241,77 @@ int main(int argc, const char *argv[]) {
         gAppCtrl.apps = @[sampleApp];
         gFrontApp = sampleApp;
 
+        if (argc > 3 && !strcmp(argv[3], "front")) {
+            NSData *ipsData = [NSData dataWithContentsOfFile:[fixturesDir stringByAppendingPathComponent:@"real-156-app-own-code.ips"]], *report = [NSData dataWithContentsOfFile:[fixturesDir stringByAppendingPathComponent:@"real-156-exception-ours.ips"]];
+            MSBDCrashReporterLoadPrefs();
+            SpinMainRunLoop(0.1);
+            // 7. an app that was opened after the start (653)
+            SBApplication *late = [SBApplication new]; late.testBundleID = @"com.example.App"; late.testDisplayName = @"App";
+            TestState *st = [TestState new]; st.pid = 90001; st.isForeground = YES; late.testState = st;
+            TestInfo *info = [TestInfo new]; info.bundleURL = [NSURL fileURLWithPath:[workDir stringByAppendingPathComponent:@"App.app"]]; info.executableURL = [info.bundleURL URLByAppendingPathComponent:@"App"]; late.testInfo = info;
+            TestExit *ctx = [TestExit new]; ctx.pid = st.pid;
+            void (^next)(NSString *) = ^(NSString *bid) { late.testBundleID = bid; st.pid = ++ctx.pid; };   // (a process of its own each time)
+            gAppCtrl.apps = @[ late, sampleApp ]; gFrontApp = nil;   // (in a window: iPadOS names no app in front)
+            int (^ended)(NSString *, unsigned, unsigned long long) = ^int(NSString *bid, unsigned domain, unsigned long long code) {
+                int before = gLockAsked;
+                late.testBundleID = bid; gAppCtrl.running = @[];
+                MSBDCrashReporterNoteAppExit(late, bid, ctx, domain, code, NO);
+                SpinMainRunLoop(1.3);
+                return gLockAsked - before;
+            };
+            gAppCtrl.running = @[ late ]; next(@"com.example.one");
+            Check(ended(@"com.example.one", 1, 1) > 0, @"an app in a window ended for memory: it was in view, there is a card");
+            gAppCtrl.running = @[ late ]; next(@"com.example.two"); NoteFront(); st.isForeground = NO; gAppCtrl.running = @[];
+            Check(ended(@"com.example.two", 1, 1) > 0, @"  ... also when iPadOS has taken its state away before it tells of the end: the last look knew it");
+            gAppCtrl.running = @[ late ]; next(@"com.example.three"); st.isForeground = YES; NoteFront(); st.isForeground = NO;
+            SpinMainRunLoop(1.7);
+            Check(ended(@"com.example.three", 1, 1) == 0, @"  ... one that went to the background since (the second look): no card");
+            gAppCtrl.running = @[]; st.isForeground = YES; NoteFront(); gAppCtrl.running = @[ late ]; next(@"com.example.four"); SpinMainRunLoop(1.7); st.isForeground = NO;
+            Check(ended(@"com.example.four", 1, 1) > 0, @"  ... one whose process came a moment after it went to the front: the second look finds it");
+            [[NSFileManager defaultManager] createDirectoryAtURL:info.bundleURL withIntermediateDirectories:YES attributes:nil error:nil];
+            [[NSPropertyListSerialization dataWithPropertyList:@{ @"ExpirationDate": [NSDate dateWithTimeIntervalSinceNow:-86400.0] } format:NSPropertyListXMLFormat_v1_0 options:0 error:nil]
+                writeToURL:[info.bundleURL URLByAppendingPathComponent:@"embedded.mobileprovision"] atomically:NO];
+            gAppCtrl.running = @[ late ]; next(@"com.example.five"); st.isForeground = YES; gFrontApp = late; NoteFront();
+            SpinMainRunLoop(1.2);
+            Check(ended(@"com.example.five", kMSBDRBSDomainSignal, SIGKILL) == 0, @"an app that ran for a while is killed, its profile has expired meanwhile: no \"could not be opened\"");
+            gFrontApp = nil;
+            // two in view, one is put away while the other stays in front (Split View's line, a window): nobody tells of it (SG-3)
+            SBApplication *other = [SBApplication new]; other.testBundleID = @"com.example.beside"; other.testDisplayName = @"App"; TestState *os = [TestState new]; os.pid = 90999; os.isForeground = YES; other.testState = os;
+            gAppCtrl.running = @[ late, other ]; next(@"com.example.put"); st.isForeground = YES; gFrontApp = other; NoteFront(); SpinMainRunLoop(1.7);
+            st.isForeground = NO; for (int i = 0; i < 26; i++) { SpinMainRunLoop(0.2); LookAgain(); }
+            Check(ended(@"com.example.put", 1, 1) == 0, @"two apps in view, one was put away, iPadOS ends it later in the background: no card");
+            gAppCtrl.running = @[ late, other ]; next(@"com.example.stays"); st.isForeground = YES; NoteFront(); SpinMainRunLoop(1.7); for (int i = 0; i < 26; i++) { SpinMainRunLoop(0.2); LookAgain(); } st.isForeground = NO;
+            Check(ended(@"com.example.stays", 1, 1) > 0, @"  ... one that is still in view then: its card comes");
+            gFrontApp = nil; st.isForeground = YES;
+            // its own report for memory (kind 298) comes when it runs no more
+            NSString *text = [[NSString alloc] initWithData:ipsData encoding:NSUTF8StringEncoding];
+            NSString *rest = [text substringFromIndex:[text rangeOfString:@"\n"].location];
+            NSData *mem = [[@"{\"bug_type\": \"298\", \"name\": \"App\"}" stringByAppendingString:rest] dataUsingEncoding:NSUTF8StringEncoding];
+            gAppCtrl.running = @[ late ]; next(@"com.example.App"); NoteFront(); gAppCtrl.running = @[]; st.pid = 0;
+            MSBDCrashReporterNoteAppExit(late, @"com.example.App", ctx, 1, 9, NO);   // (this end alone brings no card)
+            gLockAsked = 0;
+            [mem writeToFile:[logsDir stringByAppendingPathComponent:@"App-memory.ips"] atomically:NO];
+            for (int i = 0; i < 50 && !gLockAsked; i++) SpinMainRunLoop(0.1);
+            Check(gLockAsked == 1, @"an app's own report for memory a moment after its end in view: its card comes");
+            // a report that is still being written when the folder changes
+            NSString *half = [logsDir stringByAppendingPathComponent:@"SpringBoard-half.ips"], *cut = [logsDir stringByAppendingPathComponent:@"SpringBoard-cut.ips"];
+            gLockAsked = 0;
+            [[report subdataWithRange:NSMakeRange(0, 60)] writeToFile:cut atomically:NO];
+            [[report subdataWithRange:NSMakeRange(0, report.length / 2)] writeToFile:half atomically:NO];
+            SpinMainRunLoop(0.6);
+            Check(gLockAsked == 0, @"half a report, and one whose first line is not whole: no card yet");
+            for (NSString *f in @[ half, cut ]) { NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:f]; unsigned long long at = [h seekToEndOfFile]; [h writeData:[report subdataWithRange:NSMakeRange(at, report.length - at)]]; [h closeFile]; }
+            for (int i = 0; i < 40 && gLockAsked < 2; i++) SpinMainRunLoop(0.1);
+            Check(gLockAsked == 2, @"  ... whole a moment later: their cards come (they counted as read and were never looked at again)");
+            [[NSData dataWithBytes:"{" length:1] writeToFile:[logsDir stringByAppendingPathComponent:@"SpringBoard-junk.ips"] atomically:NO];
+            SpinMainRunLoop(6.6);
+            Check([[NSDictionary dictionaryWithContentsOfFile:[workDir stringByAppendingPathComponent:@"state.plist"]][@"seenFiles"] containsObject:@"SpringBoard-junk.ips"] && gLockAsked == 2, @"  ... one that never gets whole is left after five looks");
+            // behind the Lock Screen no card comes: none is counted
+            method_exchangeImplementations(class_getInstanceMethod([MSBDCrashRateLimiter class], @selector(evaluateBundle:at:outCount:outDefaultIgnore:)), class_getInstanceMethod([MSBDCrashRateLimiter class], @selector(t_evaluateBundle:at:outCount:outDefaultIgnore:)));
+            next(@"com.example.six"); st.isForeground = YES; gAppCtrl.running = @[ late ];
+            Check(ended(@"com.example.six", 1, 1) > 0 && gCounted == 0, @"a crash behind the Lock Screen counts for no limit (four of them kept the next cards away for two minutes)");
+            return gFails == 0 ? 0 : 1;
+        }
         if (argc > 3) {   // ("ahead": the date was a year ahead once, a report raised the mark; the date is right again, 6c after 1.9.5)
             NSString *stateFile = [workDir stringByAppendingPathComponent:@"state.plist"], *fixture = [fixturesDir stringByAppendingPathComponent:@"real-156-exception-ours.ips"];
             double (^mark)(void) = ^{ return [[NSDictionary dictionaryWithContentsOfFile:stateFile][@"watermark"] doubleValue]; };
@@ -215,7 +322,7 @@ int main(int argc, const char *argv[]) {
             SpinMainRunLoop(0.6);
             gLockAsked = 0;
             [report writeToFile:[logsDir stringByAppendingPathComponent:@"SpringBoard-first.ips"] atomically:NO];
-            SpinMainRunLoop(1.0);
+            for (int i = 0; i < 50 && !gLockAsked; i++) SpinMainRunLoop(0.1);   // (a busy Mac)
             Check(report.length > 0 && gLockAsked == 1, @"the mark is a year ahead: a new report gets its card all the same");
             Check([seen() containsObject:@"SpringBoard-first.ips"] && mark() <= [[NSDate date] timeIntervalSince1970] + 1.0, @"  ... and the mark kept is right again");
             NSString *late = [logsDir stringByAppendingPathComponent:@"SpringBoard-ahead.ips"], *aside = [workDir stringByAppendingPathComponent:@"a"];
@@ -333,7 +440,8 @@ int main(int argc, const char *argv[]) {
         SpinMainRunLoop(1.0);
         Check(report.length > 0 && gLockAsked == 0, @"a report an hour old gets no card when the next look finds it unread");
         [report writeToFile:newOne atomically:NO];
-        SpinMainRunLoop(1.0);
+        for (int i = 0; i < 50 && !gLockAsked; i++) SpinMainRunLoop(0.1);
+        SpinMainRunLoop(0.3);
         Check(gLockAsked == 1, @"  ... a new one gets its card");
         NSArray *seen = [NSDictionary dictionaryWithContentsOfFile:[workDir stringByAppendingPathComponent:@"state.plist"]][@"seenFiles"];
         Check([seen containsObject:@"SpringBoard-old.ips"] && [seen containsObject:@"SpringBoard-new.ips"], @"  ... and both count as read");

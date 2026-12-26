@@ -9,7 +9,7 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-rootwrites.XXXXXX"); trap 'rm -rf "${W:?}"' 
 bad=0
 scan() { python3 -I tools/rootwrites.py "$@"; }
 if out=$(scan); then echo "PASS  $out"; else echo "$out"; echo "FAIL  the tree"; bad=1; fi
-DIRS="macsettings/sshtoggled common webapps/helper chargehelper ejecthelper tvpointerhelper layout/DEBIAN"
+DIRS="macsettings/sshtoggled common webapps/helper chargehelper ejecthelper tvpointerhelper archivehelper layout/DEBIAN"
 N=0
 # a copy with one place changed: name, program looked at, file, perl -0 expression, what the finding must say
 copy() {

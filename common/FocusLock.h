@@ -107,6 +107,17 @@ __attribute__((unused)) static id MSBDFocusLockOnDisplay(UIWindowScene *display,
     id there = display ? MSBDFocusLock(display, why, how) : nil, here = ipad ? MSBDFocusLock(ipad, [why stringByAppendingString:@", the iPad's scene"], how) : nil;
     return there && here ? @[there, here] : there ?: here;
 }
+// The lock for something of ours that stands in `scene`, on whichever display that is (649, 650, 654): on the iPad's as MSBDFocusLock, on another one as above.
+// Our menus and questions there named the iPad's scene alone, the settings panel and the Downloads stack the display's alone: one of the two is passed
+// over (16 and 17: the iPad's, 18: the display's), and Esc and what was typed went to the app behind them.
+__attribute__((unused)) static id MSBDFocusLockIn(UIWindowScene *scene, NSString *why, NSString **how) {
+    UIScreen *pad = [UIScreen mainScreen];
+    if (!scene || !scene.screen || scene.screen == pad) return MSBDFocusLock(scene, why, how);
+    UIWindowScene *ipad = nil;
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes)
+        if (!ipad && [s isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)s).screen == pad) ipad = (UIWindowScene *)s;
+    return MSBDFocusLockOnDisplay(scene, ipad, why, how);
+}
 // Gives a lock back (nil: nothing), or each of them.
 __attribute__((unused)) static void MSBDFocusUnlock(id lock) {
     if ([lock isKindOfClass:[NSArray class]]) { for (id l in (NSArray *)lock) MSBDFocusUnlock(l); return; }

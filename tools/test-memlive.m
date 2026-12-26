@@ -60,6 +60,7 @@ static uint32_t TPost(const char *n) {
 @end
 @implementation UIView
 @end
+static BOOL gMemSampling, gMemSampleAgain;   // (a look under way, one more right after it: 695)
 static TTimer *gMemSampleTimer = nil; static NSTimeInterval gMemSampleInterval = 0.0; static UIView *gMemPanel = nil; static dispatch_source_t gMemPressureSource = nil;
 static BOOL gMemMenuBarOn = NO, gMemWarnOn = NO, gMemAutoQuitOn = NO;
 static BOOL MSBDIsInCtor(void) { return NO; }

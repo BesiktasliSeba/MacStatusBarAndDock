@@ -81,6 +81,7 @@ static void MSBDLightPtrMarkStandIn(void) {}
 @property (nonatomic, copy) NSString *ended;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch;
 - (BOOL)latchShouldReceive:(UIGestureRecognizer *)g touch:(UITouch *)touch;
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g;
 - (BOOL)latchOnPill:(UITouch *)touch;
 - (BOOL)latchSeesOnPill:(UITouch *)touch;
 - (void)latchTapped:(UILongPressGestureRecognizer *)g;
@@ -194,6 +195,13 @@ int main(void) { @autoreleasepool {
         else Expect(gSmallPress && !gSmallActed, @"P16 a finger on the iPad's own lights with that desktop up: as ever");
         DM_EXT15 = NO; gLightMagnify = YES;
     }
+    // two hands (693): the pointer holds a light (its pill is out, not latched) and a finger comes down on the lights, or the other way round
+    { Fresh(0); DMLightMagnifier *m = gM; CGPoint p = [m.container convertPoint:CGPointMake(17, 12) toCoordinateSpace:nil]; MSBDLightLatchDrop(&m->_ll); MSBDLightLatchBegin(&m->_ll, MSBDLatchByPointer, 1, CACurrentMediaTime(), 1); gLightLatchLive = NO;
+      Expect(![m gestureRecognizer:m.press shouldReceiveTouch:Copy(gSwitcher, p, UITouchPhaseBegan, UITouchTypeDirect)], @"P17 a finger on the lights while the pointer holds them big: no second pill");
+      Expect(![m gestureRecognizerShouldBegin:m.latchPress] && [m gestureRecognizerShouldBegin:m.press], @"P18 the pointer held over the lights a finger has made big: no second pill either");
+      m.outer = nil; Expect([m gestureRecognizer:m.press shouldReceiveTouch:Copy(gSwitcher, p, UITouchPhaseBegan, UITouchTypeDirect)] && [m gestureRecognizerShouldBegin:m.latchPress], @"P18 ... with none out each of them may, as ever");
+      Expect([m gestureRecognizer:m.press shouldReceiveTouch:Copy(gSwitcher, p, UITouchPhaseBegan, UITouchTypePencil)], @"P19 the Pencil makes them big as a finger does"); }
+    Fresh(0); Tap(Light(2), Light(2), gSwitcher, Apart, UITouchTypePencil); Expect(gM.acted == 2 && Clean(), @"P19 ... and a big light acts for it");
     printf("test-lightlatchtouch: %s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 } }

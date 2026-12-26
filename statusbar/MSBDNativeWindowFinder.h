@@ -52,6 +52,7 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 - (void)close;
 - (void)minimize;
 - (void)dm_minimizeNow;
+- (BOOL)dm_comesLast;                                      // NO; YES: when the active window goes, any other one of ours is the next active one
 - (void)zoom;
 - (BOOL)dm_isChrome:(UIView *)v;   // (v is in the title bar or a resize corner)
 - (UIView *)dm_titleArea;          // (drawsOwnFrame: the subclass's title area, which moves the window even over content that scrolls; nil: none)
@@ -119,6 +120,8 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 - (void)dm_newFolder; - (void)dm_openSelected; - (void)dm_quickLookSelected; - (void)dm_infoSelected;
 - (void)open:(DMFinderItem *)it; - (void)getInfo:(DMFinderItem *)it; - (void)newFolder; - (void)dm_newTextFile;
 - (void)dm_renameSelected; - (void)dm_duplicateSelected; - (void)dm_trashSelected;
+- (BOOL)dm_canCompressSelected; - (void)dm_compressSelected;
+- (void)dm_emptyTrashNow;
 - (void)dm_setIcons:(BOOL)icons; - (BOOL)dm_showsHidden; - (void)dm_toggleHidden;
 - (MSBDSortChoice)dm_sort;
 - (void)dm_sortBy:(int)key;
@@ -152,6 +155,15 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 - (void)dm_dump;
 - (void)dm_shareNamed:(NSString *)name;
 #endif
+@end
+
+@interface DMFinderWindow (Edit)   // (FinderEdit.h)
+- (BOOL)dm_canRedo; - (NSString *)dm_redoTitle; - (void)dm_redo;
+- (BOOL)dm_canMoveHere; - (void)dm_moveHere;
+- (BOOL)dm_canGroup; - (void)dm_groupSelected;
+- (void)dm_renameManySelected;
+- (BOOL)dm_canMakeAlias; - (void)dm_makeAliases;
+- (BOOL)dm_canShowOriginal; - (void)dm_showOriginal;
 @end
 
 @interface DMFDrag : NSObject
@@ -262,6 +274,7 @@ MSBD_INTERNAL DMNativeWindow *MSBDNativeWindowForTouch(UITouch *t, BOOL *onChrom
 MSBD_INTERNAL BOOL MSBDNativeViewNearlyScreen(UIView *v);
 MSBD_INTERNAL UIView *MSBDNativeKeyboardWindowHit(UIWindow *w, CGPoint wp);
 MSBD_INTERNAL BOOL MSBDNativePointOnOwnKeyboard(CGPoint p);
+MSBD_INTERNAL BOOL MSBDNativePointOnKeyboardOf(CGPoint p, UIScreen *screen);
 MSBD_INTERNAL void MSBDNativeNotePress(UIEvent *e);
 MSBD_INTERNAL void MSBDNativeTouchBegan(UITouch *t);
 MSBD_INTERNAL CGRect MSBDNativeClamp(CGRect f, CGSize minSize);
@@ -317,6 +330,7 @@ MSBD_INTERNAL NSArray<NSString *> *MSBDFinderShareApps(void);
 MSBD_INTERNAL void MSBDFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from);
 MSBD_INTERNAL UIAction *MSBDFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
 MSBD_INTERNAL UIMenu *MSBDFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
+MSBD_INTERNAL NSArray<UIMenuElement *> *MSBDFinderCompressRows(NSArray<DMFinderItem *> *items, DMFinderWindow *w);
 MSBD_INTERNAL void MSBDFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag);
 MSBD_INTERNAL void MSBDFinderShowMenuIn(UIView *host, UIMenu *menu, CGPoint screenPoint);
 MSBD_INTERNAL dispatch_queue_t MSBDFinderFileQueue(void);
@@ -331,6 +345,7 @@ MSBD_INTERNAL void MSBDFinderPushUndo(NSString *kind, NSString *what, NSArray<NS
 MSBD_INTERNAL void MSBDFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void));
 MSBD_INTERNAL DMFinderWindow *MSBDFinderOps(void);
 MSBD_INTERNAL DMFinderWindow *MSBDFinderFront(void);
+MSBD_INTERNAL DMFinderWindow *MSBDFinderFrontOnDisplay(void);   // (the Finder window in front on another display's desktop, or nil)
 MSBD_INTERNAL BOOL MSBDFinderNamedInBar(void);
 MSBD_INTERNAL BOOL MSBDFinderMenuCanAct(DMFinderWindow *f);
 MSBD_INTERNAL DMFinderWindow *MSBDFinderMenuWindow(void);
@@ -466,6 +481,7 @@ static inline NSArray<NSString *> *DMFinderShareApps(void) { return MSBDFinderSh
 static inline void DMFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from) { MSBDFinderShareTo(items, bundle, from); }
 static inline UIAction *DMFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return MSBDFinderInstallAction(it, w, before); }
 static inline UIMenu *DMFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return MSBDFinderOpenWithMenu(it, w, before); }
+static inline NSArray<UIMenuElement *> *DMFinderCompressRows(NSArray<DMFinderItem *> *items, DMFinderWindow *w) { return MSBDFinderCompressRows(items, w); }
 static inline void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag) { MSBDFinderMenuPanel(o, rows, anchor, beside, tag); }
 static inline void DMFinderShowMenuIn(UIView *host, UIMenu *menu, CGPoint screenPoint) { MSBDFinderShowMenuIn(host, menu, screenPoint); }
 static inline dispatch_queue_t DMFinderFileQueue(void) { return MSBDFinderFileQueue(); }
@@ -524,6 +540,9 @@ extern void (*gMSBDTestICleanPanelFn)(int state, NSString *text, BOOL offerRespr
 extern int gMSBDTestICleanPid;
 extern int (*gMSBDTestClonefileFn)(const char *src, const char *dst, uint32_t flags);
 extern BOOL (*gMSBDTestCoordinatedFn)(NSString *path);
+extern void (*gMSBDTestCopiedFn)(void);
+extern int gMSBDTestWrittenOut;
+extern int gMSBDTestJobs;
 extern void (*gMSBDTestShowMenuFn)(UIMenu *menu, CGPoint sp);
 extern int gMSBDTestDriveCanEject;
 extern int gMSBDTestFinderPrefOverride;

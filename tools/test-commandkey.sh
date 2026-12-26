@@ -1,0 +1,71 @@
+#!/bin/bash
+# test-commandkey.sh: which key a Command shortcut of ours means (770, common/CommandKey.h): the one that types the letter in the layout in use. By the place alone a
+# French Command-Z closed our windows and Command-W undid. The rule, then the real keys of a text of ours (TextEdit, a sticky note) and of a plain window, run on
+# stand-ins; then every other window asks the same. Command-Q in an app: test-menucmdq. TREE=<another tree>: its rows.
+cd "$(dirname "$0")" || exit 1
+R=${TREE:-..}; W=$(mktemp -d) || exit 1; trap 'rm -rf "${W:?}"' EXIT; bad=0
+F="$R/statusbar/MSBDNativeWindowFinder.m"
+fn() { awk -v h="$2" 'index($0, h) == 1 && !/;$/ {f=1} f {print} f && /^}/ {exit}' "$1"; }
+cat > "$W/t.m" <<'EOM'
+#import <Foundation/Foundation.h>
+#if HAVE_RULE
+#include "CommandKey.h"
+#else
+#define MSBDCommandKey(p, c) (p)
+#endif
+typedef unsigned long UIKeyModifierFlags; enum { UIKeyModifierShift = 1 << 17, UIKeyModifierControl = 1 << 18, UIKeyModifierAlternate = 1 << 19, UIKeyModifierCommand = 1 << 20 };
+enum { UIKeyboardHIDUsageKeyboardA = 4, UIKeyboardHIDUsageKeyboardC = 6, UIKeyboardHIDUsageKeyboardM = 0x10, UIKeyboardHIDUsageKeyboardV = 0x19, UIKeyboardHIDUsageKeyboardW = 0x1A, UIKeyboardHIDUsageKeyboardX = 0x1B, UIKeyboardHIDUsageKeyboardZ = 0x1D, UIKeyboardHIDUsageKeyboardReturnOrEnter = 0x28, UIKeyboardHIDUsageKeyboardEscape = 0x29 };
+@interface UIKey : NSObject @property UIKeyModifierFlags modifierFlags; @property long keyCode; @property (copy) NSString *charactersIgnoringModifiers; @end @implementation UIKey @end
+@interface Undo : NSObject @property BOOL canUndo, canRedo; @end static NSString *gDid; @implementation Undo - (void)undo { gDid = @"undo"; } - (void)redo { gDid = @"redo"; } @end
+@interface UITextView : NSObject @property (strong) Undo *undoManager; @end @implementation UITextView - (void)copy:(id)s { gDid = @"copy"; } - (void)cut:(id)s { gDid = @"cut"; } - (void)paste:(id)s { gDid = @"paste"; } - (void)selectAll:(id)s { gDid = @"all"; } @end
+static void DMNoteOwnPasteboardCopy(void) {}
+#define DM_FEATURE_MARK(x) (void)0
+@interface Layer : NSObject @property (strong) Layer *rootViewController; @property (strong) id presentedViewController; @end @implementation Layer @end static Layer *gNativeLayer;
+@interface UIView : NSObject @end @implementation UIView @end
+@interface DMNativeSheet : UIView @property (strong) id field; @end @implementation DMNativeSheet - (void)dm_cancel {} - (void)dm_ok {} @end
+static BOOL MSBDComposing(id f) { return NO; } static id DMSheetTypes(DMNativeSheet *s) { return nil; } static __attribute__((unused)) void DMNativeEscToApps(void) {}
+@interface DMNativeWindow : UIView @property (strong) NSArray *subviews; @end @implementation DMNativeWindow - (void)close { gDid = @"close"; } - (void)minimize { gDid = @"minimize"; } @end
+#include "keys.inc"
+static int bad; static void E(BOOL ok, const char *w) { printf("%s  %s\n", ok ? "PASS" : "FAIL", w); if (!ok) bad = 1; }
+static UIKey *K(long place, NSString *types, UIKeyModifierFlags m) { UIKey *k = [UIKey new]; k.keyCode = place; k.charactersIgnoringModifiers = types; k.modifierFlags = m; return k; }
+static NSString *text(long place, NSString *types, UIKeyModifierFlags m) { UITextView *t = [UITextView new]; t.undoManager = [Undo new]; t.undoManager.canUndo = t.undoManager.canRedo = YES; gDid = nil; BOOL y = DMTextViewEditKey(t, K(place, types, m), YES); return y ? gDid ?: @"kept" : @"no"; }
+static NSString *window(long place, NSString *types, UIKeyModifierFlags m) { gDid = nil; BOOL y = DMNativeWindowKeys([DMNativeWindow new], K(place, types, m)); return y ? gDid ?: @"kept" : @"no"; }
+#define CMD UIKeyModifierCommand
+int main(void) { @autoreleasepool {
+    struct { long place; const char *types; long want; } r[] = {
+        {0x14,"a",4},{0x04,"q",0x14},{0x14,"q",0x14},{0x14,"Q",0x14},{0x1D,"w",0x1A},{0x1A,"z",0x1D},{0x33,"m",0x10},{0x10,",",0x36},{0x1C,"z",0x1D},{0x1D,"y",0x1C},
+        {0x14,"\xD0\xB9",0x14},{0x14,"/",0x14},{0x14,";",0x14},{0x14,",",0x14},{0x1A,"'",0x1A},{0x14,NULL,0x14},{0x14,"",0x14},{0x14,"'",0},{0x08,"\xC4\x9F",0},{0x0C,"\xC4\xB1",0x0C},{0x34,"i",0x0C},{0x14,"\xE3\x85\x82",0x14},
+        {0x2F,"^",0x2F},{0x2F,"\xC2\xB4",0x2F},{0x1E,"&",0x1E},{0x1F,"\xC3\xA9",0x1F},{0x52,"UIKeyInputUpArrow",0x52},{0x28,"\r",0x28},{0x29,"\x1b",0x29},{0,"q",0x14},
+        {0x08,".",0x37},{0x1A,",",0x36},{0x37,"v",0x19},{0x36,"w",0x1A},{0x2D,"[",0x2D},{0x2F,"/",0x2F},{0x2F,"\xC3\xBC",0x2F},{0x37,".",0x37} };   // (828: Dvorak's full stop and comma; a German key beside P as before)
+    int wrong = 0; for (size_t i = 0; i < sizeof r / sizeof *r; i++) { long got = MSBDCommandKey(r[i].place, r[i].types); if (got != r[i].want) { wrong++; printf("      place 0x%02lx typing \"%s\": 0x%02lx, wanted 0x%02lx\n", r[i].place, r[i].types ?: "(none)", got, r[i].want); } }
+    E(!wrong, "the rule: French, German, Turkish, Dvorak by their letters; Russian, Hebrew, Greek, Bulgarian, Korean by the place; dead keys, digits, arrows, Return as they are");
+    gNativeLayer = [Layer new]; gNativeLayer.rootViewController = [Layer new];
+    E([text(0x1A, @"z", CMD) isEqual:@"undo"] && [text(0x1D, @"w", CMD) isEqual:@"no"], "a text of ours, French: Command-Z undoes, Command-W does not");
+    E([text(0x1A, @"Z", CMD | UIKeyModifierShift) isEqual:@"redo"], "  ... Shift-Command-Z redoes");
+    E([text(0x14, @"a", CMD) isEqual:@"all"] && [text(0x04, @"q", CMD) isEqual:@"no"], "  ... Command-A selects all, on its own key");
+    E([text(0x1D, @"z", CMD) isEqual:@"undo"] && [text(0x06, @"c", CMD) isEqual:@"copy"] && [text(0x19, @"v", CMD) isEqual:@"paste"] && [text(0x1B, @"x", CMD) isEqual:@"cut"] && [text(0x04, @"a", CMD) isEqual:@"all"], "  ... a US keyboard as before");
+    E([text(0x06, @"с", CMD) isEqual:@"copy"] && [text(0x19, nil, CMD) isEqual:@"paste"], "  ... a Russian one, and a key whose letter is not read: by the place, as before");
+    E([text(0x1D, @"w", 0) isEqual:@"no"] && [text(0x04, @"q", 0) isEqual:@"no"], "  ... no Command: typing");
+    E([window(0x1D, @"w", CMD) isEqual:@"close"] && [window(0x1A, @"z", CMD) isEqual:@"no"], "a window of ours, French: Command-W closes it, Command-Z does not");
+    E([window(0x33, @"m", CMD) isEqual:@"minimize"] && [window(0x10, @",", CMD) isEqual:@"no"], "  ... Command-M minimizes, Command-comma does not");
+    E([window(0x1A, @"w", CMD) isEqual:@"close"] && [window(0x10, @"m", CMD) isEqual:@"minimize"] && [window(0x1A, @"ц", CMD) isEqual:@"close"], "  ... US and Russian keyboards as before");
+    return bad; } }
+EOM
+row() {   # row DIR FINDER
+  mkdir -p "$W/$1"; { fn "$2" '__attribute__((noinline)) static BOOL DMTextViewEditKey(UITextView *text, UIKey *key, BOOL editable) {'; fn "$2" 'static BOOL DMNativeWindowKeys(DMNativeWindow *w, UIKey *key) {'; } > "$W/$1/keys.inc"
+  local rule=0; [ -f "$R/common/CommandKey.h" ] && rule=1
+  clang -fobjc-arc -Wall -Wno-unused-function -Wno-objc-method-access -DHAVE_RULE=$rule -I"$R/common" -I"$W/$1" -framework Foundation -o "$W/$1/t" "$W/t.m" 2> "$W/$1/cc" || { head -12 "$W/$1/cc"; echo "FAIL  not built"; return 1; }
+  "$W/$1/t"
+}
+row real "$F" || bad=1
+check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; bad=1; fi; }
+S="$R/statusbar"; ASK='MSBDCommandKeyOf(key, (long)key.keyCode, '
+check "every window's keys ask it: plain windows, Quick Look, Finder (and its search), texts, TextEdit" "[ \$(grep -cF '$ASK' '$F') = 6 ] && [ \$(grep -c 'long)key.keyCode' '$F') = 6 ]"
+check "  ... Finder's edit keys, the desktop, About, Activity Monitor" "grep -qF '$ASK' '$S/FinderEdit.h' && grep -qF '$ASK' '$S/MSBDDesktopNotes.m' && grep -qF '$ASK' '$S/MSBDSystemMenus.m' && grep -qF '$ASK' '$S/MSBDSystemUtilities.m'"
+check "  ... a text of ours on an external display" "grep -qF 'long at = MSBDCommandKey(code, plain.UTF8String);' '$S/MSBDNativeWindowDisplay.h'"
+if [ -z "${TREE:-}" ]; then
+  mut() { sed "$2" "$F" > "$W/m.m"; if cmp -s "$F" "$W/m.m"; then echo "FAIL  made to fail ($1): changed nothing"; bad=1; elif row mut "$W/m.m" > "$W/mut.out" 2>&1; then echo "FAIL  made to fail ($1): not noticed"; bad=1; elif grep -q "not built" "$W/mut.out"; then echo "FAIL  made to fail ($1): not built"; bad=1; else echo "PASS  made to fail ($1): noticed"; fi; }
+  mut "the place alone, as up to 1.9.5.2" 's/MSBDCommandKeyOf(key, (long)key.keyCode, (m \& UIKeyModifierCommand) != 0)/(long)key.keyCode/'
+fi
+[ $bad = 0 ] && echo "PASS  test-commandkey" || echo "FAIL  test-commandkey"
+exit $bad

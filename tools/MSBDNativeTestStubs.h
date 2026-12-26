@@ -20,6 +20,8 @@ extern UIView *gMSBDStubMenuRotator;
 extern BOOL gMSBDStubDockMenuOpen;
 extern UIWindow *gMSBDStubDockMenuWindow;
 extern CGRect gMSBDStubUsableArea;
+extern id gMSBDStubActiveApp;   // (the app in front: MSBDCoreActiveApp)
+extern int gMSBDStubOverlays;   // (how many dialogs over everything were laid: MSBDCoreMakeOverlay)
 extern BOOL gMSBDStubKeysLocked;   // (the Lock Screen or the Cover Sheet shows: MSBDKeysLocked)
 extern CGFloat gMSBDStubMenuBarHeight;
 

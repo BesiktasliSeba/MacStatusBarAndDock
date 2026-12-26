@@ -76,7 +76,7 @@ run() {   # run <StatusBar.x> <work dir> [quiet]: builds and runs the harness on
            'static NSString *DMBarFrontsSig(void) {' 'static SBApplication *DMBarFrontOfTitle(UIView *title, NSString **key, BOOL *other) {'; do
     if [ -n "$(fn "$X" "$h")" ]; then fn "$X" "$h" >> "$d/barfront.inc"; else has=0; fi
   done
-  { fn "$X" 'static BOOL DMBarFrontTVFills(UIScreen *tv) {'; fn "$X" 'static BOOL DMBarFrontTVEmpty(UIScreen *tv, NSString *why) {'; fn "$X" 'static BOOL DMBarFrontTVLight(UIScreen *tv, NSInteger which) {'
+  { fn "$X" 'static NSUInteger DMBarFrontTVLive(id shown, NSString *but) {'; fn "$X" 'static BOOL DMBarFrontTVFills(UIScreen *tv) {'; grep '^static BOOL DMBarFrontTVForeign(UIScreen \*tv) {' "$X"; fn "$X" 'static BOOL DMBarFrontTVBeside(NSString *bundle) {'; fn "$X" 'static BOOL DMBarFrontTVEmpty(UIScreen *tv, NSString *why) {'; fn "$X" 'static BOOL DMBarFrontTVLight(UIScreen *tv, NSInteger which) {'
     grep -m1 '^enum { kMSBDTVLeft = 0' ../statusbar/MSBDDisplayRegistry.h; grep -m1 '^static NSMutableSet<NSString \*> \*gDMTVLeaving; ' "$X"; fn "$X" 'static void DMBarFrontTVLeaveStep(__weak UIScreen *tv, NSString *bundle, void (^then)(int how), int left, BOOL off) {'
     fn "$X" 'static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) {'; } > "$d/tvlight.inc"
   fn "$X" 'static NSString *DMSMFullScreenKeyIn(id stage) {' > "$d/fullkeyin.inc"
@@ -213,7 +213,7 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
      && fn '$S' 'static void DMBarFrontLightTap(NSInteger which, NSString *key) {' | grep -qF 'if (which == 2 ? DMSMToggleZoom(key) : (which == 0 ? DMSMRedLight(key) : DMSMWindowAction(key, @\"removeFromSet\"))) return;'"
   ck "  ... Zetsu's app that fills an extended display (1.9.5.2): its green greyed there, the Window menu's layouts too (no window of Zetsu's on it)" \
     "grep -qF 'lights.greenDisabled = DMAppNeedsFullScreen([frontApp bundleIdentifier]) || DMBarFrontTVFills(DMExternalScreenOf(fg));' '$S' \
-     && fn '$S' 'static void DMOpenWindowMenu(UIButton *btn) {' | grep -qF 'if (enabled && DMBarFrontTVFills(DMExternalScreenOf(btn))) enabled = NO;'"
+     && fn '$S' 'static void DMOpenWindowMenu(UIButton *btn) {' | grep -qF 'if (enabled && DMBarFrontTVForeign(DMExternalScreenOf(btn))) enabled = NO;'"
   ck "  ... an app that fills it leaves it before its quit, whichever way it was asked for (once a context menu is gone; before anything of the quit)" \
     "fn '$S' 'MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {' > '$W/fq'; [ -s '$W/fq' ] || fn '$S' 'static void DMForceQuitBundle(NSString *bundleID) {' > '$W/fq'
      awk '/if \(DMWaitForContextMenu\(/{a=NR} /if \(DMBarFrontTVLeaveFirst\(bundleID, \^\(int how\) \{ DMQuitOffTV\(bundleID, how\); \}\)\) \{ DMQuitNoteLeaving\(bundleID\); return; \}/{b=NR} /DMQuitNoteInstance\(bundleID\);/{c=NR} END{exit !(a && b > a && c > b)}' '$W/fq'"
@@ -234,7 +234,8 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
   ck "the App menu: about its bar's app; Minimize that bar's own window from another display (greyed where nothing reaches it)" \
     "fn '$S' 'static void DMOpenAppMenu(UIButton *btn) {' > '$W/am' && grep -qF 'SBApplication *app = DMBarFrontOfTitle(btn, &barKey, &otherBar);' '$W/am' \
      && grep -qF 'enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })' '$W/am' \
-     && grep -qF 'if (DMBarFrontTVFills(DMExternalScreenOf(btn))) {' '$W/am' && grep -qF 'enabled:YES handler:DMCloseThen(^{ DMBarFrontTVLight(tv, 1); })' '$W/am'"
+     && grep -qF 'if (DMBarFrontTVFills(DMExternalScreenOf(btn))) {' '$W/am' && grep -qF 'enabled:YES handler:DMCloseThen(^{ DMBarFrontTVLight(tv, 1); })' '$W/am' \
+     && grep -A1 -F '} else if (DMBarFrontTVForeign(DMExternalScreenOf(btn)))' '$W/am' | grep -qF '@\"Minimize\" enabled:NO handler:nil'"
   ck "the Edit menu: about its bar's app; its key presses make that bar's window active first, greyed where nothing can (set only while its rows are made)" \
     "fn '$S' 'static void DMOpenEditMenu(UIButton *btn) {' > '$W/em' && grep -qF 'NSString *activeBundle = otherBar ? [barApp bundleIdentifier] : [DMActiveApp() bundleIdentifier];' '$W/em' \
      && grep -qF 'gDMRowsBarKey = otherBar && barKey.length ? barKey : nil; gDMRowsBarStuck = otherBar && !barKey.length;' '$W/em' && grep -qF 'gDMRowsBarKey = nil; gDMRowsBarStuck = NO;' '$W/em' \
@@ -249,7 +250,7 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
      && grep -qF 'if (!b || b.hidden || !b.window || gOverlay) return;' '$W/wm' && grep -qF '&& DMActiveApp() != nil && !otherBar;' '$W/wm' && grep -qF 'if (!onTV && DMNativeActiveApp()) { DMOpenNativeWindowMenu(btn); return; }' '$W/wm' \
      && grep -qF '        DMBarFrontWhenActive(barKey, NO, ^{' '$W/wm'"
   ck "  ... on a bar that names another app than the active one (Finder there, the other engines' TV app): none of the rows about the active app's own windows (Move to Other Display, Bring All to Front, its list), as with no app" \
-    "fn '$S' 'static void DMOpenWindowMenu(UIButton *btn) {' > '$W/wm2' && grep -qxF '    BOOL aboutActive = !otherBar;' '$W/wm2' \
+    "fn '$S' 'static void DMOpenWindowMenu(UIButton *btn) {' > '$W/wm2' && grep -qF '    BOOL aboutActive = !otherBar && !DMBarFrontTVForeign(DMExternalScreenOf(btn));' '$W/wm2' \
      && [ \$(grep -cF 'if (aboutActive && DMVisibleWindowCount() > 0) [items addObject:[[DMRow alloc] initWithTitle:@\"Bring All to Front\"' '$W/wm2') = 2 ] \
      && grep -qF 'if (aboutActive && [UIScreen screens].count > 1 && active.length)' '$W/wm2' && grep -qF 'if (listed.count && aboutActive) {' '$W/wm2' \
      && ! grep -qE '^ +if \(DMVisibleWindowCount\(\) > 0\) \[items addObject' '$W/wm2'"
@@ -306,7 +307,11 @@ mtf "the lights act on the active window wherever they are" sbx 's/lights.barKey
 mtf "the other engines' TV bar with lights" sbx 's/\*app = a; \*noLights = !MSBDBarLightsFor\(way, onTV, way != kMSBDBarFrontRecent && DMBarFrontTVFills\(tv\), NO\);/*app = a; *noLights = NO;/'
 mtf "Zetsu's app on an extended display without lights (as before 1.9.5.2)" sbx 's/\*app = a; \*noLights = !MSBDBarLightsFor\(way, onTV, way != kMSBDBarFrontRecent && DMBarFrontTVFills\(tv\), NO\);/*app = a; *noLights = !MSBDBarLightsFor(way, onTV, NO, NO);/'
 mtf "  ... lights for a display that could not be read" sbx 's/way != kMSBDBarFrontRecent && DMBarFrontTVFills\(tv\)/DMBarFrontTVFills(tv)/'
-mtf "  ... every engine's app on a TV taken as Zetsu's" sbx 's/return tv != nil && DMActiveEngine\(\) == DMEngineZetsu;/return tv != nil \&\& !DMSMEngine();/'
+mtf "  ... only Zetsu's (1.9.5.2: the others quit it while it is on screen there)" sbx 's/if \(!tv \|\| DMSMEngine\(\)\) return NO;/if (!tv || DMActiveEngine() != DMEngineZetsu) return NO;/'
+mtf "  ... an app that was quit there counts beside the last one (595)" sbx 's/ && MSBDWin_DMQuitOtherLives\(b\)\) n\+\+;/) n++;/'
+mtf "  ... two windows of one app: its quit takes them out from under the screen" sbx 's/!DMBarFrontTVForeign\(tv\) \|\| DMBarFrontTVBeside\(bundle\)\) return NO;/!DMBarFrontTVFills(tv)) return NO;/'
+mtf "a game in the iPad's shape on the TV: its lights in the bar too (KT, 25 Dec)" sbx 's/ && !DMSMKeepsTitleBar\(DMSMItemKey\(it\)\)\)/)/'
+mtf "  ... Stage Manager's windows on a TV taken so too" sbx 's/if \(!tv \|\| DMSMEngine\(\)\) return NO;/if (!tv) return NO;/'
 mtf "  ... its lights act on the app in use" sbx 's/    NSString \*bundle = \[app bundleIdentifier\];\n    if \(!bundle.length \|\| noLights/    NSString *bundle = [DMActiveApp() bundleIdentifier];\n    if (!bundle.length || noLights/'
 mtf "  ... its yellow quits the app" sbx 's/if \(which == 0\) DMForceQuitBundle\(bundle\);\n    else if \(which == 1 &&/if (which <= 1) DMForceQuitBundle(bundle);\n    else if (which == 1 \&\&/'
 mtf "  ... nothing left there: the caller's own way, the iPad's app" sbx 's/(DMGARefuses\(\@"traffic light"\)\)) return YES;/$1 return NO;/'
@@ -318,6 +323,7 @@ mtf "  ... opened there again on its way off, quit all the same" sbx 's/\(there 
 mtf "  ... a stage still on screen there taken for gone" sbx 's/int how = !off \? kMSBDTVStays : /int how = /'
 mtf "  ... a TV that cannot be read taken for left" sbx 's/if \(!there && \(read \|\| !s\)\) off = YES;/if (!there) off = YES;/'
 mtf "  ... the cable pulled: waits for a display that is gone" sbx 's/    if \(s && !\[DMDispScreens\(\) containsObject:s\]\) s = nil;[^\n]*\n//'
+mtf "one of several windows there is taken for the whole display (680)" sbx 's/ && env == 3 && DMBarFrontTVLive\(shown, nil\) > 1\);/ \&\& env == 77);/'
 mtf "  ... iPadOS 15: green dead on our own desktop there" sbx 's/DMBarFrontTVFills\(DMExternalScreenOf\(fg\)\);/DMBarFrontTVFills(barTV);/'
 mtf "  ... still there: its stage taken out of the switcher all the same" sbx 's/    \} else if \(how == kMSBDTVStays\) \{[^\n]*\n/    } else if (how == kMSBDTVStays) {\n        DMForceQuitBundle(bundleID);\n/'
 mtf "  ... an open meanwhile goes to the process that ends" sbx 's/ \{ DMQuitNoteLeaving\(bundleID\); return; \}/ return;/'
@@ -325,7 +331,7 @@ mtf "  ... its quit in the middle of SpringBoard's transition" sbx 's/\(there \|
 mtf "  ... its quit while its own display still goes to the empty desktop" sbx 's/BOOL busy = \(s && gDMSnapBarGoing\[1\]\) \|\| /BOOL busy = /'
 mtf "  ... pressed twice, quit twice" sbx 's/    if \(\[gDMTVLeaving containsObject:bundle\]\) return YES;[^\n]*\n//'
 mtf "  ... never quit when it does not leave" sbx 's/if \(left > 0 && !again && /if (!again \&\& /'
-mtf "  ... the Window menu's layouts from its bar take it to the iPad" sbx 's/if \(enabled && DMBarFrontTVFills\(DMExternalScreenOf\(btn\)\)\) enabled = NO;//'
+mtf "  ... the Window menu's layouts from its bar take it to the iPad" sbx 's/if \(enabled && DMBarFrontTVForeign\(DMExternalScreenOf\(btn\)\)\) enabled = NO;//'
 mtf "the App menu about the active app" sbx 's/SBApplication \*app = DMBarFrontOfTitle\(btn, &barKey, &otherBar\);/SBApplication *app = DMNativeActiveApp() ? nil : DMActiveApp();/'
 mtf "the tick lays the bars out only for the active app" sbx 's/if \(!\[bars isEqualToString:lastBars \?: @""\]\) \{ lastBars = \[bars copy\]; ownChanged = YES; \}/(void)bars;/'
 mtf "the tick's signature never empty with the iPad alone" sbx 's/if \(!tv \|\| DMBarFrontSkipped\(\)\) return @"";/if (DMBarFrontSkipped()) return @"";/'
@@ -336,7 +342,7 @@ mtf "the snapshot not dropped with the front window" sbx 's/ DMBarFrontForget\(\
 mtf "one \"last\" for every display's bar" amh 's/NSString \* __strong \*last = &gAMBarLast\[display \? 1 : 0\];/NSString * __strong *last = \&gAMBarLast[0];/'
 mtf "Edit's key presses once the window is active, wherever the keys are (its review)" sbx 's/if \(barKey\) DMBarFrontWhenActive\(barKey, YES, /if (barKey) DMBarFrontWhenActive(barKey, NO, /'
 mtf "the wait never looks at the keyboard (its review)" sbx 's/ && \(!keys \|\| DMBarFrontKeysTo\(DMSMKeyBundle\(key\)\) != 0\);/;/'
-mtf "the Window menu's rows about the active app's windows on a bar that names another (its review)" sbx 's/    BOOL aboutActive = !otherBar;/    BOOL aboutActive = YES;/'
+mtf "the Window menu's rows about the active app's windows on a bar that names another (its review)" sbx 's/    BOOL aboutActive = !otherBar && [^;]*;/    BOOL aboutActive = YES;/'
 mtf "the apps' own menus asked again only for the active app (its review)" amh 's/    return b\.length && DMBarFrontTV\(\) && /    return NO \&\& b.length \&\& DMBarFrontTV() \&\& /'
 mtf "the crash guard's piece without its rule" rules 's/^sym MacStatusBarCore \^_\*\(DMBarFront\(On[^\n]* barPerDisplay\n//m'
 echo "test-barfront: $([ $fails = 0 ] && echo "all passed" || echo "$fails part(s) FAILED${which}")"

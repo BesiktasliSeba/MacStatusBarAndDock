@@ -19,6 +19,7 @@
 #import <notify.h>
 #include <os/log.h>
 #import <dlfcn.h>   // (1.7.3: MacStatusBar's Activity Monitor in the Dock, MSBDActMonDockRemove)
+#include "../common/Composing.h"   // (an input method's own keys)
 #include "../common/DockSide.h"   // (Settings > Dock > Position, 1.8.2: the rules of the Dock at a screen side)
 #include "../common/DockBounce.h"   // (Settings > Dock > Animate Opening Applications, 1.8.4 item 2: the bounce's rules -- Bounce.m draws it)
 #include "../common/DockStyle.h"    // (Settings > Dock > Dock Style, 1.8.4 item 3: Glass Shelf and Frosted -- DockStyle.m draws them)
@@ -254,6 +255,9 @@ static void DMLoadPrefs(void) {
             if (v) { if (CFGetTypeID(v) == CFBooleanGetTypeID()) b = CFBooleanGetValue(v); CFRelease(v); }
             if (b != want[k]) finderRuns = NO;
         }
+        // (switched off in Choicy or iCleaner Pro, which no setting of ours says: the root helper's mark. Both icons stood there and did nothing, "Remove from Dock"
+        //  neither, 692)
+        if (access("/var/jb/var/lib/sshtoggled-engines/msb-off-restored", F_OK) == 0) finderRuns = NO;
     }
     gShowFinder = finder && finderRuns;
     // Show Trash in Dock (on unless switched off since 1.8.6 -- new installs; an update keeps it off where it was never set: the root helper's
@@ -2202,15 +2206,24 @@ static void DMDockHoverLook(unsigned gen) {
 // A touch SpringBoard sees (the UIApplication hook below): a finger hides the pointer and a click is the user's. A cancel just after it is not held, a hold
 // already running is over (the cancel and the touch reach SpringBoard in either order), and the magnification eases out even where UIKit doesn't cancel the
 // hover for it (a click on a Dock icon, the 17.5 on Stage Manager); the pointer moving brings it back.
-static void DMDockHoverTouchBegan(void) {
+// click: with the pointer's own button. UIKit's hover has ended already where the magnification was held: after a finger the pointer is hidden and no end of a
+// hover comes any more, so nothing took the mark away and the Dock stayed out over a full-screen app when Downloads closed (654).
+static void DMDockHoverTouchBegan(BOOL click) {
     gDMDockTouchAt = CACurrentMediaTime();
-    if (gHoverHeld) { gHoverEasedByTouch = YES; DMDockHoverHoldEnd(gHoverHoldPlatter, @"a touch or a click"); return; }
+    if (gHoverHeld) { gHoverEasedByTouch = click; DMDockHoverHoldEnd(gHoverHoldPlatter, @"a touch or a click"); return; }
     if (gHovering && gHoverMagOn && gLinkPlatter) {
         DMLog(@"[hover] a touch or a click with the magnification on: eases out");
         gHovering = NO;
         gHoverEasedByTouch = YES;
         [(SBFloatingDockPlatterView *)gLinkPlatter dm_startLink];
     }
+}
+// The mark of a pointer that rests on the Dock goes with a finger, which hides the pointer, and with a click somewhere else. A click on a held magnification sets it
+// with UIKit's hover already over: no end of one comes, and the Dock stayed out over a full-screen app once Downloads was closed (698).
+static void DMDockHoverMarkEnds(BOOL click, UITouch *t) {
+    if (!gHoverEasedByTouch) return;
+    UIView *pl = gLinkPlatter ?: gHoverHoldPlatter;
+    if (!click || !pl.window || t.window.screen != pl.window.screen || !CGRectContainsPoint(pl.bounds, [t locationInView:pl])) gHoverEasedByTouch = NO;
 }
 // UIKit ended the platter's hover: YES when that is held (a cancel with no touch just before it, with the magnification on, on the iPad's own screen -- backboardd's place is the iPad's).
 static BOOL DMDockHoverHold(UIView *platter, UIGestureRecognizer *g) {
@@ -2917,12 +2930,19 @@ BOOL DMPresentAppLibrary(void) {
     return YES;
 }
 // Both hooks below call this; the same key press is seen more than once (each responder, and the application), so act once per press.
+extern __attribute__((visibility("default"))) BOOL MSBDDownloadsPanelShown(void);   // (Downloads.m)
+static BOOL DMEscapeIsSomebodyElses(UIPress *press) {   // (with a modifier it is a shortcut; an open menu, the Downloads stack and an input method take it first, 696)
+    static BOOL (*menu)(void); static BOOL looked = NO;
+    if (!looked) { looked = YES; menu = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDMenuIsOpen"); }
+    return (press.key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl | (1 << 23))) != 0   // (1 << 23: Globe)
+        || MSBDDownloadsPanelShown() || (menu && menu()) || MSBDComposingNow();
+}
 static void DMHandleEscapePresses(NSSet<UIPress *> *presses) {
     if (!gEscapeClosesLibrary) return;
     for (UIPress *press in presses) {
         if (!press.key || press.key.keyCode != 41 || press.phase != UIPressPhaseBegan) continue;   // 41 = Escape (HID usage)
         static NSTimeInterval handled = -1.0;
-        if (press.timestamp != handled) { handled = press.timestamp; DMDismissAppLibraryIfShowing(); }
+        if (press.timestamp != handled) { handled = press.timestamp; if (!DMEscapeIsSomebodyElses(press)) DMDismissAppLibraryIfShowing(); }
         return;
     }
 }
@@ -2943,7 +2963,7 @@ static void DMHandleEscapePresses(NSSet<UIPress *> *presses) {
     // (the Downloads panel closes on a touch anywhere else in SpringBoard's windows)
     if (event.type == UIEventTypeTouches) for (UITouch *t in event.allTouches) if (t.phase == UITouchPhaseBegan) { DMDownloadsTouchBegan(t.view); break; }
     // (a finger or Pencil on the screen, a click; never a finger on the trackpad or a scroll, UITouchTypeIndirect: the pointer stays where it is, review 1.8.4.1 pass 2 H1)
-    if (event.type == UIEventTypeTouches) for (UITouch *t in event.allTouches) if (t.phase == UITouchPhaseBegan && t.type != UITouchTypeIndirect) { DMDockHoverTouchBegan(); break; }
+    if (event.type == UIEventTypeTouches) for (UITouch *t in event.allTouches) if (t.phase == UITouchPhaseBegan && t.type != UITouchTypeIndirect) { DMDockHoverMarkEnds(event.buttonMask != 0, t); DMDockHoverTouchBegan(event.buttonMask != 0); break; }
     %orig;
 }
 %end

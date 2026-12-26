@@ -23,6 +23,7 @@
 #include "../common/Ext15Engine.h"   // (the window engine word Settings reads: this desktop runs only with Aerial or Zetsu)
 #include "../common/DesktopWallpaper.h"   // (Settings > Desktop > Desktop Picture: its preference keys, allowed places and Fill Screen rule)
 #include "../common/FocusLock.h"   // (SpringBoard takes the hardware keys while the overview or a panel of ours is open on the display)
+#include "../common/HandInto.h"   // (the copy an app gets: into its own folder, never through a link)
 #include "../common/AppBridgeRoute.h"   // (a file dropped on an app's window here: the same scene action as a drop from Finder)
 #include "../common/AlertQueue.h"   // (the question after a resolution change: one alert of ours at a time, never over the Lock Screen)
 #include "TitleBarRule.h"   // (Double-Tap a Title Bar to: the iPad's setting, read for the TV windows' title strips -- 58n)
@@ -366,7 +367,7 @@ static void XAnimateMinimize(UIView *box, NSString *bundle, BOOL restore);
 static void XToggleAppLibrary(void); static void XToggleDownloads(void); static void XShowDownloadSources(CGPoint keepOffset); static void XToggleDownloadSource(UIView *row, NSString *b); static void XClosePanel(NSString *why); static void XOpenDownload(UIView *row);
 @class MSBExt15TVApp; static MSBExt15TVApp *XFrontTVApp(void); static BOOL gDockRevealed;
 static BOOL gTVClickRunning;   // a click on one of our controls on the TV is running (Spotlight opens on the TV then)
-static UIView *gBannerHolder; static void XBannerHover(CGPoint tvPoint); static __weak id gBannerDestination; static BOOL gBannerHoverPaused;
+static UIView *gBannerHolder; static void XBannerHover(CGPoint tvPoint); static __weak id gBannerDestination; static BOOL gBannerHoverPaused; static void XBannerLeft(NSString *why);
 static id gMenuAppOverride;   // set only while a click on our TV controls runs: DMActiveApp answers with the TV's active app (MSBExt15MenuApp)
 id MSBExt15TVActiveApp(void);
 static UIWindow *gCursorWindow;   // the TV cursor's own window (above our TV menus); cleared in XWindowOff
@@ -1614,7 +1615,9 @@ static void XTVAddFwd(NSString *bundle) {
 // Owner test 04:46: the suppression assertion did not hide the pointer -- SpringBoard lacks com.apple.backboardd.pointerSuppressionAssertions
 // (ldid -e: pointeruid has it, SpringBoard not). Our MacPointer part runs INSIDE pointeruid and hides the pointer's root view while the Darwin
 // notify state com.besiktasliseba.macpointer.tv is 1 (MacPointer.x MPApplyVisibility, reasserted on every pointer state update).
+#include "../common/PointerHost.h"   // (and taken back there when this SpringBoard ends)
 static void XSetPointerOnTV(BOOL on) {
+    if (on) MSBDPointerHostSay();
     static int t; if (!t) notify_register_check("com.besiktasliseba.macpointer.tv", &t);
     notify_set_state(t, on ? 1 : 0);
     notify_post("com.besiktasliseba.macpointer.changed");
@@ -2128,7 +2131,18 @@ static BOOL XTouchIsPointer(UITouch *t) {
     return [t respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(t, s);
 }
 // The press that is down ends without a click: the pointer leaves the display, or the shield is made anew.
+// One of the two has the drag under the cursor: the button that is held, or two fingers scrolling. They share what is dragged: a scroll that began while a file
+// was carried dropped the file, or left a window or a menu's slider held for good, and a finger on the iPad in the middle of a scroll left the app there with a
+// touch that never ended (693).
+static BOOL gShieldScroll; static CGPoint gShieldScrollAt;   // (the scroll has it; how far it is)
+static void XScrollDrop(void) {   // (cut short: nothing was let go)
+    if (!gShieldScroll) return;
+    gShieldScroll = NO;
+    gPressCancelled = YES; XDragMove(gShieldScrollAt, YES); gPressCancelled = NO;
+}
+static UITouch *XPointerTouch(NSSet<UITouch *> *touches) { for (UITouch *t in touches) if (XTouchIsPointer(t)) return t; return nil; }   // (a finger and the button may come in one event)
 static void XPressDrop(void) {
+    XScrollDrop();
     BOOL begun = gPress.begun; gPress = (XPress){NO, NO, NO};
     if (!begun) return;   // (a file carried out of the Downloads stack too: left as it was, it stayed on the cursor, the desktops and the Mac Switcher there did nothing, and the next drag gave it to an app; 660)
     CGFloat toDesktop = XPointerGain() / XTVScale();
@@ -2260,6 +2274,7 @@ static BOOL XEventIsRightClick(UIEvent *e) {
     int what = XPressStep(&gPress, phase, phase == 0 && XPressAtOnce(), hypot(gPressMoved.x, gPressMoved.y));
     CGPoint moved = (what & XPressMove) ? CGPointMake(gPressMoved.x * toDesktop, gPressMoved.y * toDesktop) : CGPointZero;
     if (what & XPressBegin) {   // (where the button went down, also when the drag is only known 3 points later)
+        XScrollDrop();
         CGPoint at = gTVCursorPos; gTVCursorPos = gPressCursor; XDragBegin(NO); gTVCursorPos = at;
         XLINE([NSString stringWithFormat:@"[ext15] shield: press %@", phase ? @"became a drag" : @"into the app under the cursor"]);
     }
@@ -2280,8 +2295,11 @@ static BOOL XEventIsRightClick(UIEvent *e) {
     UIScreen *scr = [UIScreen mainScreen];
     CGPoint o = [self convertPoint:CGPointZero toCoordinateSpace:scr.coordinateSpace], t2 = [self convertPoint:tr toCoordinateSpace:scr.coordinateSpace];
     tr = CGPointMake(t2.x - o.x, t2.y - o.y);
-    if (g.state == UIGestureRecognizerStateBegan) { XDragBegin(YES); XLINE(@"[ext15] shield: scroll began"); }
+    if (g.state == UIGestureRecognizerStateBegan && !gPress.down && !gPress.begun) { XDragBegin(YES); gShieldScroll = YES; XLINE(@"[ext15] shield: scroll began"); }
+    if (!gShieldScroll) return;   // (the button has the drag, or had it since)
+    gShieldScrollAt = tr;
     BOOL end = g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled;
+    if (end) gShieldScroll = NO;
     if (g.state != UIGestureRecognizerStateBegan) XDragMove(tr, end);
     if (end) XLINE([NSString stringWithFormat:@"[ext15] shield: scroll ended, %@", NSStringFromCGPoint(tr)]);
 }
@@ -2292,17 +2310,17 @@ static BOOL XEventIsRightClick(UIEvent *e) {
 // The button goes down, moves, comes up. The traffic light under the cursor is pressed for as long, as on the iPad (58k, XLightsPress).
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
-    UITouch *t = touches.anyObject;
-    if (!gOnTV || !XTouchIsPointer(t)) return;
+    UITouch *t = XPointerTouch(touches);
+    if (!gOnTV || !t) return;
     if (gStayCarried) XCarryRead();
     if (XEventIsRightClick(event)) { gShieldHeardAt = CACurrentMediaTime(); if (!gPress.down) XCursorRightClick(); return; }
     XLightsPress(YES);
     [self press:t phase:0];
 }
 // (a move while pointeruid carries the pointer: at each picture of the display, XCarryTick)
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesMoved:touches withEvent:event]; if (!gStayCarried && XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:1]; }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesEnded:touches withEvent:event]; XLightsPress(NO); if (XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:2]; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesCancelled:touches withEvent:event]; XLightsPress(NO); if (XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:3]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesMoved:touches withEvent:event]; UITouch *t = XPointerTouch(touches); if (!gStayCarried && t) [self press:t phase:1]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesEnded:touches withEvent:event]; UITouch *t = XPointerTouch(touches); if (t) { XLightsPress(NO); [self press:t phase:2]; } }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesCancelled:touches withEvent:event]; UITouch *t = XPointerTouch(touches); if (t) { XLightsPress(NO); [self press:t phase:3]; } }
 @end
 static UIWindowScene *XMainWindowScene(void) {
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes)
@@ -2371,6 +2389,7 @@ static void XLeaveTV(double xFraction) {   // (-1: pointeruid has it on the iPad
     if ([objc_getAssociatedObject(gTVPanel, @selector(description)) isEqual:@"spotlight"]) XClosePanel(@"the pointer leaves the display");
     gOnTV = NO; gLeftAt = CACurrentMediaTime();
     XHoverOver(nil);
+    XBannerLeft(@"the pointer leaves the display");
     gShield.hidden = YES; gShield = nil;
     XLightsCursorGone();
     XOverviewEnd(@"the pointer leaves the display", YES);
@@ -3351,6 +3370,7 @@ BOOL MSBExt15HasIPadWindow(NSString *bundle);   // (StatusBar.x: the app has a w
 @property (nonatomic) long oldOrientation, oldIPadOrientation;   // (the scene's orientation when it left the iPad, and the iPad's own then: XTVBackOrientation)
 @property (nonatomic) BOOL oldForeground;   // (was the scene in the foreground when it went to the TV: NO for an app first opened ON the TV -- XTVBackOpens)
 @property (nonatomic) BOOL leaving;         // (red or Move to iPad was asked for: the window's picture is on its way out, the rest follows it -- XTVPictureFirst)
+@property (nonatomic, strong) NSNumber *quits;   // (its window closes and the app is quit after it: the process that is meant, 0: none runs, XTVClose)
 @property (nonatomic) BOOL external;
 @property (nonatomic) BOOL minimized;       // (in the Dock, or on its way there: XAnimateMinimize)
 @property (nonatomic) int desk;             // the display's desktop it is on, 0 the first one (Ext15Desks.h); on one that is not shown its box is hidden
@@ -4315,13 +4335,14 @@ static BOOL XFDStage(NSString *bundle) {
     if ([gFDStagedFor isEqualToString:bundle]) return YES;
     NSURL *c = XAppContainer(bundle);
     if (!c) { XL(@"[ext15] file drag: no data container for %@", bundle); return NO; }
-    NSFileManager *fm = [NSFileManager defaultManager];
     NSString *dir = [c.path stringByAppendingPathComponent:@"tmp/msb-drop/tv"];   // (beside Finder's own drags, a folder per drag there; its sweep at the next start clears this one too)
-    [fm removeItemAtPath:dir error:nil];
-    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    const char *top = c.path.fileSystemRepresentation; int all = MSBDWayInto(top, "tmp/msb-drop", 1); if (all >= 0) { MSBDHandClear(all, "tv", 0); close(all); }
     NSString *dst = [dir stringByAppendingPathComponent:gFDName];
-    NSError *e = nil; BOOL cloned = clonefile(gFDPath.fileSystemRepresentation, dst.fileSystemRepresentation, 0) == 0;   // (as Finder does; never a hard link: the app would write into the original)
-    if (!cloned && ![fm copyItemAtPath:gFDPath toPath:dst error:&e]) { XL(@"[ext15] file drag: could not stage %@ for %@: %@", XP(gFDName), bundle, XP(e.localizedDescription)); return NO; }
+    int way = MSBDWayInto(top, "tmp/msb-drop/tv", 1), file = way >= 0 ? MSBDHandOpen(gFDPath.fileSystemRepresentation) : -1, e = file < 0 ? errno : MSBDHandPut(file, way, gFDName.fileSystemRepresentation, 1); BOOL cloned = e == 0;   // (as Finder does; never a hard link: the app would write into the original)
+    if (e && file >= 0) e = MSBDHandPut(file, way, gFDName.fileSystemRepresentation, 0);
+    if (way >= 0) close(way);
+    if (file >= 0) close(file);
+    if (e) { XL(@"[ext15] file drag: could not stage %@ for %@: %d", XP(gFDName), bundle, e); return NO; }
     gFDDesc = [NSPropertyListSerialization dataWithPropertyList:@{@"path": dst, @"name": gFDName} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     if (!gFDDesc.length || gFDDesc.length > MSBD_AB_MAX_DATA) { gFDDesc = nil; return NO; }
     gFDStagedFor = bundle;
@@ -4349,23 +4370,29 @@ static BOOL XFileDragBegin(CGPoint p) {
     UIView *hit = [gTVRoot hitTest:p withEvent:nil];
     NSString *path = objc_getAssociatedObject(hit, @selector(path));
     if (!path.length) return NO;
+    char real[PATH_MAX]; NSString *(^plain)(NSString *) = ^NSString *(NSString *p) { return [p hasPrefix:@"/private/var/"] ? [p substringFromIndex:8] : p; }, *own = path;
+    if (!realpath(path.fileSystemRepresentation, real) || [plain(@(real)) compare:plain(path) options:NSCaseInsensitiveSearch] != NSOrderedSame) { XL(@"[ext15] file drag: an alias on its way, or gone: not offered"); return NO; }   // (an app would get its original, and nobody would have said so)
     gFDFrom = p;
-    gFileDrag = YES; gFDPath = path; gFDName = path.lastPathComponent; gFDBundle = nil; gFDStagedFor = nil; gFDProposal = -1; gFDQueryAt = 0;
+    gFileDrag = YES; gFDPath = own; gFDName = path.lastPathComponent; gFDBundle = nil; gFDStagedFor = nil; gFDProposal = -1; gFDQueryAt = 0;
     // A FOLDER is handed over the way the system shares one: as a zip made by a coordinated read "for uploading" (29 Sep 20:38: a raw
     // folder dropped into Notes was accepted, then Notes crashed laying out its list -- an attachment with no valid size). Zipped in the
     // background; until it is ready no app is asked (no badge).
     BOOL isDir = NO; [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir];
     if (isDir) {
         gFDPath = nil; gFDName = [path.lastPathComponent stringByAppendingPathExtension:@"zip"];
-        NSString *want = path; NSString *zipName = gFDName;
+        NSString *want = own; NSString *zipName = gFDName;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-drop-zip"];
             [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
             [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *dst = [dir stringByAppendingPathComponent:zipName];
-            __block BOOL ok = NO; NSError *err = nil;
-            [[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:[NSURL fileURLWithPath:want] options:NSFileCoordinatorReadingForUploading error:&err byAccessor:^(NSURL *zipURL) {
+            __block BOOL ok = NO; NSError *err = nil; NSString *inner = [dir stringByAppendingPathComponent:@"in"], *from = want; mkdir(inner.fileSystemRepresentation, 0700);
+            int in = open(inner.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), k = in < 0 ? errno : MSBDHandFolder(want.fileSystemRepresentation, in);   // (an instant copy of our own is zipped, as Finder does)
+            if (in >= 0) close(in);
+            if (!k) from = [inner stringByAppendingPathComponent:want.lastPathComponent];
+            if (!k || k == EXDEV || k == ENOTSUP) [[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:[NSURL fileURLWithPath:from] options:NSFileCoordinatorReadingForUploading error:&err byAccessor:^(NSURL *zipURL) {
                 ok = [[NSFileManager defaultManager] copyItemAtURL:zipURL toURL:[NSURL fileURLWithPath:dst] error:nil]; }];
+            [[NSFileManager defaultManager] removeItemAtPath:inner error:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!gFileDrag || ![gFDName isEqualToString:zipName]) return;
                 if (ok) { gFDPath = dst; gFDQueryAt = 0; XL(@"[ext15] file drag: folder zipped for the hand-off (%@)", XP(zipName)); }
@@ -5043,6 +5070,7 @@ static void XBannerViewTo(BOOL tv, NSString *why) {
     } else {
         UIView *home = gBannerHomeParent;
         if (!home) return;
+        XBannerLeft(why);
         [home addSubview:bn]; bn.frame = home.bounds;
         [gBannerHolder removeFromSuperview];
     }
@@ -5073,25 +5101,28 @@ static BOOL XBannerPortalClick(CGPoint tvPoint) {   // a click on SpringBoard UI
 static void XBannerPortalRemove(NSString *why) { XBannerViewTo(NO, why); }
 static BOOL XBannerOnTV(void) { return gBannerHolder.superview && gBannerHolder.subviews.count; }
 static BOOL gBannerDismissHeld;   // (the dismiss timer fired while the cursor was on the banner: held back until the cursor leaves)
+// The cursor is off the banner, or the banner or the TV itself goes: its time runs again, and nothing of the pause is left for the next one.
+static void XBannerPauseEnds(NSString *why) {
+    if (!gBannerHoverPaused) { gBannerDismissHeld = NO; return; }
+    gBannerHoverPaused = NO;
+    id dest = gBannerDestination;
+    BOOL held = gBannerDismissHeld; gBannerDismissHeld = NO;
+    if (!held || !dest || ![dest respondsToSelector:NSSelectorFromString(@"_startDismissTimer")]) { XL(@"[ext15] banner on the TV: %@ (its timer kept running)", why); return; }
+    // (the fired timer is still set, and _startDismissTimer does nothing while one is -- seen 18:30: no new timer, banner stayed)
+    id t = [dest respondsToSelector:NSSelectorFromString(@"dismissTimer")] ? XCall(dest, @"dismissTimer") : nil;
+    if ([t respondsToSelector:NSSelectorFromString(@"invalidate")]) ((void (*)(id, SEL))objc_msgSend)(t, NSSelectorFromString(@"invalidate"));
+    if ([dest respondsToSelector:NSSelectorFromString(@"setDismissTimer:")]) ((void (*)(id, SEL, id))objc_msgSend)(dest, NSSelectorFromString(@"setDismissTimer:"), nil);
+    ((void (*)(id, SEL))objc_msgSend)(dest, NSSelectorFromString(@"_startDismissTimer"));
+    XL(@"[ext15] banner on the TV: timer restarted (%@)", why);
+}
+static void XBannerLeft(NSString *why) { if (gBannerHoverPaused) MSBExt15BannerHover(nil); XBannerPauseEnds(why); }   // (the TV unplugged, a lock, the pointer away: no move of the cursor says so, 691)
 static void XBannerHover(CGPoint tvPoint) {   // (from every TV cursor move while a banner is on the TV: hold its dismissal while the cursor is on it)
-    if (!XBannerOnTV()) { if (gBannerHoverPaused) MSBExt15BannerHover(nil); gBannerHoverPaused = NO; gBannerDismissHeld = NO; return; }
+    if (!XBannerOnTV()) { XBannerLeft(@"it is not there any more"); return; }
     UIView *h = [gBannerHolder hitTest:[gTVRoot convertPoint:tvPoint toView:gBannerHolder] withEvent:nil];
     BOOL over = h && h != gBannerHolder && h != gBannerHolder.subviews.firstObject;
     MSBExt15BannerHover(over ? h : nil);   // (its Close button, as under the iPad's pointer: this cursor is drawn by us, UIKit reports no hover)
     if (over && !gBannerHoverPaused) { gBannerHoverPaused = YES; XL(@"[ext15] banner on the TV: paused under the cursor"); }
-    else if (!over && gBannerHoverPaused) {
-        gBannerHoverPaused = NO;
-        id dest = gBannerDestination;
-        if (gBannerDismissHeld && dest && [dest respondsToSelector:NSSelectorFromString(@"_startDismissTimer")]) {
-            gBannerDismissHeld = NO;
-            // (the fired timer is still set, and _startDismissTimer does nothing while one is -- seen 18:30: no new timer, banner stayed)
-            id t = [dest respondsToSelector:NSSelectorFromString(@"dismissTimer")] ? XCall(dest, @"dismissTimer") : nil;
-            if ([t respondsToSelector:NSSelectorFromString(@"invalidate")]) ((void (*)(id, SEL))objc_msgSend)(t, NSSelectorFromString(@"invalidate"));
-            if ([dest respondsToSelector:NSSelectorFromString(@"setDismissTimer:")]) ((void (*)(id, SEL, id))objc_msgSend)(dest, NSSelectorFromString(@"setDismissTimer:"), nil);
-            ((void (*)(id, SEL))objc_msgSend)(dest, NSSelectorFromString(@"_startDismissTimer"));
-            XL(@"[ext15] banner on the TV: timer restarted (cursor left it)");
-        } else XL(@"[ext15] banner on the TV: cursor left it (its timer kept running)");
-    }
+    else if (!over) XBannerPauseEnds(@"the cursor left it");
 }
 // Control Center on the TV (a click on the TV bar's Wi-Fi / battery area): presented as usual, then its view (SBControlCenterWindow's root view)
 // is reparented into a TV holder (2x) like the banners -- verified 17:54 that it draws there -- and put back when it is dismissed.
@@ -5492,14 +5523,21 @@ static void XTVRememberFrame(NSString *bundle);
 static BOOL XTVPictureFirst(BOOL boxInWindow, BOOL boxHidden, BOOL desktopShown, BOOL alreadyLeaving) {
     return boxInWindow && !boxHidden && desktopShown && !alreadyLeaving;
 }
+static void XTVQuitNext(NSString *bundle, NSNumber *asked) {   // (its scene is back with the iPad: given a moment to settle there)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBExt15QuitGoesOn(bundle, asked.intValue); });
+}
 static void XTVClose(NSString *bundle) {
     MSBExt15TVApp *a = gTVApps[bundle];
     if (!a || a.leaving) return;   // (leaving: red was pressed already, its picture is on the way out)
+    // (the quit is under way from here on, 679: nothing said so until it ran 0.4 s later, so the app opened again meanwhile came up and was ended by it.
+    //  Such an open waits for the quit's end now, as on the iPad, and the quit is for the process of now)
+    if (!a.quits) a.quits = @(MSBExt15QuitLeaving(bundle));
+    NSNumber *asked = a.quits;
     XOverviewEnd(@"a window closes", NO);
     UIView *goingBox = a.box; id goingPresenter = a.presenter;
     if (XTVPictureFirst(goingBox.superview != nil, goingBox.hidden, gTVWindow && !gTVWindow.hidden, a.leaving)) {
         a.leaving = YES;
-        XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVClose(bundle); });   // (taken back by another way meanwhile -- the TV unplugged --: that way did the rest)
+        XAnimateOut(goingBox, ^{ goingBox.hidden = YES; a.leaving = NO; if (gTVApps[bundle] == a) XTVClose(bundle); else XTVQuitNext(bundle, asked); });   // (taken back by another way meanwhile -- the TV unplugged --: that way did the rest, but for the quit)
         return;
     }
     XTVRememberFrame(bundle);
@@ -5523,7 +5561,7 @@ static void XTVClose(NSString *bundle) {
     }
     XRefreshDock(); XTVFocusNext(nil, @"MSBExt15TVNextWindow");   // (the window behind it is the active one now, as on a Mac)
     XL(@"[ext15] red on %@'s TV window: closed (scene back on the iPad's display, then quit like red on the iPad); not shown on the iPad", bundle);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBExt15ForceQuitBundle(bundle); });
+    XTVQuitNext(bundle, asked);
 }
 void MSBExt15CloseOnTV(NSString *bundle);   // (StatusBar.x DMForceQuitBundle: Force Quit of an app whose window is on the TV = its red light)
 void MSBExt15CloseOnTV(NSString *bundle) { XTVClose(bundle); }
@@ -5623,7 +5661,7 @@ static void XTVBack(NSString *bundle) {
     if (a.external) { [gTVApps removeObjectForKey:bundle]; XRefreshDock(); XUpdateChrome(); XL(@"[ext15] tvback: %@'s own TV scene no longer shown in a box", bundle); return; }
     long orient = XTVBackOrientation(a.oldOrientation, a.oldIPadOrientation, XIPadOrientation());
     BOOL hasWindow = MSBExt15HasIPadWindow(bundle);
-    int opens = gTVBackQuiet ? 3 : XTVBackOpens(a.oldForeground, hasWindow, comesBack, gTVLocked);   // (3: into the background, MSBExt15OpenOnTV)
+    int opens = gTVBackQuiet || a.quits ? 3 : XTVBackOpens(a.oldForeground, hasWindow, comesBack, gTVLocked);   // (3: into the background, MSBExt15OpenOnTV; also an app that red is quitting, its display pulled meanwhile: it was opened on the iPad again after its end, 698)
     if (opens == 0) XSizeStep(a.scene, a.tvFrame, 1, orient == 3 || orient == 4 ? CGSizeMake(a.oldFrame.size.height, a.oldFrame.size.width) : a.oldFrame.size);
     XUpdateScene(a.scene, ^(id m) {
         ((void (*)(id, SEL, id))objc_msgSend)(m, NSSelectorFromString(@"setDisplayConfiguration:"), a.oldDisplay);
@@ -6525,6 +6563,7 @@ static void XCycleApp(NSString *bundle, NSString *why) {
 // unlock (4 Dec). A desktop that starts at the Lock Screen (plugged in or resprung while locked) still starts hidden: SpringBoard says so.
 static BOOL XTVLockedFrom(BOOL uiKnown, BOOL uiLocked, BOOL stateKnown, uint64_t state) { return uiKnown ? uiLocked : (stateKnown && state != 0); }
 static void XTVPutBack(NSString *why);
+static void XLockRelook(void);
 // The desktop's watches follow rest (XTVWatchesRun): stopped while the iPad is locked or its screen is off, started again afterwards.
 static void XTVRestApply(NSString *why) {
     BOOL run = XTVWatchesRun(gTVWindow != nil, gTVLocked, gTVBlanked);
@@ -6554,6 +6593,7 @@ static void XLockChanged(BOOL locked, NSString *why) {
         XL(@"[ext15] iPad %@ (%@): TV desktop %@", locked ? @"locked" : @"unlocked", why, locked ? @"hidden, the TV mirrors the Lock Screen" : @"shown again");
     }
     XTVRestApply(locked ? @"locked" : @"unlocked");
+    XLockRelook();
     if (!locked && gTVWindow) { XDesktopParts(YES, @"the iPad unlocked"); XDesktopArrives(); }
     // (unlocked: a TV mode that changed meanwhile is followed now -- the 1 s watch did not run --, and the windows a rebuild took down while
     //  locked come back; a rebuild puts them back itself)
@@ -6575,27 +6615,43 @@ static BOOL XTVUILocked(BOOL *known) {
     return ui;
 }
 static int gLockTok;   // (the lock state word's token; 0 until XWatchLock has registered for it)
+// An iPad without a passcode is never "locked" for SpringBoard, also behind its Lock Screen (measured on 15.6.1): the TV went on showing the desktop and its
+// windows there, 677. The word at 1 and the Cover Sheet down together are that Lock Screen; Notification Center, pulled down in use, has the word at 0.
+static BOOL gLockByCover;
+MSBD_INTERNAL BOOL MSBDCoreCoverSheetShown(void);
+MSBD_INTERNAL void MSBDCoreGateTimer(NSTimer *t);
 // What is locked NOW: SpringBoard is asked afresh every time, the state word is read beside it and counts only by XTVLockedFrom's rule.
 static BOOL XTVLockedNow(NSString **how) {
     BOOL uiKnown = NO, ui = XTVUILocked(&uiKnown);
     uint64_t st = 0; BOOL known = gLockTok && notify_get_state(gLockTok, &st) == NOTIFY_STATUS_OK;
+    gLockByCover = uiKnown && !ui && known && st != 0 && MSBDCoreCoverSheetShown();
+    if (gLockByCover) ui = YES;
     if (how) *how = [NSString stringWithFormat:@"SpringBoard says %@, the lock state word %@", !uiKnown ? @"nothing" : ui ? @"locked" : @"unlocked", known ? [NSString stringWithFormat:@"reads %llu", (unsigned long long)st] : @"cannot be read"];
     return XTVLockedFrom(uiKnown, ui, known, st);
 }
 // A lockstate notice is a moment to look, not the truth (what it carries is the word): SpringBoard is asked again, and the desktop acts on
 // a change only.
 static void XLockLook(NSString *why) { BOOL locked = XTVLockedNow(NULL); if (locked != gTVLocked) XLockChanged(locked, why); }
+// (locked by its Lock Screen alone: that it went is looked for twice a second while the screen is on, should no notice tell of it)
+static void XLockRelook(void) {
+    static NSTimer *look; [look invalidate]; look = nil;
+    if (!gTVLocked || !gLockByCover) return;
+    look = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { if (!gTVLocked || !gLockByCover) [t invalidate]; else XLockLook(@"the Lock Screen"); }];
+    MSBDCoreGateTimer(look);
+}
 static void XWatchLock(void) {
     static int tokBlank = 0; if (gLockTok) return;
     notify_register_dispatch("com.apple.springboard.lockstate", &gLockTok, dispatch_get_main_queue(), ^(int t) { XLockLook(@"lockstate"); });
     notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &tokBlank, dispatch_get_main_queue(), ^(int t) {
         uint64_t st = 0; notify_get_state(t, &st);
         if (gTVBlanked == (st != 0)) return;
-        gTVBlanked = st != 0; XTVRestApply(gTVBlanked ? @"the iPad's screen went off" : @"the iPad's screen is on again");
+        gTVBlanked = st != 0; XLockLook(@"the screen");   // (the Lock Screen is down by now, 677)
+        XTVRestApply(gTVBlanked ? @"the iPad's screen went off" : @"the iPad's screen is on again");
     });
     // (the state as it is NOW: the notices only tell of changes)
     NSString *how = nil;
     gTVLocked = XTVLockedNow(&how);
+    XLockRelook();   // (started over a Lock Screen without a passcode: no notice tells of its end here either, and the desktop stayed hidden after the swipe up, 681)
     uint64_t bl = 0; if (tokBlank && notify_get_state(tokBlank, &bl) == NOTIFY_STATUS_OK) gTVBlanked = bl != 0;
     XL(@"[ext15] the lock watch starts: locked %d (%@)", gTVLocked, how);
     if (gTVLocked || gTVBlanked) XL(@"[ext15] the desktop starts at rest (locked %d, screen off %d): hidden, no watches", gTVLocked, gTVBlanked);
@@ -6858,7 +6914,9 @@ static void XAutoDesktop(NSString *why) {
         XTVBarTint(); XTVBarReadAutoHide();
         for (NSString *b in [gTVApps.allKeys copy]) {
             MSBExt15TVApp *a = gTVApps[b];
-            if (a.fullScreen == XWantsFullScreen(b)) continue;
+            // (an app that can be in a window has nothing to do with the option: full screen by its green light it stays so. Every change of any setting comes
+            //  here, and it went back into a window, 650)
+            if (!MSBExt15NeedsFullScreen(b) || a.fullScreen == XWantsFullScreen(b)) continue;
             XL(@"[ext15] %@: full-screen option changed -> placed again", b);
             if (a.external) {
                 @try { ((void (*)(id, SEL))objc_msgSend)(a.presenter, NSSelectorFromString(@"invalidate")); } @catch (id e) {}
@@ -6978,7 +7036,7 @@ static void hHandleKey(id self, SEL _cmd, id ev) {
     NSString *text = gSpotField.text ?: @"";
     if (code == 40 || code == 88) { XSpotOpenSelected(); return; }          // Return / Enter
     if (code == 41) { XClosePanel(@"Esc"); return; }                          // Esc
-    if (code == 42) { if (text.length) gSpotField.text = [text substringToIndex:text.length - 1]; XSpotSearch(gSpotField.text); return; }   // Delete
+    if (code == 42) { if (text.length) gSpotField.text = [text substringToIndex:[text rangeOfComposedCharacterSequenceAtIndex:text.length - 1].location]; XSpotSearch(gSpotField.text); return; }   // Delete (a whole character: half an emoji stayed)
     if (code == 81) { XSpotMove(1); return; } if (code == 82) { XSpotMove(-1); return; }   // Down / Up
     if (code == 79 || code == 80) return;
     NSString *in = [ev respondsToSelector:mi] ? ((id (*)(id, SEL))objc_msgSend)(ev, mi) : nil;
@@ -7097,6 +7155,7 @@ static void XClearStaleWords(void) {
 // scroll momentum link, the edge-crossing link, the scroll-end timer, the banner / Control Center holders (sized for the old TV), and a drag or
 // an active window that no longer exists.
 static void XDesktopStateOff(void) {
+    XBannerLeft(@"the desktop goes");
     @try { XDesktopParts(NO, @"the desktop goes"); } @catch (NSException *e) { XL(@"[ext15] a part of the desktop threw %@ on its way out", e); }
     gLayerDrag = NO;
     if (gPanelFocusLock) { id l = gPanelFocusLock; gPanelFocusLock = nil; MSBDFocusUnlock(l); }   // (the desktop goes, and a panel with it)

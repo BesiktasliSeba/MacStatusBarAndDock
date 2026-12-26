@@ -88,7 +88,7 @@ PY
 
   if [ "$M" != "$M0" ]; then
     mkdir -p "$d/statusbar"; ln -s "$(cd ../common && pwd)" "$d/common"
-    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/Finder*.h ../statusbar/ArchiveChannel.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  module did not build"; return 99; }
     [ -s "$d/cc.txt" ] && { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  warnings building module"; s=$((s + 1)); }
@@ -122,7 +122,7 @@ if [ -z "$FR_MODULE_M" ]; then
   mtf "-dm_reload:rows: shows nothing again after a full reload" 's/if \(\[_sel containsObject:_items\[i\]\.path\]\) \[self dm_showSelectionAt:i in:v\];/(void)i;/'
   mtf "-dm_showSelectionAt:in: shows every row selected" 's/(- \(void\)dm_showSelectionAt:\(NSInteger\)i in:\(UIScrollView \*\)v \{\n    if \(i < 0 \|\| i >= \(NSInteger\)_items\.count\) return;\n    BOOL on = )\[_sel containsObject:_items\[i\]\.path\];/$1YES;/'
   mtf "-dm_showSelection no longer shows the icons" 's/\{ \[self dm_showSelectionAt:i in:_list\]; \[self dm_showSelectionAt:i in:_grid\]; \}/{ [self dm_showSelectionAt:i in:_list]; }/'
-  mtf "Show in Enclosing Folder's new window without its pending selection" 's/f = DMFinderFront\(\); if \(!\[f\.path isEqualToString:folder\]\) f = nil; \[f dm_selectPathsWhenListed:\@\[it\.path\]\];/f = DMFinderFront(); if (![f.path isEqualToString:folder]) f = nil;/'
+  mtf "Show in Enclosing Folder's new window without its pending selection" 's/f = DMFinderFrontAsked\(\); if \(!\[f\.path isEqualToString:folder\]\) f = nil; \[f dm_selectPathsWhenListed:\@\[it\.path\]\];/f = DMFinderFrontAsked(); if (![f.path isEqualToString:folder]) f = nil;/'
   [ $bad = 0 ] || rc=1
 fi
 exit $rc

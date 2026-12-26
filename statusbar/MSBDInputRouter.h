@@ -79,6 +79,7 @@ MSBD_INTERNAL BOOL MSBDInput_DMPtrShakeTrigger(NSString *cmd);
 MSBD_INTERNAL void MSBDInput_DMPtrStart(void);
 MSBD_INTERNAL void MSBDInput_DMQuitInstallCmdQShortcut(void);
 MSBD_INTERNAL void MSBDInput_DMQuitPublishCmdQYours(void);
+MSBD_INTERNAL void MSBDInput_DMKeysLetGo(void);
 MSBD_INTERNAL void MSBDInput_DMRZGripDrag(CGPoint p, UIScreen *s, UIGestureRecognizerState st);
 #if DEBUG
 MSBD_INTERNAL void MSBDInput_DMRZInfo(void);
@@ -200,6 +201,7 @@ MSBD_INTERNAL CGVector (**MSBDInput_o_DMScrollDeltaToFixed_ref(void))(id, SEL, C
 #define DMPtrStart MSBDInput_DMPtrStart
 #define DMQuitInstallCmdQShortcut MSBDInput_DMQuitInstallCmdQShortcut
 #define DMQuitPublishCmdQYours MSBDInput_DMQuitPublishCmdQYours
+#define DMKeysLetGo MSBDInput_DMKeysLetGo
 #define DMRZGripDrag MSBDInput_DMRZGripDrag
 #if DEBUG
 #define DMRZInfo MSBDInput_DMRZInfo

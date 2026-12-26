@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 #include <unistd.h>
 #include "StageManagerAvailable.h"   // (MSBDOSBuild)
+#include "SidebarRows18.h"           // (MSBD_SIDEBAR18_SHIPPED)
 #include "DisplayPresent.h"          // (is a display connected: where a link to the Displays page goes)
 
 #define MSBD_SETTINGSROOT_CHECK_KEY CFSTR("settingsRootCheck")
@@ -268,13 +269,14 @@ static inline NSString *MSBDPageLink(uint32_t target) {
 }
 // Where the window settings are, for notices that name the page (Enable Windowing): Settings > Windows & Multitasking (its row in the sidebar), on
 // iPadOS 18 under General while our group is there (brief 428: in the sidebar as Settings last showed it -- a build with the sidebar held records
-// "not in it" --; not recorded: General, as before).
+// "not in it" --; not recorded, Settings not opened since the install: in the sidebar, where they go in this version, 708).
 static inline NSString *MSBDWindowsSettingsPathFor(BOOL swiftUIRoot, BOOL inSidebar) {
     return swiftUIRoot && !inSidebar ? @"Settings > General > Windows & Multitasking" : @"Settings > Windows & Multitasking";
 }
 static inline NSString *MSBDWindowsSettingsPath(void) {
     BOOL swiftUI = MSBDSettingsRootSwiftUI();
-    return MSBDWindowsSettingsPathFor(swiftUI, swiftUI && MSBDSettingsSidebarRowsVerdict() == 1);
+    int in = swiftUI ? MSBDSettingsSidebarRowsVerdict() : 0;
+    return MSBDWindowsSettingsPathFor(swiftUI, in == 1 || (in == -1 && MSBD_SIDEBAR18_SHIPPED));
 }
 // Where the Window Engine picker is, for notices that name it: on that page.
 static inline NSString *MSBDWindowEngineSettingsPath(void) {

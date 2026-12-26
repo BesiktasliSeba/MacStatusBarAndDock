@@ -231,6 +231,10 @@ static UIImage *WPThumb(NSString *src) {
 	[_grid registerClass:[UICollectionReusableView class] forSupplementaryViewOfKind:UICollectionElementKindSectionFooter withReuseIdentifier:@"f"];
 	self.view = _grid;
 }
+- (void)traitCollectionDidChange:(UITraitCollection *)before {   // (Light / Dark switched with the page open: a picture that has both shows the other one, 702)
+	[super traitCollectionDidChange:before];
+	if (before && before.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [_grid reloadData];
+}
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"Desktop Picture";

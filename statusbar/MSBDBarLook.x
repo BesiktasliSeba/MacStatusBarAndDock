@@ -351,7 +351,7 @@ MSBD_MENU_BAR_SHARED CGFloat DMLayoutTitle(UIView *fg, BOOL rtl, const void *lab
     // (S-5, 1.3.3: the bar is laid out again many times while an app opens or closes -- the title's font, text and measured size are only made
     //  again when they change; before, each pass made a font and measured every title)
     static NSMutableDictionary<NSString *, UIFont *> *fonts; if (!fonts) fonts = [NSMutableDictionary dictionary];
-    NSString *fontKey = [NSString stringWithFormat:@"%.2f/%.2f", baseFont.pointSize, weight];
+    NSString *fontKey = [NSString stringWithFormat:@"%.2f/%.2f/%d", baseFont.pointSize, weight, UIAccessibilityIsBoldTextEnabled()];   // (Bold Text turned on or off: iPadOS's clock changed at once, the titles only at the next respring, 702)
     UIFont *font = fonts[fontKey];
     if (!font) { font = [UIFont systemFontOfSize:baseFont.pointSize weight:weight]; if (font) fonts[fontKey] = font; }
     static const void *kTitleSizeKey = &kTitleSizeKey;   // (the label's natural size for its current text and font)
@@ -787,6 +787,7 @@ MSBD_MENU_BAR_SHARED NSString *DMTimeString(void) {
     // 12-24 hour setting does -- 1.3.3, audit L-8: that took up to a minute before -- and once a minute as a backstop)
     static NSString *want = nil; static BOOL wantSeconds = NO; static CFTimeInterval wantAt = -100; static unsigned wantGen = 0;
     if (!want || wantSeconds != gShowSeconds || wantGen != gDMLocaleGen || CACurrentMediaTime() - wantAt > 60.0) {
+        if (wantGen != gDMLocaleGen) formatter = nil;   // (another time zone too)
         wantGen = gDMLocaleGen;
         want = [NSDateFormatter dateFormatFromTemplate:(gShowSeconds ? @"jmmss" : @"jmm") options:0 locale:[NSLocale autoupdatingCurrentLocale]];
         wantSeconds = gShowSeconds; wantAt = CACurrentMediaTime();
@@ -982,6 +983,8 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
     DMShowTimeProxy(fg, NO);
     ((UIView *)objc_getAssociatedObject(fg, kDateProxyKey)).hidden = YES;
     ((UIView *)objc_getAssociatedObject(fg, kClockButtonKey)).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(fg, kMemMenuIconKey)).hidden = YES;   // (the Memory Monitor's item: it stood at its old place over the icons that close up, 652)
+    ((UIView *)objc_getAssociatedObject(fg, kMemMenuButtonKey)).hidden = YES;
     UIView *trailing = DMTrailingContainer(fg);
     BOOL rtl = DMBarRTL(fg);
     // (a bar of ours that is not locked: Split View's second half, a Slide Over window)
@@ -1042,8 +1045,9 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
         [fg bringSubviewToFront:icon]; [fg bringSubviewToFront:btn];
     };
     if (anew) {
-        CGFloat was = left; UIView *wifi = objc_getAssociatedObject(fg, kWiFiIconKey);
+        CGFloat was = left;
         left = DMWiFiLayoutIcon(fg, left, iconMidY, k);
+        UIView *wifi = objc_getAssociatedObject(fg, kWiFiIconKey);   // (made in there the first time: read before, it was none, and lay over the dots)
         if (left < was && MSBDNotchTakesIcon(&dots, left, wifi.frame.size.width, kTitleGap * k, 1)) { wifi.hidden = YES; ((UIView *)objc_getAssociatedObject(fg, kWiFiButtonKey)).hidden = YES; left = was; }
     } else { DMWiFiRefreshIcon(fg); closeUp(kWiFiIconKey, kWiFiButtonKey); }   // (the Wi-Fi icon nearest the status icons, as elsewhere)
     if (anew) place(kVPNIconKey, kVPNButtonKey, gVPNActive); else closeUp(kVPNIconKey, kVPNButtonKey);
@@ -1420,6 +1424,7 @@ static void DMStatusIconsUpdated(id bar) {
 // and comes here ("requester: anon<sbreload>", iPad 2, logic test 1.0.10); our own respring has asked already (gOwnRespringAt) and passes.
 // Resprings that kill SpringBoard directly (killall) never come here. Kill switch /tmp/msb-norestartgate.
 static BOOL gRestartGateOpen = NO;
+MSBD_INTERNAL void MSBDCoreBeforeOthersRestart(void);   // (StatusBar.x)
 %group VPNRestartGate
 %hook SBRestartManager
 - (void)restartWithTransitionRequest:(id)request {
@@ -1427,13 +1432,20 @@ static BOOL gRestartGateOpen = NO;
     if (gRestartGateOpen || ours || DMTestFlag("/tmp/msb-norestartgate") || !DMRespringNeedsVPNWarning()) {
         DMLog([NSString stringWithFormat:@"[restart] request goes ahead%@: %@", ours ? @" (our own respring)" : @"", [[request description] substringToIndex:MIN((NSUInteger)240, [request description].length)]]);
         gRestartGateOpen = NO; gOwnRespringAt = 0;
+        if (!ours && [NSThread isMainThread]) MSBDCoreBeforeOthersRestart();   // (what is typed and what is copied, before SpringBoard goes)
         %orig;
         return;
     }
     DMLog([NSString stringWithFormat:@"[vpnwarn] a restart request held (%@)", [[request description] substringToIndex:MIN((NSUInteger)160, [request description].length)]]);
-    id manager = self, held = request;
+    id held = request;
     dispatch_async(dispatch_get_main_queue(), ^{
-        DMRespringWarnThen(^{ gRestartGateOpen = YES; ((void (*)(id, SEL, id))objc_msgSend)(manager, @selector(restartWithTransitionRequest:), held); });
+        // (straight on, not asked for anew: another tweak's hook in front of ours saw one restart twice, and one that takes only the first did nothing, 703)
+        DMRespringWarnThen(^{
+            DMLog(@"[vpnwarn] the restart goes ahead, as answered");
+            gRestartGateOpen = NO; gOwnRespringAt = 0;
+            MSBDCoreBeforeOthersRestart();
+            %orig(held);
+        });
     });
 }
 %end

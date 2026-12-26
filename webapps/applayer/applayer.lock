@@ -17,4 +17,4 @@ ENGINE_SHA256=ea7825dca6a2c1ffd2d653663f115aff924cf0fe29796949ae75909d7d00acb7
 ENGINE_FILES=2718
 ENGINE_UNPACKED=294399745
 # BUNDLE_FORMAT: what msbdwebapp BuildBundle makes of the template; raise it when that changes (each web app is rebuilt on the upgrade).
-BUNDLE_FORMAT=1
+BUNDLE_FORMAT=2

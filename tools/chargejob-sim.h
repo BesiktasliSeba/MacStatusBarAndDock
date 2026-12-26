@@ -25,6 +25,8 @@ static int gSimFreshStarts;   // the job asked to start over as a fresh process 
 static void SimAfter(dispatch_time_t when, dispatch_block_t block);
 #define dispatch_after(when, queue, block) SimAfter((when), (block))
 #define dispatch_async(queue, block) SimAfter(DISPATCH_TIME_NOW, (block))
+static double gSimNow;   // (the simulated time, below)
+#define MSBD_STEADY_NOW gSimNow   // (common/SteadyClock.h: the helper's own clock is this one too; a wall clock set back: test-weekpasses)
 #define main msbdcharge_main
 #include "../chargehelper/main.m"
 #undef main

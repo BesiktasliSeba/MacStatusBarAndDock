@@ -176,6 +176,7 @@ mtf() {   # $1 label, $2 perl expression on m07view.x
   run_mtf "$1" "$d"
 }
 mtf "orientation read back to statusBarOrientation" 's/long orientation = DMRealInterfaceOrientation\(\);/long orientation = ((long (*)(id, SEL))objc_msgSend)([UIApplication sharedApplication], NSSelectorFromString(@"statusBarOrientation"));/'
+mtf "the pill rises over every system overlay (701)" 's/ && \[NSStringFromClass\(\[w\.rootViewController class\]\) isEqualToString:@"SBSpotlightTransientOverlayViewController"\]\) gPillTransientFloor/) gPillTransientFloor/'
 mtf "15 window-move OS gate opened to every iPadOS (16-18 would scale hosted keyboard window)" 's/MSBDKeyboardPillWindowMoveOS\(\[NSProcessInfo processInfo\]\.operatingSystemVersion\.majorVersion\) && keyboardH < 1\.0/1 \&\& keyboardH < 1.0/'
 mtf "restyle style signature dropped (stale mask on rotation and stale tint on light/dark)" 's/BOOL restyle = move && !\[wantStyle isEqualToString:prevStyle\];/(void)prevStyle; BOOL restyle = NO;/'
 mtf "main-screen check dropped in DMMeasureKeyboardHosts (external display collision)" 's/BOOL onMain = !w\.screen \|\| w\.screen == mainScreen;/(void)mainScreen; BOOL onMain = YES;/'

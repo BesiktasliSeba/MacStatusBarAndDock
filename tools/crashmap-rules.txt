@@ -706,6 +706,8 @@ file MacStatusBarCore ^EditMenuRoom\.h$ editMenuRoom
 sym MacStatusBarCore ^_*(DMAppSize|DMSMAppSize|DMForgetSavedLastFrame) appWindowSizes
 # a drive's eject (DriveEject.h, 1.7.3: the sidebar's Eject button, File > Eject, the drives' menus, the bin's eject) is Finder's
 file MacStatusBarCore ^DriveEject\.h$ finder
+# Finder's progress window and archives (the unpacking itself is msbdarchive's, a process of its own: never in this map)
+file MacStatusBarCore ^(FinderArchive|FinderProgress|FinderEdit|FinderNames|SelectRule|ArchiveChannel|ArchiveFrames|ArchiveRule|ProgressRule)\.h$ finder
 # the model of Drop into Nested Folders (common/DropCascade.h, 261c): anything of it the line table names, whatever its name (its section in
 # MSBDNativeWindowFinder.m is DropCascade.h's too, so this rule always matches)
 file MacStatusBarCore ^DropCascade\.h$ nestedFolderDrop
@@ -974,7 +976,10 @@ file MacStatusBarCore ^DndSwitchShim\.h$ part
 sym MacStatusBarCore ^_*MSBDFolderPushGuarded$ transparent
 file MacStatusBarCore ^FolderPushGuard\.h$ part
 # banners
+# (their pass-through of -[SpringBoard sendEvent:], on every touch stack whatever the style: transparent like the others')
+sym MacStatusBarCore \$MacBanners\$SpringBoard\$sendEvent\$$ transparent
 sym MacStatusBarCore \$MacBanners\$ macBanners
+sym MacStatusBarCore \bDMBanner(Helper|Row|ReplyField|GoneView)\b macBanners
 sym MacStatusBarCore ^_?DMBanner macBanners
 file MacStatusBarCore ^BannerStyleSB\.h$ macBanners
 sec MacStatusBarCore Mac-style\snotification\sbanners macBanners

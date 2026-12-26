@@ -32,6 +32,9 @@ sout=$(python3 -I "$TREE/tools/package-size.py" "$DEB" 2>&1); src=$?
 echo "$sout" | grep -v '^SIZE:' | sed 's/^/  /'
 if [ $src = 0 ] && [ "$(echo "$sout" | tail -1)" = "SIZE: GO" ]; then ok "the package is within the size limit"; else bad "the package is over the size limit (or its size could not be checked)"; fi
 
+echo "== Finder loses nothing (tools/finder-nothing-lost.sh)"
+lost=$(bash "$TREE/tools/finder-nothing-lost.sh" check 2>&1) && ok "$lost" || bad "$lost"
+
 echo "== built from this tree's current commit"
 HEAD=$(git -C "$TREE" rev-parse HEAD 2>/dev/null)
 BI=d/var/jb/usr/lib/MacStatusBarAndDock/BuildInfo.txt
@@ -61,7 +64,7 @@ L=d/var/jb/Library/MobileSubstrate/DynamicLibraries; P=d/var/jb/usr/lib/MacStatu
 need="$L/MacStatusBar.dylib $L/MacStatusBar.plist $L/MacDock.dylib $L/MacDock.plist $P/MacCrashBlame.dylib $P/MacCrashNotice.dylib $P/CrashMap.txt
       d/var/jb/usr/libexec/sshtoggled d/var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist d/var/jb/usr/libexec/msbdeject
       d/var/jb/usr/libexec/msbdcharge d/var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist
-      d/var/jb/usr/libexec/msbdtvpointer"
+      d/var/jb/usr/libexec/msbdtvpointer d/var/jb/usr/libexec/msbdarchive $P/third_party/libarchive/COPYING"
 for n in $(sed -n '/^PAYLOADS *=/,/^$/p' "$TREE/Makefile" | sed 's/PAYLOADS *=//; s/\\//g'); do need="$need $P/$n.dylib"; done
 missing=""; for f in $need; do [ -s "$f" ] || missing="$missing ${f#d}"; done
 [ -z "$missing" ] && ok "$(echo $need | wc -w | tr -d ' ') files" || bad "missing or empty:$missing"
@@ -90,7 +93,9 @@ ALLOW_CORE='^/tmp/macstatusbar-(restore-guard|menuwindow-guard|aerial5-probation
 # (1.9.0) The Web Apps share (WebApps/): Template.app, GeckoView, GeckoView-Info.plist and 0-webapps.js are not built here. tools/stage-webapps.py
 # copies them byte for byte from the fork's CI build of the Reynard browser (MacStatusBarAndDock-WebApps, public), which webapps/applayer/applayer.lock
 # pins by sha256; one file it makes smaller, the template's Assets.car (429: webapps/applayer/slim-assets.py). Each such file must be that build's own
-# (wa_pinned), or for Assets.car what this tree's staging makes of it (the share's section below). For those files the test machinery scan asks for
+# (wa_pinned), or for Assets.car what this tree's staging makes of it (the share's section below). Two more forms count as its own (1.9.5.3): a program
+# as this tree's staging makes it (the same code, its SHA-1 hashes left out), and .strings that say the same words (text or a binary table, by plutil).
+# For those files the test machinery scan asks for
 # our own debug names only (/tmp/ narrowed to /tmp/msb and /tmp/macstatusbar: Reynard's own code names /private/tmp/), and the name scan below asks
 # only that they are the pinned build's (its translations hold the name inside other words). Every other file of the share is scanned as ours.
 WA_DIR='d/var/jb/usr/lib/MacStatusBarAndDock/WebApps/'
@@ -102,6 +107,7 @@ if [ -d "$WA_DIR" ]; then
     WA_SHA=$(sed -n 's/^APPLAYER_SHA256=//p' "$TREE/webapps/applayer/applayer.lock")
     if [ -n "$WA_SHA" ] && [ -f "$WA_ZIP" ] && [ "$(shasum -a 256 "$WA_ZIP" | cut -d' ' -f1)" = "$WA_SHA" ] && mkdir -p "$WA_REF" && unzip -q "$WA_ZIP" -d "$WA_REF"; then
         ok "the Web Apps app layer to compare with is the pinned build (${WA_SHA:0:8})"
+        python3 -I "$TREE/tools/stage-webapps.py" "$TREE/webapps/applayer" "$W/wa-staged" > "$W/wa-stage.log" 2>&1 || rm -rf "$W/wa-staged"
     else bad "the pinned Web Apps app layer (webapps/applayer/applayer.lock) is missing or not its sha256"; fi
 fi
 wa_pinned() {   # <a file under WA_DIR>: prints nothing when it is the pinned app layer's own file, else why not
@@ -113,8 +119,14 @@ wa_pinned() {   # <a file under WA_DIR>: prints nothing when it is the pinned ap
         0-webapps.js) ref="$WA_REF/engine-defaults/0-webapps.js" ;;
         *) echo "not from the app layer"; return ;;
     esac
-    [ -f "$ref" ] && cmp -s "$1" "$ref" || echo "not the pinned app layer's own file"
+    [ -f "$ref" ] && cmp -s "$1" "$ref" && return
+    case "$r" in
+        Template.app/*.strings) [ -f "$ref" ] && [ ! -L "$1" ] && wa_xml "$1" "$W/wa-a.xml" && wa_xml "$ref" "$W/wa-b.xml" && cmp -s "$W/wa-a.xml" "$W/wa-b.xml" && return ;;
+        Template.app/Reynard|Template.app/ts_ptrace_jit|"Template.app/PlugIns/Reynard Helper.appex/Reynard Helper") [ -f "$W/wa-staged/$r" ] && cmp -s "$1" "$W/wa-staged/$r" && return ;;
+    esac
+    echo "not the pinned app layer's own file"
 }
+wa_xml() { rm -f "$2"; plutil -convert xml1 -o "$2" "$1" > /dev/null 2>&1; }   # (a plist's or .strings' contents, whatever its form)
 while IFS= read -r f; do
     file "$f" | grep -q Mach-O || continue
     printf "  %9d  %-66s %s\n" "$(stat -f %z "$f")" "${f#d/}" "$(perl -e 'alarm 60; exec @ARGV' -- xcrun lipo -archs "$f" 2>/dev/null)"
@@ -147,7 +159,7 @@ echo "== the Web Apps share = this tree's own staging, file for file"
 WA_ON=$(sed -n 's/^#define MSBD_WEBAPPS_SHIPPED \([01]\).*/\1/p' "$TREE/common/WebAppsRule.h")
 if [ "$WA_ON" = 1 ]; then
     if [ ! -d "$WA_DIR" ]; then bad "Web Apps ships (MSBD_WEBAPPS_SHIPPED 1) but the package has no Web Apps share"
-    elif ! python3 -I "$TREE/tools/stage-webapps.py" "$TREE/webapps/applayer" "$W/wa-staged" > "$W/wa-stage.log" 2>&1; then
+    elif [ ! -d "$W/wa-staged" ]; then
         bad "the tree's own staging of the Web Apps share failed: $(tail -1 "$W/wa-stage.log")"
     else
         (cd "$WA_DIR" && find . ! -type d | sort) > "$W/wa-pkg.lst"; (cd "$W/wa-staged" && find . ! -type d | sort) > "$W/wa-tree.lst"
@@ -155,8 +167,7 @@ if [ "$WA_ON" = 1 ]; then
         while IFS= read -r r; do wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: not a file of this tree's staging"; done < <(comm -23 "$W/wa-pkg.lst" "$W/wa-tree.lst")
         while IFS= read -r r; do wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: missing (this tree's staging has it)"; done < <(comm -13 "$W/wa-pkg.lst" "$W/wa-tree.lst")
         # (a release build's package step makes every text .plist / .strings binary -- Theos's convert_xml_plist.sh under FINALPACKAGE: published
-        #  1.9.0's ents-*.plist --, so those compare by their contents: plutil's XML of each)
-        wa_xml() { rm -f "$2"; plutil -convert xml1 -o "$2" "$1" > /dev/null 2>&1; }
+        #  1.9.0's ents-*.plist --, and tools/pack-tighter.py makes the template's .strings text again: those compare by their contents, plutil's XML of each)
         while IFS= read -r r; do
             if [ -L "$WA_DIR/$r" ] || [ ! -f "$WA_DIR/$r" ]; then wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: not a plain file"; continue; fi
             cmp -s "$WA_DIR/$r" "$W/wa-staged/$r" && continue

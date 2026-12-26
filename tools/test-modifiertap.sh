@@ -28,7 +28,7 @@ check "  ... with the keys off the press acts at once, as before (the same press
   "grep -q 'BOOL again = p.timestamp == lastTime && (long)key.keyCode == lastCode;' $V && ! grep -q 'lastPress' $V && grep -q 'DMGlobeVolumeStep(step);' $V"
 check "BrightnessKey: with the keys on the chord waits at its key's down and acts at its release; the old path untouched otherwise; the window keys' word heard" \
   "grep -q 'if (MSBDModTapDown(&gChordTap, code, chord, MSBDModTapOtherHeld(code, flags), YES) == kMSBDModTapWait)' $B && grep -q '} else if (MSBDModTapUp(&gChordTap, code) == kMSBDModTapActOnRelease) {' $B \
-   && grep -q 'if (!isDuplicate && (flags & SHIFT_FLAG) && \[key _isKeyDown\]) {' $B \
+   && grep -q 'if (!isDuplicate && (flags & SHIFT_FLAG) && !(flags & (COMMAND_FLAG | GLOBE_FLAG)) && \[key _isKeyDown\]) {' $B \
    && grep -q 'notify_register_dispatch(kMSBDModTapUsedNote, &usedToken, dispatch_get_main_queue(), ^(int t) { MSBDModTapUsed(&gChordTap); });' $B"
 check "both chord keys held (Globe-Control-Option) is no tap at either site, told by the press's own modifier flags, so a press handed over twice (the M1) cannot wait again (1.8.3 regression F1, M1)" \
   "grep -q 'MSBDModTapOtherHeld((int)key.keyCode, (unsigned long long)key.modifierFlags)' $V && grep -q 'MSBDModTapOtherHeld(code, flags)' $B \

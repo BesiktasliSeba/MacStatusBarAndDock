@@ -62,7 +62,7 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | Windows with traffic lights | Mac windows on Aerial, Zetsu, MilkyWay4 or Apple's Stage Manager |
 | The Genie Effect | A window you minimize with its yellow light or from the menu flows into its Dock icon and back out of it |
 | Mission Control and Spaces | The Mac Switcher, with up to 8 desktops that slide with your fingers |
-| Finder and the desktop | A Finder window, and your files on the first Home Screen page |
+| Finder and the desktop | A Finder window that also opens and makes archives, and your files on the first Home Screen page |
 | Dock | A Dock with Finder, Launchpad, recent apps, a Downloads stack and a Trash, and icons that grow under the pointer when you turn on Magnify Icons |
 | Activity Monitor | An Activity Monitor window with your processes' CPU, memory and disk use, also in the App Library and the Dock |
 | Calculator | A Calculator app with Basic, Scientific and Programmer modes, Paper Tape and RPN, on iPadOS 15 to 17 |
@@ -160,6 +160,10 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Finder and the desktop
 
 - A Finder window with a sidebar, list and icon views, Quick Look, Search, Undo and Put Back. Open it from the Dock or the Go menu.
+- A double click on an archive (zip, rar, 7z, tar, tar.gz, tar.bz2, tar.xz, cpio, cab, lha and others) unpacks it beside itself, as on a Mac, and asks for the password when it needs one. Quick Look shows what is in it, and a file can be dragged out of there. A disc image (iso) or a comic book (cbz, cbr) opens as before; Expand in Quick Look unpacks it. Compress in an item's menu makes a zip, and Compress As a zip with a password or a tar.gz.
+- Long copies, moves, Empty Trash and archives show their progress in one window, with the time left and a stop button.
+- When a name is taken, Finder asks: Replace, Keep Both or Stop, for one item or for all. What is replaced goes to the Trash, and Undo brings it back.
+- Undo and Redo, Move Item Here after a copy, New Folder with Selection, Rename for several items at once, Make Alias and Show Original. Type to select a file, and with a mouse or trackpad click a selected name to rename it.
 - Finder shows folder sizes in its list and in Get Info, worked out in the background.
 - Click a column header in Finder's list to sort by Name, Date Modified, Size or Kind, and click it again to reverse the order. You can also sort from the View menu.
 - Quick Look also previews Office files and CSV, and you can move between previews with the arrow keys or a swipe.
@@ -169,7 +173,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Drag files between Finder windows, the desktop and the Downloads stack, or into an app, which gets a copy.
 - Drop into Nested Folders in Settings > Desktop (on by default): hold a dragged item over a folder on the desktop or the Downloads stack in the Dock to open a menu of the folders inside, then drop it into any of them.
 - Share on an app, in Applications or any .app in Finder or on the desktop, hands it over as an .ipa named after the app and its version. For an App Store app, a note says first that the copy only opens on iPads signed in with the same Apple ID. Nothing is decrypted.
-- Open With in a file's menu, in Finder and on the desktop, lists the apps that open the file, as on a Mac. The app gets a copy and opens as a window when apps open as windows, so an .ipa opens straight in TrollStore.
+- Open With in a file's menu, in Finder and on the desktop, lists the apps that open the file, as on a Mac. The app gets a copy and opens as a window when apps open as windows, so an .ipa opens straight in TrollStore. For an alias, Finder names its original and asks first.
 - A double click on an .ipa in Finder asks first and then installs it. An app from the App Store installs on an iPad with the same Apple ID. Any other app goes to TrollStore.
 - Files and folders from On My iPad > Desktop sit on the first Home Screen page, never over your apps. A long press or a right click opens their menus over your windows, and Hide Name hides an icon's name. In Settings > Desktop, Hide Desktop Icon Names hides them all and Icon Size sets their size. App Icon Corner Radius there sets how round the desktop's app icons are, from square to circle.
 - On the desktop, with an item selected, the arrow keys move the selection and Space opens Quick Look, as in Finder.
@@ -206,6 +210,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Web Apps in Settings (right below Optimize Performance) turns a website into an app, as Add to Dock does in Safari on a Mac. The web app has its own icon on the Home Screen and in the Dock, opens in its own window, shows its own name in the menu bar and keeps its sign-ins and cookies apart from your browser. Add one there with Add Web App, or with File > Add to Dock in Safari or Reynard.
 - Web apps work on iPadOS 15 to 18 and run on Gecko, the engine of the Reynard browser. The engine is set up once, with your first web app: copied from Reynard if version 0.26.0 is installed, otherwise downloaded from Reynard's releases on GitHub (about 111 MB). It takes about 294 MB, and deleting the last web app deletes it. After an update of the tweak that brings a newer engine, the new one is set up the same way by itself, once, and a web app opened before it's ready shows the progress.
 - A web app shows the website's own icon, or a picture you pick with Change Icon. On many websites it answers the cookie banner with "reject" for you. It never accepts for you, so a "pay or accept" wall still shows.
+- Notifications and Badges on a web app's page (off until you turn it on) lets its website send notifications with the web app's icon and show a number on it. iPadOS asks once for each web app. It works while the web app is open: a hidden or closed one sends nothing until you open it again.
 - Each web app's page in Settings has Keep Running in Background and Block Trackers (Standard, Strict or Off). A web app you haven't used for a while is closed to free memory and opens again where you left it. Links to other websites open in Reynard if it's installed, otherwise in your default browser.
 - Rename a web app on its page in Settings or with Rename in its icon's menu on the Home Screen, and delete it there with Remove App, like any app. Settings > General > iPad Storage lists each web app with its own size, and the shared Web Engine once.
 
@@ -235,7 +240,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 
 - A Mac pointer, with an I-beam over text and macOS's resize pointers at window edges and corners (on by default on iPadOS 18; on 15 to 17, turn on Mac Resize Pointers in Settings > Pointer), plus Shake Pointer to Locate in Settings > Pointer
 - Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, notifications grouped by app, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
-- Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon
+- Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon. Options in a Mac banner opens the notification's own actions, Reply lets you answer there, and a right click offers Mute for 1 Hour, Mute for Today and Notification Settings
 - A Go menu with the apps you choose, and an auto-hiding menu bar
 - A Mac-style Calculator app on iPadOS 15 to 17, on your Home Screen: Basic, Scientific and Programmer modes, Paper Tape, RPN and keyboard input. iPadOS 18 keeps Apple's own.
 - Home Screen options: page dots, app names, the Home Bar, and whether a swipe past the last page opens the App Library
@@ -420,6 +425,8 @@ Thanks to Duy Tran (khanhduytran0) for [TrollPad](https://github.com/khanhduytra
 Thanks to wanghuangjie ([KeyPilot](https://github.com/wanghuangjie/KeyPilot)) for the window API design and its first version.
 
 Custom Shortcuts is based on [KeyPilot](https://github.com/wanghuangjie/KeyPilot) by wanghuangjie, used under the MIT License. Its license is in Settings > Status Bar > Acknowledgements.
+
+Finder opens and makes archives with [libarchive](https://github.com/libarchive/libarchive), used under the BSD license. Its license comes with the tweak.
 
 Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https://github.com/ryan-helou/MacMemoryMonitor) by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.
 

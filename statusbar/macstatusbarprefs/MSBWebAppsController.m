@@ -273,7 +273,7 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
         PSSpecifier *gb = [PSSpecifier groupSpecifierWithName:nil];
         [gb setProperty:@"WA_BACKGROUND" forKey:@"id"];
         [gb setProperty:[NSString stringWithFormat:@"A web app you haven't used for %@ is closed to free memory and opens again where you left it. "
-                         "Keep Running in Background keeps it open, for example for new messages. Block Trackers stops known trackers on its pages: "
+                         "Keep Running in Background keeps it open, so it is there at once when you come back. Block Trackers stops known trackers on its pages: "
                          "Strict blocks more but can break parts of some websites. A change counts from the next time the web app opens.",
                          MSBDWebAppUnloadAfterText([NSProcessInfo processInfo].physicalMemory)] forKey:@"footerText"];
         [out addObject:gb];
@@ -285,6 +285,17 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
         SEL setValues = NSSelectorFromString(@"setValues:titles:");   // (PSSpecifier's, not in the SDK header)
         if ([bt respondsToSelector:setValues]) ((void (*)(id, SEL, id, id))objc_msgSend)(bt, setValues, @[@"standard", @"strict", @"off"], @[@"Standard", @"Strict", @"Off"]);
         [out addObject:bt];
+        // (570: the page's notifications and the number on the icon; the bundle's own switch, off by default, read by the app at its start. The
+        //  footer says what can't be: iPadOS pauses a hidden web app within seconds, and there is no push service behind it.)
+        PSSpecifier *gn = [PSSpecifier groupSpecifierWithName:nil];
+        [gn setProperty:@"WA_NOTIFY_GROUP" forKey:@"id"];
+        [gn setProperty:@"The website can send you notifications and put a number on this web app's icon. iPadOS asks you once before the first one. "
+                         "They come while the web app is on the screen. Soon after you leave it, iPadOS pauses it, and a paused or closed web app "
+                         "sends nothing until you open it again. A change counts from the next time the web app opens." forKey:@"footerText"];
+        [out addObject:gn];
+        PSSpecifier *nt = [PSSpecifier preferenceSpecifierNamed:@"Notifications and Badges" target:self set:@selector(msb_setNotify:specifier:) get:@selector(msb_notify:) detail:Nil cell:PSSwitchCell edit:Nil];
+        [nt setProperty:@"WA_NOTIFY" forKey:@"id"];
+        [out addObject:nt];
         PSSpecifier *g2 = [PSSpecifier groupSpecifierWithName:nil];
         [g2 setProperty:@"WA_ACTIONS" forKey:@"id"];
         [out addObject:g2];
@@ -369,6 +380,11 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
 }
 - (id)msb_keep:(PSSpecifier *)s { return @([[self msb_entry][@"keepRunning"] isEqual:@YES]); }
 - (id)msb_trackers:(PSSpecifier *)s { NSString *v = [self msb_entry][@"blockTrackers"]; return [v isKindOfClass:[NSString class]] ? v : @"standard"; }
+- (id)msb_notify:(PSSpecifier *)s {   // (570: read from the web app's own bundle, where the tool writes it)
+    NSString *path = [self msb_entry][@"path"];
+    return @([path isKindOfClass:[NSString class]] && MSBDWebAppInfoNotifies([NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]]));
+}
+- (void)msb_setNotify:(id)value specifier:(PSSpecifier *)s { [self msb_set:@kMSBDWebAppNotifyKey value:[value boolValue] ? @"on" : @"off" specifier:s]; }
 - (void)msb_setKeep:(id)value specifier:(PSSpecifier *)s { [self msb_set:@"keepRunning" value:[value boolValue] ? @"on" : @"off" specifier:s]; }
 - (void)msb_setTrackers:(id)value specifier:(PSSpecifier *)s { if ([value isKindOfClass:[NSString class]]) [self msb_set:@"blockTrackers" value:value specifier:s]; }
 // One setting through the tool (`set`): the page shows the new value at once and goes back to the record's value if the tool refuses.

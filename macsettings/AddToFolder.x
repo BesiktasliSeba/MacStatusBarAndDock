@@ -16,6 +16,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <sys/stat.h>
+#include "../common/ChoicyLets.h"
 #include "../common/ShownWords.h"   // (the Force Quit row by the word it is made with)
 #include "../common/DpkgState.h"   // (MSBDPackageOnDisk: the other AddToFolder tweak installed)
 
@@ -58,6 +59,17 @@ static BOOL ATFSwitchOn(void) {
 }
 // The AddToFolder tweak installed (dpkg's own record, read again only when the file changes; common/DpkgState.h, Mac-tested): ours steps aside --
 // the same item twice otherwise.
+static BOOL ATFPackageRuns(NSString *pkg) {   // (one of its libraries is in the tweak folder and let into SpringBoard. Its files' list not readable: it counts, as before)
+    NSString *files = [NSString stringWithContentsOfFile:[NSString stringWithFormat:@"/var/jb/var/lib/dpkg/info/%@.list", pkg] encoding:NSUTF8StringEncoding error:nil];
+    BOOL any = NO;
+    for (NSString *f in [files componentsSeparatedByString:@"\n"]) {
+        if (![f.pathExtension isEqualToString:@"dylib"]) continue;
+        any = YES;
+        NSString *name = f.lastPathComponent;
+        if (access([@"/var/jb/usr/lib/TweakInject/" stringByAppendingString:name].fileSystemRepresentation, F_OK) == 0 && MSBDChoicyLetsInNow(name.stringByDeletingPathExtension)) return YES;
+    }
+    return !any;
+}
 static BOOL ATFOtherTweakInstalled(void) {
     static struct timespec seen; static BOOL other = NO, read = NO;
     const char *path = "/var/jb/var/lib/dpkg/status";
@@ -67,7 +79,7 @@ static BOOL ATFOtherTweakInstalled(void) {
     read = YES; seen = st.st_mtimespec; other = NO;
     NSString *status = [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:nil];
     for (NSString *pkg in @[@"com.anthopak.addtofolder-rootless", @"com.anthopak.addtofolder", @"com.anthopak.addtofolder-roothide"])
-        if (MSBDPackageOnDisk(status, pkg)) { other = YES; break; }
+        if (MSBDPackageOnDisk(status, pkg) && ATFPackageRuns(pkg)) { other = YES; break; }   // (switched off in Choicy or iCleaner Pro: there was no Add to Folder at all, 703)
     ATFLog([NSString stringWithFormat:@"the AddToFolder tweak is %@installed: ours %@", other ? @"" : @"not ", other ? @"stays out" : @"is offered"]);
     return other;
 }

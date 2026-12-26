@@ -29,6 +29,7 @@ mtf "the display's edge taken for iPadOS's (before 522)" 's/\(up \? s->hi : s->l
 mtf "a wrong edge kept"                        's/^static inline void MSBDTurnPast\(MSBDTurn \*s, double x, double y\) \{/&\n    if (s) return;/'
 mtf "the way over only from the display's own edge" 's/^    if \(tv\) \{$/    if (tv \&\& !s) {/'
 mtf "the pointer forgotten when the program ends" 's/s->plan\.way = way; s->count = 0; if/s->plan.way = way; s->count = 0; s->at.x = 0; if/'
+mtf "a turn of the iPad forgets the pointer on the display (up to 1.9.5.2)" 's/^    if \(stays\) return;.*$/    (void)stays;/'
 mtf "far away before our part has the pointer" 's/if \(\+\+h->lost >= 30\) h->here = 0;/h->here = 1; (void)h->lost;/'
 mtf "three lost crossings not counted"         's/h->here = h->fails < 3;/h->here = 1;/'
 mtf "the program started without end"          's/j->n < MSBD_TURN_JOB_TRIES \? \+\+j->n : 0/++j->n/'

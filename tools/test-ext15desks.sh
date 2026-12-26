@@ -41,7 +41,7 @@ sites() {   # E Ext15Desktop.m, D Ext15Desks.h, O Ext15Overview.h, R Ext15Record
   B=$(fn "$O" 'static void XOvDrop('); has 'own.desk = desk;' && has 'XOwnAway(own)' && has 'CGRect held = gOvShadow.frame;'; site "ours: dragged onto a desktop, it goes there" $?
   B=$(fn "$H" 'UIView *MSBExt15OwnWindowHolder(void) {'); before "$B" 'XOverviewEnd(' 'alloc] initWithFrame' && has 'h.desk = gTVDesks.now;' && B=$(fn "$H" 'void MSBExt15OwnWindowFront(') && has 'XOwnBring('; site "ours: opens on the desktop that is shown, and comes there when it is asked for" $?
   B=$(fn "$H" 'static BOOL XOwnWindowsTake('); before "$B" 'XDeskModKey(event);' 'if (kind == XLayerKey && gOverviewUp) return NO;' && before "$B" 'if (kind == XLayerKey && gOverviewUp) return NO;' 'MSBDDisplayKeyEvent('; site "ours: no key reaches one behind the overview" $?
-  [ "$(grep -c 'MSBDDeskHere(DWHolder(' "$N")" -eq 4 ]; site "ours: the next one, and Finder from the Dock, are of the desktop that is shown" $?
+  [ "$(grep -c 'MSBDDeskHere(DWHolder(' "$N")" -eq 5 ]; site "ours: the next one, and Finder from the Dock, are of the desktop that is shown" $?
   return $bad
 }
 E=../statusbar/Ext15Desktop.m; D=../statusbar/Ext15Desks.h; O=../statusbar/Ext15Overview.h; R=../statusbar/Ext15Records.h; S=../statusbar/MSBDMacSwitcher.m; H=../statusbar/Ext15OwnWindows.h; N=../statusbar/MSBDNativeWindowDisplay.h

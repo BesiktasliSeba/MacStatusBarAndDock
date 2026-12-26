@@ -9,6 +9,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <unistd.h>
 #include "TurnPlace.h"            // (the source's own, copied by test-layoutnote.sh)
+#include "../common/StateWriter.h"   // (the source's own: the one writer of its state files)
 #include "../common/DockSide.h"   // (the Position change's keep-out for a window in no layout: MSBDDockSideKeepOut)
 #include "SMWindowKey.h"          // (the source's own: DMSMKeysGone, DMSMKeyText)
 static int fails = 0, checks = 0;

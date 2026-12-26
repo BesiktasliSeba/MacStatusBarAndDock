@@ -12,6 +12,7 @@ include $(THEOS)/makefiles/common.mk
 TOOL_NAME = msbdwebapp
 msbdwebapp_FILES = main.m
 msbdwebapp_CFLAGS = -Wall -fobjc-arc
+msbdwebapp_LDFLAGS = -Wl,-exported_symbol,__mh_execute_header   # (its functions' names stay out of the package)
 msbdwebapp_FRAMEWORKS = Foundation CoreFoundation CoreGraphics CoreText ImageIO MobileCoreServices
 msbdwebapp_LIBRARIES = z
 msbdwebapp_CODESIGN_FLAGS = -f -s - --entitlements entitlements.plist --generate-entitlement-der

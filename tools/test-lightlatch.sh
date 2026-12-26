@@ -87,7 +87,7 @@ check('#ifndef MSBD_LIGHT_LATCH_SHIPPED\n#define MSBD_LIGHT_LATCH_SHIPPED 1' in 
 att = method(M, 'static void DMLightMagnifyAttach(')
 hold = att[att.find('#if MSBD_LIGHT_LATCH_SHIPPED'):att.find('#endif', att.find('#if MSBD_LIGHT_LATCH_SHIPPED'))] if '#if MSBD_LIGHT_LATCH_SHIPPED' in att else ''
 check(all(x in hold for x in ('hold.minimumPressDuration = kMSBDLightLatchHold;', 'hold.allowableMovement = kMSBDLightLatchSlop;', 'hold.cancelsTouchesInView = YES;',
-      'hold.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypeIndirectPointer)];', 'm.latchPress = hold;', '[container addGestureRecognizer:hold];'))
+      'hold.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypePencil), @(UITouchTypeIndirectPointer)];', 'm.latchPress = hold;', '[container addGestureRecognizer:hold];'))
       and 'press.minimumPressDuration = 0.0;' in att,
       "L2 every set of lights gets the hold's press (UIKit's long press time and slop, the light's touch cancelled at its time, finger and pointer) beside the magnifier's (as before)")
 prs = method(M, '- (void)pressed:(UILongPressGestureRecognizer *)g {')

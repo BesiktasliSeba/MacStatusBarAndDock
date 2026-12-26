@@ -2,6 +2,34 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.3
+
+### New
+- **Archives in Finder**: a double click on a zip, rar, 7z, tar or another archive unpacks it beside itself, as on a Mac. Quick Look shows what is in it without unpacking it. Compress in an item's menu makes a zip, and Compress As a zip with a password or a tar.gz.
+- **Progress in Finder**: long copies, moves, Empty Trash and archives show one window with how much is done, the time left and a stop button.
+- **Finder asks before it replaces**: when a name is taken, choose Replace, Keep Both or Stop, for one item or for all. What is replaced goes to the Trash.
+- **More of a Mac's Finder**: Redo, Move Item Here, New Folder with Selection, Rename for several items at once, Make Alias, Show Original, a click on a selected name to rename it, and typing to select a file.
+- **Options and Reply in Mac banners**: Options opens a small menu with the notification's own actions, and Reply lets you answer right in the banner. A right click offers Mute for 1 Hour, Mute for Today and Notification Settings.
+- **Notifications for web apps**: a website in a web app can send notifications with the web app's icon and show a number on it, while the web app is open. Off until you turn on Notifications and Badges on the web app's page in Settings > Web Apps.
+
+### Improvements
+- Command-M with Stage Manager minimizes a window into the Dock, with the same effect as the yellow light.
+- Open Finder and TextEdit windows and Activity Monitor follow a change between Light and Dark at once.
+- Open With and Share ask before the original of an alias is handed to an app.
+- A respring stops a running copy or archive cleanly, and text typed in a TextEdit window is saved also when the window is closed right after.
+
+### Fixes
+- Finder keeps to the folder you chose, also when a question comes up during a move, a copy, a paste or a rename.
+- Save Downloads To keeps to the folder you chose.
+- Keyboard shortcuts go by the letter a key types: with a French keyboard, Command-A selects all and no longer quits the app.
+- A download or a file copied to Downloads with a long name in Chinese, Russian or accented letters no longer restarts the Home Screen.
+- External display: menus, Command-Q, the window keys and Finder's menus act on the display you are using.
+- External display with Zetsu: with two apps side by side, quitting one leaves the other one there.
+- Stage Manager on an external display: an app that keeps the iPad's shape there has its red, yellow and green lights once, on its window.
+- Command-Q in Split View quits the app with the keyboard, not the other one.
+- What is typed in a password field or in a banner's reply stays there and no longer reaches a window behind it.
+- Guided Access: windows, shortcuts and questions of the tweak stay away during a session.
+
 ## 1.9.5.2
 
 ### New

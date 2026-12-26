@@ -129,7 +129,7 @@ check "  ... the painted tile looked for where an engine shapes the app icons, a
 check "  ... published for Settings, read again after a theme engine's refresh (SnowBoard's refreshComplete) -- which draws the app icons again too" \
   "fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'notify_set_state(token, MSBDDesktopThemeCornerStateEx(f, custom, engine));' && fn 'static void DMDesktopCornerWatch(void) {' $D | grep -q 'notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed' \
    && fn 'static void DMDesktopCornerWatch(void) {' $D | grep -q 'gDesktopCornerGen++; gFinderAppIconGen++;' && fn '- (void)dm_themeRefreshed {' $D | grep -q '\[self dm_appIconsRedraw\];' \
-   && grep -q 'NSString \*ck = \[NSString stringWithFormat:@\"%@|%.0f|%lu\", it.path, side, (unsigned long)gFinderAppIconGen\];' $F"
+   && grep -q 'NSString \*ck = \[NSString stringWithFormat:@\"%@|%.0f|%lu\", own, side, (unsigned long)gFinderAppIconGen\];' $F"
 check "  ... with the desktop off and no app icon to read: not at every tick, by MSBDCornerAskDue's times" \
   "fn 'static void DMDesktopTick(void) {' $D | grep -q 'if (gDesktopThemeGen != gDesktopCornerGen && MSBDCornerAskDue(&ask, gDesktopCornerGen, CACurrentMediaTime())) DMDesktopEnsureThemeCorner();'"
 check "the user's corner is never changed by SpringBoard (only a debug trigger writes it) -- a theme change leaves it alone (KT 2 Nov)" \

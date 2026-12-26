@@ -63,7 +63,7 @@ check "the volume and backlight taps wait for their release while the window key
    && grep -q 'gDeferChords = gKeysOffered || gYoursWait;' $B && grep -q '(st & kMSBDKCYoursBacklightWaits)' $B \
    && grep -q 'notify_register_dispatch(kMSBDKCYoursState, &yoursToken, dispatch_get_main_queue(), ^(int t) { ReadYoursWait(t); })' $B"
 check "the screen keys leave Globe alone (1.8.7) and Shift + =/- when it is one of yours" \
-  "grep -q '!(flags & (CONTROL_FLAG | OPTION_FLAG | COMMAND_FLAG | GLOBE_FLAG)) && !ScreenKeysOff()' $B && grep -q '&& !MSBDKCScreenKeyYours(YoursState(), code)) {' $B && grep -q '#define GLOBE_FLAG   0x800000' $B"
+  "grep -q '!(flags & (CONTROL_FLAG | OPTION_FLAG | COMMAND_FLAG | GLOBE_FLAG)) && !ScreenKeysOff()' $B && grep -q '&& !MSBDKCScreenKeyYours(YoursState(), code) : (taken & bit) != 0;' $B && grep -q '#define GLOBE_FLAG   0x800000' $B"
 check "Tab mute leaves Globe-Tab alone (1.8.7) and a bare Tab that is one of yours" \
   "grep -q '#define kBlockingModifiers 0x9E0000' $TM && grep -q '&& !FullKeyboardAccessOn() && !TabIsYours()) {' $TM && grep -q 'return notify_get_state(token, &st) == NOTIFY_STATUS_OK && (st & kMSBDKCYoursTab);' $TM"
 check "the key left of 1 stays itself where one of yours takes it; in Settings, while recording, with Control, Option or Globe (so one can be recorded)" \

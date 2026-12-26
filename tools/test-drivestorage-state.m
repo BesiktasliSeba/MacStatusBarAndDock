@@ -30,6 +30,12 @@ static NSDictionary *Drop(NSDictionary *d, NSString *k) { NSMutableDictionary *m
 static DSDriveItem gTestItems[4];
 static int gTestCount = 0;
 static int gCancelDrive0 = 0;
+static volatile int gSlowUs = 0;   // (each entry of a scan takes this long)
+static int OpenIn(NSString *dir) {   // how many descriptors this process has in dir
+    char p[PATH_MAX]; int n = 0; NSString *real = realpath(dir.fileSystemRepresentation, p) ? @(p) : dir;
+    for (int fd = 0; fd < 256; fd++) if (fcntl(fd, F_GETPATH, p) == 0 && [@(p) hasPrefix:real]) n++;
+    return n;
+}
 static int TestNowDrives(void *vout, int max) {
     DSDriveItem *out = (DSDriveItem *)vout;
     int n = gTestCount < max ? gTestCount : max;
@@ -41,6 +47,7 @@ static int TestNowDrives(void *vout, int max) {
 }
 static int TestStillMounted(const void *vd) {
     const MSBDDSDrive *d = (const MSBDDSDrive *)vd;
+    if (gSlowUs) usleep((useconds_t)gSlowUs);
     if (gCancelDrive0 && gTestCount > 0 && strcmp(d->mount, gTestItems[0].drive.mount) == 0) return 0;
     return 1;
 }
@@ -235,6 +242,28 @@ static void RunHelperChecks(const char *scratch, BOOL tinyMem) {
     Check(@"helper runtime: cancelling drive 0 does not abort drive 1 and omits cancelled drive 0",
           parsed3 != nil && [parsed3[@"results"] count] == 1
           && [parsed3[@"results"][0][@"key"] isEqualToString:@"/volume/6E4B7F2D-1C80-4D3C-8F72-3B901D2E5F88"]);
+
+    // An eject while a scan runs (700): the scan lets go of the drive first, and what was cut is asked for again after it
+    MSBDDSCacheFree(&gDSCache);
+    gTestCount = 1; gSlowUs = 300000;
+    SIDSDriveRequest(@"Settings");
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+    int held = OpenIn(d1);
+    SIDSEjectBegins();
+    double t0 = SINow(); SIDSEjectWait(); double took = SINow() - t0;
+    int left = OpenIn(d1);
+    Check([NSString stringWithFormat:@"eject: a scan held the drive (%d open), and has let go of all of it before the drive is asked to go (%d open, after %.1f s)", held, left, took], held > 0 && left == 0 && took < 1.5);
+    SIDSDriveRequest(@"Settings");
+    SIDSEjectWait();
+    Check(@"eject: a scan asked for while it runs holds nothing either", OpenIn(d1) == 0);
+    gSlowUs = 0;
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+    Check(@"eject: nothing is scanned again before its end", [MSBDDSStateFrom([NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_DRIVE_STATE])[@"results"] count] == 0);
+    SIDSEjectEnded();
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
+    Check(@"eject: a drive that stayed is scanned again by itself after it", [MSBDDSStateFrom([NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_DRIVE_STATE])[@"results"] count] == 1);
+    SIDSEjectBegins(); SIDSEjectWait(); SIDSEjectEnded();
+    Check(@"eject: with no scan under way none is asked for after it", !gDSBusy);
 
     // Unplug all drives -> cache pruned and empty valid state written
     gTestCount = 0;

@@ -30,7 +30,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
   c "the iPad's hidden bar: the poll reads the pointer in the iPad's own region, 1.8.6's drop of every negative place gone" \
     "grep -qF 'int on = p.x == -1 && p.y == -1 ? 0 : DMPtrIPadNative(p, &n);' $S && grep -qF '            if (on < 0) return;' $S && grep -qF '            CGFloat y = DMAutoHidePointerY(n);' $S && ! grep -qF 'if (p.x < 0 || p.y < 0) { DMAutoHideSetZone(0); return; }' $S"
   c "  ... until the region is learned, the iPad's own hover sets the zone (only then, only while auto-hide is on)" \
-    "awk '/^static void DMAutoHideIPadHover\\(CGPoint n, BOOL inside\\) \\{/{f=1} f&&/if \\(gDMPtrRegion.known \\|\\| !DMAutoHideActive\\(\\)\\) return;/{a=1} f&&/if \\(!inside\\) \\{ DMAutoHideSetZone\\(0\\); return; \\}/{b=1} f&&/DMAutoHideSetZone\\(y <= 6.0 \\? 1 : \\(y <= 26.0 \\? 2 : 3\\)\\);/{d=1} f&&/^}/{print (a&&b&&d) ? \"ok\" : \"no\"; exit}' $S | grep -q ok"
+    "awk '/^static void DMAutoHideIPadHover\\(CGPoint n, BOOL inside\\) \\{/{f=1} f&&/if \\(gDMPtrRegion.known \\|\\| !DMAutoHideActive\\(\\)\\) return;/{a=1} f&&/if \\(!inside\\) \\{ DMAutoHideSetZone\\(0\\); return; \\}/{b=1} f&&/DMAutoHideSetZone\\(DMAutoHideZoneAt\\(y\\)\\);/{d=1} f&&/^}/{print (a&&b&&d) ? \"ok\" : \"no\"; exit}' $S | grep -q ok"
   c "the menu bar over a full-screen app: the same region" \
     "grep -qF 'int z = known && DMPtrIPadNative(p, &n) > 0 ? MSBDRevealZone(DMAutoHidePointerY(n), DMMenuBarHeight()) : 0;' $B && ! grep -qF '(p.x < 0 || p.y < 0) ? 0' $B"
   c "the Dock part: the side Dock's reveal and the hover hold read through MacStatusBar's region (looked up, as before when it is not there)" \

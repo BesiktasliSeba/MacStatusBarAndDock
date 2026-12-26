@@ -49,8 +49,8 @@ check "Quick Look's multi-item data source: the Finder window's files (never a f
 check "  ... our own moves of its index are not taken for its paging; the observer goes with the viewer" \
   "m $H '- (UIView *)dm_quickLookView:(NSString *)path {' | grep -q '_qlSetting = YES;' && m $H '- (void)observeValueForKeyPath:' | grep -q 'if (_qlSetting) return;' \
    && m $H '- (void)dm_quickLookRemove {' | grep -q 'removeObserver:self forKeyPath:@\"currentPreviewItemIndex\" context:&kDMQLIndexContext'"
-check "the Finder's own keys are as before (its arrows still move by one)" \
-  "fn $H '- (void)dm_selectStep:(NSInteger)d {' | grep -q 'i = MAX(0, MIN((NSInteger)_items.count - 1, i < 0 ? 0 : i + d));'"
+check "the Finder's own arrows: one item in the list, a row in the icons (common/SelectRule.h, test-findernames)" \
+  "fn ../statusbar/FinderEdit.h '- (void)dm_arrow:(int)go shift:(BOOL)shift {' | grep -qF 'MSBDSelectGo(go, _icons, _icons ? (long)[self dm_gridColumns] : 1, lead, (long)_items.count);'"
 check "the viewer's list is built from the window's files at the first file and again when they changed (a nil list answered 0: Quick Look had nothing to show; a stale one paged to old files)" \
   "fn $H '- (UIView *)dm_quickLookView:(NSString *)path {' | grep -qF 'if (!_qlItems || ![_qlItems isEqualToArray:a]) {' && fn $H '- (UIView *)dm_quickLookView:(NSString *)path {' | grep -qF 'if (![a containsObject:u]) a = [NSMutableArray arrayWithObject:u];'"
 check "no em dash in the feature's files" "! grep -q \$'\\xe2\\x80\\x94' ../common/PreviewStep.h test-previewstep.c test-previewstep.sh"

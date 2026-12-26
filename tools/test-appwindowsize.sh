@@ -229,12 +229,12 @@ c_behind() {   # (review R1 of the port: the mark is the place's, gBehindDock "g
     && ! f1 'static void DMAppSizeForgetPlace(NSString *bundle) {' "$1" | grep -q 'BehindDock'
 }
 c_saved() {
-  f1 'static void DMForgetSavedLastFrame(NSString *bundle) {' "$1" > "$W/fs" && [ "$(grep -c 'dispatch_async(DMWindowStateWriter(), ^{' "$W/fs")" = 2 ] && ! grep -q 'DMSaveWindowState' "$W/fs" \
+  f1 'static void DMForgetSavedLastFrame(NSString *bundle) {' "$1" > "$W/fs" && [ "$(grep -c 'dispatch_async(DMWindowStateWriter(), ^{\|MSBDStateWrite(DMWindowStateWriter(), state, path, ^BOOL{ return gLastWindowState == state; });' "$W/fs")" = 2 ] && ! grep -q 'DMSaveWindowState' "$W/fs" \
     && grep -qF 'NSDictionary *state = DMForgetSavedLastFrameIn(gLastWindowState, b);' "$W/fs" && grep -qF 'gLastWindowState = state;' "$W/fs" \
     && grep -qF 'NSDictionary *state = DMForgetSavedLastFrameIn([NSDictionary dictionaryWithContentsOfFile:path], b);' "$W/fs" && [ "$(grep -c 'if (!state) return;' "$W/fs")" = 2 ] \
     && f1 'static NSDictionary *DMForgetSavedLastFrameIn(NSDictionary *state, NSString *bundle) {' "$1" > "$W/fi" && grep -qF 'if (!places[bundle]) return nil;' "$W/fi" \
     && [ "$(grep -o 'out\[@"[a-zA-Z]*"\]\|removeObjectForKey:@"[a-zA-Z]*"' "$W/fi" | sort -u | tr '\n' ' ')" = 'out[@"lastFrames"] removeObjectForKey:@"lastFrames" ' ] \
-    && f1 'static void DMSaveWindowState(void) {' "$1" | grep -qF 'dispatch_async(DMWindowStateWriter(), ^{ [state writeToFile:path atomically:YES]; });' \
+    && f1 'static void DMSaveWindowState(void) {' "$1" | grep -qF 'MSBDStateWrite(DMWindowStateWriter(), state, DMWindowStatePath(), ^BOOL{ return gLastWindowState == state; });' \
     && [ "$(grep -c 'dispatch_queue_create("MSBWindowStateWriter"' "$1")" = 1 ] && f1 'static dispatch_queue_t DMWindowStateWriter(void) {' "$1" | grep -qF 'dispatch_once(&once,' \
     && f1 'static void DMRestoreLastFrames(NSDictionary *state) {' "$1" > "$W/rl" && order 'gLastWindowFrames[b]) continue;' 'if ([gAppSizeForgotten containsObject:b]) continue;' "$W/rl" \
     && order 'if ([gAppSizeForgotten containsObject:b]) continue;' 'gLastWindowFrames[b] = [NSValue valueWithCGRect:f];' "$W/rl"
@@ -256,7 +256,7 @@ c_debug() {
 c_rules() {
   grep -qxF "target appWindowSizes piece App Window Sizes|App Window Sizes" "$2" && grep -qxF 'sym MacStatusBarCore ^_*(DMAppSize|DMSMAppSize|DMForgetSavedLastFrame) appWindowSizes' "$2" \
     && order 'sym MacStatusBarCore ^_*(DMAppSize|DMSMAppSize|DMForgetSavedLastFrame) appWindowSizes' 'sym MacStatusBarCore ^_*DMSM[A-Z0-9] windowingEnabled' "$2" \
-    && order 'file MacStatusBarCore ^AppWindowSize\.h$ appWindowSizes' 'file MacStatusBarCore ^(WindowCards|WindowMinSize|WindowSize|FitPlan|SBLaunchRule|AerialHeld)\.h$ windowingEnabled' "$2" \
+    && order 'file MacStatusBarCore ^AppWindowSize\.h$ appWindowSizes' 'file MacStatusBarCore ^(WindowCards|WindowMinSize|WindowSize|FitPlan|SBLaunchRule|AerialHeld|AerialRest|AerialTap)\.h$ windowingEnabled' "$2" \
     && for n in DMAppSizesSkipped DMAppSizeOf DMAppSizesLoad DMAppSizeForgetPlace DMAppSizeWriteSMPreZoom DMSMAppSizeForgetPlace DMForgetSavedLastFrame DMForgetSavedLastFrameIn; do grep -qE "^static [A-Za-z *]*\b$n\(.*\) \{" "$1" || return 1; done \
     && ! grep -qE '^static [A-Za-z *]*\bDM(AppSize|ForgetSavedLastFrame)[A-Za-z]*\(' <(grep -E '^static [A-Za-z *]*\b(DMOpeningWindowFrameFor|DMNewWindowFrameWindowAt|DMCascadeStage)\(' "$1") \
     && ! grep -q "$EM\\|$EN" <(grep appWindowSizes "$2")
@@ -672,7 +672,7 @@ smtf "the forget leaving Stage Manager's saved places (amendment 6)" S 's/    DM
 smtf "the forget clearing minimized marks" S 's/(static void DMSMAppSizeForgetPlace\(NSString \*bundle\) \{\n    bundle = DMSMKeyBundle\(bundle\);\n    if \(!bundle.length\) return;\n)/$1    DMSMSetMinimized(bundle, NO);\n/'
 smtf "the forget clearing the app's free mark" S 's/    \[gLastWindowFrames removeObjectForKey:bundle\];\n    DMFitForgetFullScreenWayBack/    [gLastWindowFrames removeObjectForKey:bundle]; [gFreeWindows removeObject:bundle];\n    DMFitForgetFullScreenWayBack/'
 smtf "the forget taking the whole Fit record (the review of F1-F4: a quit while full screen left the other window in its half)" S 's/    DMFitForgetFullScreenWayBack\(bundle, /    DMFitForgetFullScreenTile(bundle, /'
-smtf "the saved state's forget on its own queue (out of order with DMSaveWindowState)" S 's/        dispatch_async\(DMWindowStateWriter\(\), \^\{ \[state writeToFile:path atomically:YES\]; \}\);\n        DMLog/        dispatch_async(dispatch_get_global_queue(0, 0), ^{ [state writeToFile:path atomically:YES]; });\n        DMLog/'
+smtf "the saved state's forget on its own queue (out of order with DMSaveWindowState)" S 's/        MSBDStateWrite\(DMWindowStateWriter\(\), state, path, \^BOOL\{ return gLastWindowState == state; \}\);\n        DMLog/        dispatch_async(dispatch_get_global_queue(0, 0), ^{ [state writeToFile:path atomically:YES]; });\n        DMLog/'
 smtf "the saved state's forget dropping every lastFrames entry" S 's/    \[left removeObjectForKey:bundle\];\n    if \(left.count\) out\[\@"lastFrames"\] = \[left copy\]; else \[out removeObjectForKey:\@"lastFrames"\];/    [out removeObjectForKey:\@"lastFrames"]; [out removeObjectForKey:\@"windows"];/'
 smtf "DMRestoreLastFrames not skipping a forgotten app" S 's/        if \(\[gAppSizeForgotten containsObject:b\]\) continue;[^\n]*\n//'
 smtf "Stage Manager's file written whole by the forget (its minimized set and layouts from memory)" S 's/if \(DMSMForgetPlacesOf\(bundle\)\) DMAppSizeWriteSMPreZoom\(\);/if (DMSMForgetPlacesOf(bundle)) DMSMStateWrite();/'
@@ -787,7 +787,7 @@ PY
 c4_count() {
   awk '/^@implementation MSBWindowsListController/{f=1} f{print} f&&/^@end/{exit}' "$1/P" > "$1/wl" \
     && grep -qxF -- '- (id)msb_appWindowSizesValue:(PSSpecifier *)spec { return MSBAppSizesRowValue(); }' "$1/wl" \
-    && f1 '- (void)viewWillAppear:(BOOL)animated {' "$1/wl" > "$1/wa" && grep -qF 'PSSpecifier *sizes = [self specifierForID:@"APP_WINDOW_SIZES"];' "$1/wa" && grep -qxF '	if (sizes) [self reloadSpecifier:sizes animated:NO];' "$1/wa" \
+    && f1 '- (void)viewWillAppear:(BOOL)animated {' "$1/wl" > "$1/wa" && grep -qxF '	for (NSString *i in @[@"APP_WINDOW_SIZES", @"PREWARM_APPS", @"KEEP_TAILSPIN_OFF"]) {' "$1/wa" && grep -qxF '		if (row) [self reloadSpecifier:row animated:NO];' "$1/wa" \
     && grep -qF '#import "MSBAppSizesController.h"' "$1/P" && grep -qxF 'NSString *MSBAppSizesRowValue(void);' "$1/AH" \
     && f1 'NSString *MSBAppSizesRowValue(void) {' "$1/A" | grep -qF 'MSBDAppSizesCountText((CFIndex)MSBASListed().count, text, sizeof text);' \
     && grep -qF 'static NSDictionary<NSString *, NSNumber *> *MSBASListed(void) { return CFBridgingRelease(MSBDAppSizesRead((__bridge CFTypeRef)MSBASStored(), NULL, NULL, NULL)); }' "$1/A"
@@ -990,7 +990,7 @@ c4mtf "an em dash in Add App's empty-list line" A 's/Apps you add here open at t
 c4mtf "the list's footer one sentence" A 's/These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them./These apps open at their own size instead of Window Size./'
 c4mtf "the row not right under Window Size" PL 's/(\t\t<dict>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSLinkListCell<\/string>\n\t\t\t<key>detail<\/key>\n\t\t\t<string>MSBAppSizesController<\/string>)/\t\t<dict>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSSwitchCell<\/string>\n\t\t<\/dict>\n$1/'
 c4mtf "the row a stored value of its own (a key)" PL 's/(\t\t\t<string>APP_WINDOW_SIZES<\/string>\n)/$1\t\t\t<key>key<\/key>\n\t\t\t<string>appWindowSizes<\/string>\n/'
-c4mtf "the row's count not reloaded when the page appears" P 's/\tif \(sizes\) \[self reloadSpecifier:sizes animated:NO\];\n//'
+c4mtf "the row's count not reloaded when the page appears" P 's/in \@\[\@"APP_WINDOW_SIZES", /in @[/'
 c4mtf "the row left out with Stage Manager as the engine (the page's rule by its own key)" P 's/BOOL itsToo = MSBDStageManagerKeepsRow\(MSBDRowRuleKey\(\[sp propertyForKey:\@"key"\], sp.identifier\)\);/BOOL itsToo = MSBDStageManagerKeepsRow([sp propertyForKey:\@"key"]);/'
 c4mtf "the search leaving the row out with Stage Manager (the rule by its own key)" R 's/    key = MSBDRowRuleKey\(key, ident\);[^\n]*\n//'
 c4mtf "the Window Behavior footer's code words without the sentence (the plist's and the page's differ)" P 's/ Apps with their own size open at that size.",/",/'

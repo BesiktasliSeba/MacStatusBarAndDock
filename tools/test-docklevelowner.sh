@@ -55,7 +55,7 @@ pins() {   # $1 Desktop.h, $2 Downloads.m, $3 crashmap-rules.txt, $4 quiet: the 
      "grep -qF '__attribute__((visibility(\"default\"))) BOOL MSBDDockLevelAfterKeyboard(UIWindow *w, CGFloat level) {' $D && fn $D '__attribute__((visibility(\"default\"))) BOOL MSBDDockLevelAfterKeyboard(' | grep -qF 'w != gDockLowered'"
   ck "Downloads.m: the panel's restore asks the keyboard rule by name first, then sets its saved level only if the rule does not hold the window" \
      "fn $L '- (void)restoreHostWindowIfIdle {' | grep -qF 'afterKeyboard = (BOOL (*)(UIWindow *, CGFloat))dlsym(RTLD_DEFAULT, \"MSBDDockLevelAfterKeyboard\");' \
-      && fn $L '- (void)restoreHostWindowIfIdle {' | grep -qF '    if (!(afterKeyboard && afterKeyboard(self.hostWindow, self.savedLevel))) self.hostWindow.windowLevel = self.savedLevel;' \
+      && fn $L '- (void)restoreHostWindowIfIdle {' | grep -qF '    if (self.hostWindow && !(afterKeyboard && afterKeyboard(self.hostWindow, self.savedLevel))) self.hostWindow.windowLevel = self.savedLevel;' \
       && [ \$(nocomments $L | grep -c 'windowLevel = self.savedLevel') = 1 ]"
   ck "the crash guard: the new names map to the desktop's piece, as the rule they belong to" \
      "python3 -I - $R <<'PY'
@@ -90,11 +90,11 @@ if [ -z "$DL_ROOT" ]; then
     pins "$dd" "$ll" "$RR0" q; n=$((n + $?))
     if [ $n -gt 0 ]; then echo "PASS  caught: $1 ($n)"; else echo "FAIL  not caught: $1"; fails=1; fi
   }
-  mk "the panel sets its level at once (1.8.8.1.1)" L 's/    if \(!\(afterKeyboard && afterKeyboard\(self\.hostWindow, self\.savedLevel\)\)\) self\.hostWindow\.windowLevel = self\.savedLevel;/    self.hostWindow.windowLevel = self.savedLevel;/'
+  mk "the panel sets its level at once (1.8.8.1.1)" L 's/    if \(self\.hostWindow && !\(afterKeyboard && afterKeyboard\(self\.hostWindow, self\.savedLevel\)\)\) self\.hostWindow\.windowLevel = self\.savedLevel;/    self.hostWindow.windowLevel = self.savedLevel;/'
   mk "the hand-over never takes it" D 's/(BOOL MSBDDockLevelAfterKeyboard\(UIWindow \*w, CGFloat level\) \{\n)/$1    return NO;\n/'
   mk "the hand-over takes any Dock window" D 's/if \(!w \|\| w != gDockLowered \|\| /if (!w || /'
   mk "the Dock's own keyboard taken under (1.8.8.1.1)" D 's/BOOL under = MSBDKeyboardDockUnder\(own && !forDock, /BOOL under = MSBDKeyboardDockUnder(own, /'
-  mk "any key window taken for the Dock's" D 's/if \(w\.isKeyWindow && !w\.hidden && \[NSStringFromClass\(\[w class\]\) isEqualToString:\@"SBFloatingDockWindow"\]\) return YES;/if (w.isKeyWindow) return YES;/'
+  mk "any key window taken for the Dock's" D 's/if \(w\.isKeyWindow && !w\.hidden && \(w\.screen \?: \[UIScreen mainScreen\]\) == \[UIScreen mainScreen\] && \[NSStringFromClass\(\[w class\]\) isEqualToString:\@"SBFloatingDockWindow"\]\) return YES;/if (w.isKeyWindow) return YES;/'
   mk "the keyboard frame of ours dropped for the Dock's search" D 's/CGRect frame = !own \? CGRectZero :/CGRect frame = !own || forDock ? CGRectZero :/'
 fi
 [ $fails = 0 ] && echo "test-docklevelowner: all pass" || { echo "test-docklevelowner: FAILED"; exit 1; }

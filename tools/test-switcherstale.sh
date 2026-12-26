@@ -58,7 +58,7 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
 run() {   # $1 SwitcherStale.h, $2 StatusBar.x, $3 work dir, $4 quiet; the number of failed checks (99: did not build)
   local H=$1 X=$2 d=$3 q=$4 n=0 s h out defs=""
   mkdir -p "$d/statusbar" "$d/tools"
-  mkdir -p "$d/common" && cp ../common/QuitPurge.h "$d/common/" || return 99
+  mkdir -p "$d/common" && cp ../common/QuitPurge.h ../common/CommandKey.h "$d/common/" || return 99
   cp "$H" "$d/statusbar/SwitcherStale.h" && cp test-switcherstale.m "$d/tools/" || return 99
   grep -qF 'NSSet<NSString *> *quit,' "$d/statusbar/SwitcherStale.h" || defs="$defs -DSST_OLD_RULE"
   grep -q 'MSBDExitContextIsCrash' "$d/statusbar/SwitcherStale.h" || defs="$defs -DSST_NO_EXIT_RULE"

@@ -51,8 +51,8 @@ check "  ... ours never handed on; presses that came with one of ours and are no
    && grep -q 'if (others.count == presses.count) { o_WinKeysPressesBegan(self, _cmd, presses, event); return; }' \$W/fn \
    && grep -q 'if (others.count) o_WinKeysPressesBegan(self, _cmd, others, event);' \$W/fn && ! grep -q 'if (ours) return;' \$W/fn"
 check "  ... taken only with the switch on and an engine of ours running -- or one of our own windows in front, with no engine too, as the Window menu and the window API lay it out (review 1.8.3 P2-9) -- (each press asks); one of ours is not handed on (iPadOS's own same keys -- 15's Split View -- do not run under it)" \
-  "grep -q 'static BOOL DMWinKeysWanted(void) { return gWindowKeysOn && (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMNativeActiveApp() != nil); }' $K && grep -q 'if (presses.count && DMWinKeysWanted()) {' $K \
-   && fn 'static BOOL DMWinKeyRun(size_t i) {' $K && grep -q 'if (!DMNativeActiveApp() && !(DMActiveEngine() != DMEngineNone || DMSMEngine())) return NO;' \$W/fn"
+  "grep -q 'static BOOL DMWinKeysWanted(void) { return gWindowKeysOn && (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMOurWindowInUse() != nil); }' $K && grep -q 'if (presses.count && DMWinKeysWanted()) {' $K \
+   && fn 'static BOOL DMWinKeyRun(size_t i) {' $K && grep -q 'if (!DMOurWindowInUse() && !(DMActiveEngine() != DMEngineNone || DMSMEngine())) return NO;' \$W/fn"
 check "audit 1.8.3 L2: a key that can't act now (the switch off, SpringBoard busy, no engine and none of our windows) is handed on, not swallowed; one that acted (or the same key again) is not" \
   "fn 'static BOOL DMWinKeyRun(size_t i) {' $K && grep -q 'if (i >= kMSBDWinKeyRowCount || !gWindowKeysOn) return NO;' \$W/fn && grep -q 'not now (%@): the key goes on\", title, busy\]); return NO; }' \$W/fn \
    && awk '/^static BOOL DMWinKeyRun\(size_t i\) \{/{f=1} f&&/^}/{print prev; exit} f{prev=\$0}' $K | grep -q 'return YES;' \

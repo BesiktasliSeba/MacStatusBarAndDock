@@ -211,7 +211,7 @@ check('W1 pointeruid: the switch from SpringBoard\'s config word (bit 4), read a
       'BOOL on = (MPState(gMPConfigToken) & MSBD_RZ_CONFIG_BIT) != 0;' in ro and before(ro, 'if (on == gMPResizeOnNow) return;', 'if (!on) MPResizeForget();')
       and 'static BOOL MPResizeOn(void) { return gMPResizeOnNow; }' in M and M.count('MPResizeRead();') == 2
       and before(ct, 'MSBDNotifyWordOpen(&gMPWords[0], "com.besiktasliseba.macpointer.config"); gMPConfigToken = gMPWords[0].token;', 'MPResizeRead();')
-      and '^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); })' in ct and 'MPState(gMPConfigToken) & MSBD_RZ_CONFIG_BIT' not in up
+      and '^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPHostWatch(); MPPublishPresence(); })' in ct and 'MPState(gMPConfigToken) & MSBD_RZ_CONFIG_BIT' not in up
       and 'memset(&gMPResizeLatch, 0, sizeof gMPResizeLatch);' in rf and rf.count('objc_setAssociatedObject(') == 2 and 'kMPStateInfoKey, nil' in rf
       and 'static BOOL gMPResizeOnNow = NO;' in M)
 check('W2 pointeruid off: MPUpdate\'s look is 1.8.8.4\'s (MSBDPointerLook1884) and nothing of F51 is read -- the record, the beam rule, the latch, the fact, the evidence only in the on branch',

@@ -1028,6 +1028,13 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMAttrsFullScreen(id attrs) {
     DMSMAttributedSize sz;
     return DMSMAttrAttributedSize(attrs, &sz) && (sz.type == 3 || (sz.normalizedSize.width >= 0.99 && sz.normalizedSize.height >= 0.99));
 }
+// ... but not one that does not cover its display (an app that only runs full screen, a game, on a TV: it keeps the iPad's shape there). It keeps its
+// title bar, and its lights in it: it is a window for the menu bar, the arrows, the Window menu and the windows around it (25 Dec, iPadOS 18.5 with a TV:
+// its lights stood in the menu bar and on the window). No card of it drawn now: what its attributes say.
+static BOOL DMSMKeepsTitleBar(NSString *key) {
+    UIView *card = DMSMCardFor(key), *bar = card ? objc_getAssociatedObject(card, kSMBarKey) : nil;
+    return bar && !bar.hidden && !DMSMCardIsFullSize(card);
+}
 static NSString *DMSMFullScreenKeyIn(id stage) {   // (that stage's full-screen window, if it has one: each display's own, B69)
     NSDictionary *map = DMSMStageItemsMap(stage);
 #if MSBD_SM_ONE_FULLSCREEN_SHIPPED
@@ -1037,13 +1044,13 @@ static NSString *DMSMFullScreenKeyIn(id stage) {   // (that stage's full-screen 
     for (id it in map) {
         if (!DMSMAttrsFullScreen(map[it])) continue;
         NSString *k = DMSMItemKey(it);
-        if (!k.length) continue;
+        if (!k.length || DMSMKeepsTitleBar(k)) continue;
         long long t = DMSMAttrTimeOr(map[it], 0);
         if (MSBDSMFullPickBetter(t, k, bestT, best)) { best = k; bestT = t; }
     }
     return best;
 #else
-    for (id it in map) if (DMSMAttrsFullScreen(map[it])) return DMSMItemKey(it);
+    for (id it in map) if (DMSMAttrsFullScreen(map[it]) && !DMSMKeepsTitleBar(DMSMItemKey(it))) return DMSMItemKey(it);
     return nil;
 #endif
 }

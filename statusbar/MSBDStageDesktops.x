@@ -2373,6 +2373,11 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     }
     long long env = 0; id shown = nil;
     if (!DMSMHomeStateOf(DMSMHomeCurrentState(), &env, &shown)) return;   // (not readable yet)
+    // (iPadOS 18: how many windows a desktop takes is read now, before this one is planned. The watcher reads it 8 s after the start, this look comes from
+    //  1 s on: a desktop of five to seven windows was planned with four, given up at the fifth and never asked for again; with the Mac Switcher the
+    //  windows after the fourth were put away. SpringBoard's Home Screen is up and its stages are read here: its own code has asked for the roles.
+    //  Before the two waits below: a desktop switched to by hand meanwhile, or a display's, is planned by the same number)
+    if (gSMLimitLater) DMSMLimitTick();
     // (1.8.7: the iPad's desktops in use for it; while the Mac Switcher runs on another display -- opened there within 6 s of the start -- it waits
     //  for the next tick after that: it read that display's current desktop and asked for its windows on the iPad, 1.8.7 review)
     if (!DMMSWForMain()) return;

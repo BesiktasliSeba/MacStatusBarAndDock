@@ -35,9 +35,9 @@ check "Quick Look's viewer: a child of the layer's root view controller, its vie
    && m $H '- (UIView *)dm_quickLookView:(NSString *)path {' | grep -q '\[_ql didMoveToParentViewController:root\];' \
    && m $H '- (UIView *)dm_quickLookView:(NSString *)path {' | grep -q 'UIViewController \*root = gNativeLayer.rootViewController;' \
    && ! grep -q 'presentViewController:_ql' $H"
-check "  ... its items from our data source; out of the hierarchy when the window closes" \
+check "  ... its items from our data source; out of the hierarchy when the window closes, and an archive's reading ends" \
   "grep -q '@interface DMQuickLookWindow : DMNativeWindow <QLPreviewControllerDataSource' $H ../statusbar/MSBDNativeWindowFinder.h && grep -q '^- (NSInteger)numberOfPreviewItemsInPreviewController:' $H \
-   && m $H '- (void)dm_quickLookRemove {' | grep -q '\[_ql removeFromParentViewController\];' && grep -q '^- (void)close { \[_player pause\]; _player = nil; DMFinderSizeCancel(self, nil); \[self dm_quickLookRemove\]; \[super close\]; }' $H"
+   && m $H '- (void)dm_quickLookRemove {' | grep -q '\[_ql removeFromParentViewController\];' && grep -q '^- (void)close { \[_player pause\]; _player = nil; DMFinderSizeCancel(self, nil); DMArchiveViewGone(.*); \[self dm_quickLookRemove\]; \[super close\]; }' $H"
 check "a folder in Quick Look: its icon, kind and size (worked out as in Get Info)" \
   "m $H '- (void)dm_show:(NSString *)path extra:(unsigned)extra {' | grep -q 'DMFinderSizeAsk(it.path, self, YES);' && fn $H 'static void DMFinderSizeDone(' | grep -q '\[(DMQuickLookWindow \*)w dm_folderSizeDone:path state:state\];'"
 check "the debug switches are compiled into debug builds only" \

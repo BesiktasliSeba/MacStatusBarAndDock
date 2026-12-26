@@ -30,6 +30,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "SMWindowKey.h"
+#include "../common/GuidedAccess.h"
 #include "../common/PixelGrid.h"
 #include "../common/FocusLock.h"
 #include "../common/BarFront.h"
@@ -227,6 +228,11 @@ __attribute__((unused)) static BOOL DMSceneLayerIs(UIView *v, NSString *role) {
 
 // A question after a display changed (its resolution, its rotation), on the iPad's screen: the display itself may be dark or unreadable then. Two buttons and
 // a line for the time that is left; nil: nowhere to show it now.
+// (677: put away with the screen, the question came back over the Lock Screen half a second later and took the keys from the passcode. It is shown again once
+//  somebody can answer it; its time runs on, and with no answer the change goes back)
+// (nor over Control Center, the App Switcher, Spotlight or a Guided Access session, which put it away: it was back every second, with the keys, 701)
+MSBD_INTERNAL BOOL MSBDWin_DMSpotlightShown(void);   // (MSBDWindowCore.x)
+static BOOL DMKeepCardMayShow(void) { return DMScreenOnAndUnlocked() && !DMCoverSheetShown() && !DMControlCenterActive() && !DMSwitcherVisible() && !MSBDWin_DMSpotlightShown() && !MSBDGuidedAccessActive(); }
 static UIControl *DMKeepCard(NSString *question, UILabel **line, void (^answer)(BOOL keep)) {
     UIView *host = DMMenuHost();
     if (!host) return nil;
@@ -320,14 +326,16 @@ static id DMMoreSpaceInfoOf(NSArray *infos, NSString *display) {
 // What iPadOS offers each connected display, into its info (only what was read; written when it changed).
 static void DMMoreSpaceRead(NSString *why) {
     if (!DMMoreSpaceOn()) return;
+    static int again;   // (looks asked for because a display was not in the registry yet)
     DMMoreSpaceInfos(^(NSArray *infos, id client) {
         CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);
         NSDictionary *all = MSBDDispStoreAll();
-        BOOL wrote = NO;
+        BOOL wrote = NO, missing = NO;
         for (id i in infos) {
             NSString *d = DMMoreSpaceKeyOf(i);
             NSDictionary *old = MSBDDispStoreInfo(all, d);
-            if (!d || !old) continue;   // (a display the registry has not written yet: the next read has it)
+            if (d && !old) missing = YES;   // (a display the registry has not written yet: nobody read again, and it had no Resolution row until it was plugged in once more, 691)
+            if (!d || !old) continue;
             unsigned long long mask = DMDispGetUnsigned(i, "supportedScales");
             id st = MSBDDispGet(i, "displayModeSettings");
             long long ov = (long long)DMDispGetUnsigned(st, "overscanCompensation");
@@ -350,6 +358,8 @@ static void DMMoreSpaceRead(NSString *why) {
             DMLog([NSString stringWithFormat:@"[morespace] %@ (%@): scales %llu (%d listed%@), in use %d, overscan %@", d, why, mask, n, n >= 2 ? @": a Resolution row" : @": no row", now, info[@"overscan"] ?: @"?"]);
         }
         if (wrote) { CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost); notify_post(MSBD_DISP_NOTIFY); }
+        if (!missing) again = 0;
+        else if (again++ < 3) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMoreSpaceRead(@"a new display"); });
     });
 }
 // (A display's choices for the menu, the window and Settings' page: common/DisplayRowStore.h MSBDDispStoreScaleChoices.)
@@ -428,6 +438,11 @@ static void DMMoreSpaceApply(NSString *display, int want, BOOL record, DMMoreSpa
 // open), and comes back once nothing else is open if another one took its place; the time keeps running.
 static NSTimer *gDMMoreSpaceTimer;
 static __weak UIView *gDMMoreSpaceQuestion;   // (the question's own overlay while it shows)
+static NSMutableDictionary<NSString *, NSDictionary *> *gDMMoreSpaceStartReverts;   // (below)
+static BOOL DMMoreSpaceThere(NSString *display) {   // (by the key it is remembered under, as every caller names it: a display known again under another id of its own was "gone" after 5 s, and its new resolution with it, DISP-1)
+    for (UIScreen *s in DMDispScreens()) if (s != [UIScreen mainScreen] && [DMDispKeyOfScreen(s) isEqualToString:display]) return YES;
+    return NO;
+}
 static void DMMoreSpaceAsk(NSString *display, int old) {
     __block BOOL answered = NO;
     long asked = (long)time(NULL);
@@ -445,27 +460,36 @@ static void DMMoreSpaceAsk(NSString *display, int old) {
         if (keep) { if (at) DMMoreSpaceDropRecord(display, at); return; }
         DMMoreSpaceApply(display, old, NO, ^(BOOL took, BOOL listed, unsigned long long mask, int was) {   // (not taken back: the record stays for its 60 s, and a crash meanwhile reverts at the start)
             if (at && MSBDDispScaleRevertDone(took, listed, mask, was, old)) DMMoreSpaceDropRecord(display, at);
+            // (unplugged, as one does with a picture that does not come: taken back when it is plugged in again, whenever that is. It came back in the
+            //  resolution nobody had kept, 691)
+            else if (!listed) {
+                if (!gDMMoreSpaceStartReverts) gDMMoreSpaceStartReverts = [NSMutableDictionary dictionary];
+                gDMMoreSpaceStartReverts[display] = @{ @"old": @(old), @"at": @(at), @"gone": @YES };
+            }
         });
     };
     __block __weak UILabel *wc = nil;
     void (^show)(void) = ^{
+        if (!DMKeepCardMayShow()) return;   // (locked while the display was still changing: the first question too waits for the unlock, 681)
         UILabel *count = nil; UIControl *o = DMKeepCard(@"Keep this resolution?", &count, finish);
         if (!o) return;
         count.text = [NSString stringWithFormat:@"It goes back in %ld seconds.", MAX(0L, MSBD_DISP_SCALE_KEEP_SECONDS - ((long)time(NULL) - asked))];
         gDMMoreSpaceQuestion = o; wc = count;
     };
     show();
+    __block int missing = 0;
     [gDMMoreSpaceTimer invalidate];
     gDMMoreSpaceTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *tm) {
         long now = (long)time(NULL);
         wc.text = [NSString stringWithFormat:@"It goes back in %ld seconds.", MAX(0L, MSBD_DISP_SCALE_KEEP_SECONDS - (now - asked))];
         if (MSBDDispScaleRevertsNow(answered, now, asked)) { finish(NO); return; }
-        if (!answered && !gDMMoreSpaceQuestion.superview && !gOverlay) { DMLog([NSString stringWithFormat:@"[morespace] %@: the question shown again (another menu or dialog had taken its place)", display]); show(); }
+        missing = DMMoreSpaceThere(display) ? 0 : missing + 1;
+        if (!answered && missing >= 5) { finish(NO); return; }   // (gone, not only on its way back after the change: nobody to ask about it)
+        if (!answered && !gDMMoreSpaceQuestion.superview && !gOverlay && DMKeepCardMayShow()) { DMLog([NSString stringWithFormat:@"[morespace] %@: the question shown again (another menu or dialog had taken its place)", display]); show(); }
     }];
 }
 // The start's revert of a change never kept, while it is still to be taken (display -> its record): tried 3 s after the start and again whenever a
 // display connects, until it is taken, nothing is left to take back, or the record's 2 minutes are over (DisplayScale.h MSBDDispScaleStartRevertDrop).
-static NSMutableDictionary<NSString *, NSDictionary *> *gDMMoreSpaceStartReverts;
 static NSMutableSet<NSString *> *gDMMoreSpaceStartTrying;
 static void DMMoreSpaceStartRevert(NSString *why) {
     for (NSString *display in [gDMMoreSpaceStartReverts.allKeys copy]) {
@@ -473,7 +497,8 @@ static void DMMoreSpaceStartRevert(NSString *why) {
         NSDictionary *rec = gDMMoreSpaceStartReverts[display];
         int old = [rec[@"old"] intValue];
         long at = [rec[@"at"] longValue];
-        if (MSBDDispScaleAtStart(1, (long)time(NULL), at) != kMSBDDispScaleStartRevert) {
+        BOOL gone = [rec[@"gone"] boolValue];   // (its question ended with the cable, DMMoreSpaceAsk: no 2 minutes for that one)
+        if (!gone && MSBDDispScaleAtStart(1, (long)time(NULL), at) != kMSBDDispScaleStartRevert) {
             [gDMMoreSpaceStartReverts removeObjectForKey:display];
             if (DMMoreSpaceDropRecord(display, at)) DMLog([NSString stringWithFormat:@"[morespace] %@: scale %d never set back (2 min since the change): the record dropped", display, old]);
             continue;
@@ -483,7 +508,7 @@ static void DMMoreSpaceStartRevert(NSString *why) {
         DMMoreSpaceApply(display, old, NO, ^(BOOL took, BOOL listed, unsigned long long mask, int was) {
             [gDMMoreSpaceStartTrying removeObject:display];
             if (gDMMoreSpaceStartReverts[display] != rec) return;   // (a new choice since: it has its own record)
-            if (MSBDDispScaleStartRevertDrop(took, listed, mask, was, old, (long)time(NULL), at)) {
+            if (gone ? MSBDDispScaleRevertDone(took, listed, mask, was, old) : MSBDDispScaleStartRevertDrop(took, listed, mask, was, old, (long)time(NULL), at)) {
                 [gDMMoreSpaceStartReverts removeObjectForKey:display];
                 DMMoreSpaceDropRecord(display, at);
                 DMLog([NSString stringWithFormat:@"[morespace] %@ (%@): %@", display, why, took ? [NSString stringWithFormat:@"scale %d set back", old] : @"nothing to set back: the record dropped"]);
@@ -1070,13 +1095,23 @@ static DMDispPanelMover *gDMDispPanelMover;
 // The keys, as a native window has them (NativeWindow.h DMNativeFocus): the panel holds SpringBoard's keyboard focus only while it is the key target --
 // when it opens and after a click in it --, and a click anywhere else (an app's window on the TV or on the iPad, our bar, the desktop) gives the keys
 // back, so typing reaches what was clicked and Esc there is that app's. It is a pass-through window: what lies beside it stays usable while it is open.
+static NSString *gDMDispPanelFront;   // (the app in front when the panel took the keys)
 static void DMDispPanelKeys(BOOL take, NSString *why) {
     if (!gDMDispPanel) take = NO;
     BOOL was = gDMDispPanelKeys;
     gDMDispPanelKeys = take;
+    if (take && !was) gDMDispPanelFront = [DMActiveApp() bundleIdentifier] ?: @"";
     if (take && !gDMDispPanelLock && gDMDispPanelWindow && DMHardwareKeyboardAttached()) gDMDispPanelLock = DMSpringBoardFocusLock(gDMDispPanelWindow, @"MacStatusBar Display Settings");
     if (!take && gDMDispPanelLock) { id l = gDMDispPanelLock; gDMDispPanelLock = nil; MSBDFocusUnlock(l); }
     if (was != take) DMLog([NSString stringWithFormat:@"[dispsettings] the TV's panel %@ (%@; SpringBoard holds the keys %d)", take ? @"has the keys" : @"gave the keys back", why, gDMDispPanelLock != nil]);
+}
+// An app brought to the front by the keyboard alone (Command-Tab, the Mac Switcher, Spotlight) and the Lock Screen come without a click: the panel kept
+// the keys then, and what was typed for that app went nowhere (681; as the native windows, DMNativeTick). On the watcher's tick, only while it has them.
+static void DMDispPanelKeysFollow(void) {
+    if (!gDMDispPanelKeys) return;
+    NSString *front = [DMActiveApp() bundleIdentifier];
+    if (DMCoverSheetShown()) DMDispPanelKeys(NO, @"the Lock Screen shows");
+    else if (front.length && ![front isEqualToString:gDMDispPanelFront]) DMDispPanelKeys(NO, @"another app came to the front");
 }
 // Which a touch is: in the panel (its own view, or a point inside it on its screen: the system gestures' copy of the touch), or anywhere else.
 __attribute__((noinline)) static void DMDispPanelTouch(UIEvent *event) {
@@ -1112,6 +1147,7 @@ static void DMDispPanelWatchTouches(void) {
 // 1.8.9.9 (190-F3): the open panel's window follows a Light / Dark switch (it took the appearance once at open). The menu module's
 // DMOverlayStyleFollow calls this on the watcher's tick; nothing open: nothing done.
 static void DMDispPanelStyleFollow(void) {
+    DMDispPanelKeysFollow();
     UIWindow *w = gDMDispPanelWindow;
     if (!gDMDispPanel || !w || w.hidden) return;
     UIUserInterfaceStyle now = DMSystemInterfaceStyle();
@@ -2022,7 +2058,7 @@ __attribute__((noinline)) static int DMBarFrontOn(UIScreen *tv, SBApplication **
     int way = MSBDBarFrontWay(YES, onTV, activeHere, sm, read, env, shows, activeInShown);
     if (way == kMSBDBarFrontNone) return way;
     if (way == kMSBDBarFrontActive && !onTV) return DMBarFrontToday(app, noLights, native);   // (the iPad in use: 1.8.8's answer)
-    if (!sm) {   // (the other engines: the app that display shows; lights only where they act on it -- a TV's with Zetsu, DMBarFrontTVLight, else never: their windows are the iPad's)
+    if (!sm) {   // (the other engines: the app that display shows; lights only where they act on it -- a TV's, DMBarFrontTVLight, or the iPad's own active app)
         SBApplication *a = way == kMSBDBarFrontActive ? activeApp : (way == kMSBDBarFrontShown ? DMAppForBundle(DMSMKeyBundle(DMSMNewestKeyIn(shown))) : nil);
         if (way == kMSBDBarFrontRecent) { BOOL n = NO; (void)DMBarFrontToday(&a, noLights, &n); }   // (that display unread: 1.8.8's name)
         *app = a; *noLights = !MSBDBarLightsFor(way, onTV, way != kMSBDBarFrontRecent && DMBarFrontTVFills(tv), NO);
@@ -2134,8 +2170,29 @@ static void DMBarFrontLightTap(NSInteger which, NSString *key) {
 // light; yellow takes that display to its empty desktop, the app runs on and its Dock icon there brings it back. Green would be the way into a window:
 // none of Zetsu's opens on that display for it, so it is greyed (MSBDBarLayout.x), and so are the Window menu's layouts, which would take the app to the
 // iPad. (A Zetsu window made while SpringBoard's own key window is on that display can come up there, laid out by the iPad's measures.)
+// The same with Aerial, MilkyWay 4 and no window engine (1.9.5.3): their windows are the iPad's too, and an app on that display stands there the same way,
+// so its quit took a stage out of the switcher that was still on screen, and Minimize sent the iPad Home. Only the Stage Manager engine has windows there.
+// Several windows on it are iPadOS's own Stage Manager's (windowing off, or beside an engine): one of them is not the display, and its empty desktop took
+// the others away with it (680). Those stay iPadOS's, as up to 1.9.5.2.
+// An app that was quit or crashed there does not count: the one left beside its place is the display's (664, C3, and 595's warning).
+MSBD_INTERNAL BOOL MSBDWin_DMQuitOtherLives(NSString *b);   // (MSBDForceQuit.x)
+static NSUInteger DMBarFrontTVLive(id shown, NSString *but) {   // (the windows there of apps that live, but's own left out)
+    NSUInteger n = 0;
+    for (id it in DMSMStageItemsMap(shown)) { NSString *b = DMSMItemBundle(it); if (b.length && !(but && [b isEqualToString:but]) && MSBDWin_DMQuitOtherLives(b)) n++; }
+    return n;
+}
 static BOOL DMBarFrontTVFills(UIScreen *tv) {
-    return tv != nil && DMActiveEngine() == DMEngineZetsu;
+    if (!tv || DMSMEngine()) return NO;
+    long long env = 0; id shown = nil;
+    return !(DMBarFrontSwitcherOn(tv, &env, &shown) && env == 3 && DMBarFrontTVLive(shown, nil) > 1);
+}
+// Are the windows on that display iPadOS's, none of them ours to lay out or put away -- one that fills it, or several? Its bar's Window menu and its App menu's
+// Minimize ask this: with several there they acted on the iPad's windows, or sent the iPad Home (698, a fault of the line above).
+static BOOL DMBarFrontTVForeign(UIScreen *tv) { return tv && !DMSMEngine(); }
+// ... and is the app one of several there? Its quit takes it off that display alone: Home first is the iPad's.
+static BOOL DMBarFrontTVBeside(NSString *bundle) {
+    UIScreen *tv = DMBarFrontTV(); long long env = 0; id shown = nil;
+    return DMBarFrontTVForeign(tv) && DMBarFrontSwitcherOn(tv, &env, &shown) && env == 3 && DMBarFrontStageHas(shown, bundle) && DMBarFrontTVLive(shown, bundle) > 0;
 }
 MSBD_INTERNAL BOOL MSBDMSW_DMMSWSMRequestEmpty(id identity, NSString *why);   // (MSBDMacSwitcher.h: a transition on that display only, no engine's)
 MSBD_INTERNAL BOOL *MSBDMSW_gMSWSMEmptyTaken_ref(void);
@@ -2177,7 +2234,7 @@ static void DMBarFrontTVLeaveStep(__weak UIScreen *tv, NSString *bundle, void (^
 }
 static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) {
     UIScreen *tv = DMBarFrontTV();
-    if (!bundle.length || !then || !DMBarFrontTVFills(tv)) return NO;
+    if (!bundle.length || !then || !DMBarFrontTVForeign(tv) || DMBarFrontTVBeside(bundle)) return NO;   // (also with two windows of that app alone there: both go)
     if ([gDMTVLeaving containsObject:bundle]) return YES;   // (asked again meanwhile: one quit)
     long long env = 0; id shown = nil;
     if (!DMBarFrontSwitcherOn(tv, &env, &shown) || env != 3 || !DMBarFrontStageHas(shown, bundle)) return NO;
@@ -2393,6 +2450,8 @@ MSBD_INTERNAL void MSBDDisp_DMBarFrontInUseUser(id identity, NSString *why) { DM
 MSBD_INTERNAL void MSBDDisp_DMBarFrontLightTap(NSInteger which, NSString *key) { DMBarFrontLightTap(which, key); }
 MSBD_INTERNAL void MSBDDisp_DMBarFrontMinimize(NSString *key) { DMBarFrontMinimize(key); }
 MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVFills(UIScreen *tv) { return DMBarFrontTVFills(tv); }
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVForeign(UIScreen *tv) { return DMBarFrontTVForeign(tv); }
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVBeside(NSString *bundle) { return DMBarFrontTVBeside(bundle); }
 MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVLight(UIScreen *tv, NSInteger which) { return DMBarFrontTVLight(tv, which); }
 MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) { return DMBarFrontTVLeaveFirst(bundle, then); }
 MSBD_INTERNAL SBApplication *MSBDDisp_DMBarFrontOfTitle(UIView *title, NSString **key, BOOL *other) { return DMBarFrontOfTitle(title, key, other); }

@@ -29,10 +29,13 @@
 #import "../common/StageManagerAvailable.h"
 #import "../common/SettingsRoot.h"
 #include "../common/DisplayPrefs.h"
+#include "../common/HiddenApps.h"   // (what an app hidden with Face ID plays is not in the media tile)
 #include "../common/MenuBarHeight.h"
 #include "../common/MenuBarSize.h"
 #include "../common/BarEnds.h"
 #include "../common/MacCardLook.h"
+#include "../common/BannerActions.h"
+#include "../common/Composing.h"
 #include "../common/AppIconClip.h"
 #include "../common/DockSide.h"
 #include "../common/PixelGrid.h"
@@ -69,6 +72,8 @@ static void DMCC18PageResized(void);
 static void DMCCTPanelWillPresent(void);
 static void DMCCTPanelDidDismiss(void);
 static void DMCCTScreenOff(void);
+static void DMBannerScreenOff(void);
+static void DMBannerTick(void);
 static dispatch_block_t DMCCTCloseThen(dispatch_block_t action);
 static void DMTodayGiveBack(NSString *why);
 static BOOL DMCCPanelEscape(NSSet<UIPress *> *presses);
@@ -4515,7 +4520,9 @@ static UIImage *DMCCTArtPlaceholder(CGFloat side) {
     NSString *haveKey = self.artKey;
     dispatch_async(DMCCTQueue(), ^{ gCCTMR.playing(DMCCTQueue(), ^(Boolean playing) {
         gCCTMR.info(DMCCTQueue(), ^(CFDictionaryRef infoRef) {
-            NSDictionary *info = (__bridge NSDictionary *)infoRef;
+            NSDictionary *said = [(__bridge NSDictionary *)infoRef copy];
+            void (^use)(BOOL) = ^(BOOL secret) {   // (secret: an app hidden with Face ID plays, 680: its title, its picture and its name stay with it, as in the bar)
+            NSDictionary *info = secret ? nil : said;
             NSString *title = [info[@"kMRMediaRemoteNowPlayingInfoTitle"] isKindOfClass:[NSString class]] ? info[@"kMRMediaRemoteNowPlayingInfoTitle"] : nil;
             NSString *artist = [info[@"kMRMediaRemoteNowPlayingInfoArtist"] isKindOfClass:[NSString class]] ? info[@"kMRMediaRemoteNowPlayingInfoArtist"] : nil;
             NSString *album = [info[@"kMRMediaRemoteNowPlayingInfoAlbum"] isKindOfClass:[NSString class]] ? info[@"kMRMediaRemoteNowPlayingInfoAlbum"] : nil;
@@ -4537,16 +4544,20 @@ static UIImage *DMCCTArtPlaceholder(CGFloat side) {
                     DMCCTNowPlayingTile *me = weakSelf;
                     if (!me || gen != me.gen) return;
                     UIImage *a = art ?: ([key isEqual:me.artKey] ? me.art.image : nil);
-                    [me dm_show:l1 line:l2 art:a artKey:key app:app playing:playing];
+                    [me dm_show:l1 line:l2 art:a artKey:key app:app playing:playing && !secret];
                     DMLog([NSString stringWithFormat:@"[cctiles] Now Playing: app %d, playing %d, title %lu chars, artwork %@ (%.1f ms after asking)", app, playing, (unsigned long)l1.length,
                         art ? @"decoded" : key ? @"the same" : @"none", (CACurrentMediaTime() - t0) * 1000.0]);
                 });
             };
-            if (title.length || !gCCTMR.app) { show(nil); return; }
+            if (secret || title.length || !gCCTMR.app) { show(nil); return; }
             gCCTMR.app(DMCCTQueue(), ^(CFStringRef bid) {   // (no title: the app's name stands in)
                 NSString *name = bid ? DMCall(DMProxyForBundle((__bridge NSString *)bid), @"localizedName") : nil;
                 show([name isKindOfClass:[NSString class]] ? name : nil);
             });
+            };
+            NSSet<NSString *> *hidden = gCCTMR.app ? MSBDSystemHiddenApps() : nil;
+            if (!hidden.count) { use(NO); return; }
+            gCCTMR.app(DMCCTQueue(), ^(CFStringRef bid) { use([hidden containsObject:(__bridge NSString *)bid ?: @""]); });
         });
     }); });   // (even MediaRemote's first ask goes through our queue: its connection to mediaremoted is made on the calling thread)
 }
@@ -4563,7 +4574,7 @@ static UIImage *DMCCTArtPlaceholder(CGFloat side) {
     DMLog([NSString stringWithFormat:@"[cctiles] Now Playing tapped: Apple's player %@", opened ? @"opened from it" : @"not there"]);
 }
 - (void)dm_hold:(UILongPressGestureRecognizer *)g { if (g.state == UIGestureRecognizerStateBegan) [self dm_open]; }
-- (void)tileWillPresent { if (self.old || !self.fetched) [self dm_refresh]; self.old = NO; }
+- (void)tileWillPresent { if (self.old || !self.fetched || self.hasApp) [self dm_refresh]; self.old = NO; }   // (asked again whenever it names an app: nothing tells that the app was hidden with Face ID meanwhile, 698)
 @end
 
 // ---- the tiles' life ---------------------------------------------------------------------------------------------------------------------
@@ -4649,6 +4660,7 @@ static void DMCCTPanelDidDismiss(void) {
 }
 // The screen went off (StatusBar.x DMCloseOverlaysForScreenOff): Control Center goes away with it; nothing of ours keeps going meanwhile.
 static void DMCCTScreenOff(void) {
+    DMBannerScreenOff();   // (a banner's menu and a reply being typed end too)
     if (!gCCTTiles.count) return;
     if (gWiFiScanning && !gWiFiPanel.window) DMWiFiStopScanning(@"the screen went off");
     if (gCCTShown) DMLog(@"[cctiles] the screen went off while Control Center showed");
@@ -6604,7 +6616,7 @@ static NSArray *DMTNRequests(void) {
         if ([rs isKindOfClass:[NSArray class]]) for (id r in rs) [skip addObject:DMTNKey(r)];
     }
     NSDate *now = [NSDate date];
-    for (NSString *k in gTNGone.allKeys) if ([now timeIntervalSinceDate:gTNGone[k]] > 4.0) [gTNGone removeObjectForKey:k];
+    for (NSString *k in gTNGone.allKeys) if (fabs([now timeIntervalSinceDate:gTNGone[k]]) > 4.0) [gTNGone removeObjectForKey:k];   // (fabs: the clock set back since, 699)
     BOOL testOnly = DMTestFlag("/tmp/msb-tn-testonly");   // (tests: only our own test notifications, never the owner's)
     NSMutableDictionary *byKey = [NSMutableDictionary dictionary];
     for (id l in lists) {
@@ -7511,7 +7523,8 @@ static void DMTodayGiveBack(NSString *why) {
     for (UIView *u = hit; u && u != v; u = u.superview) if ([NSStringFromClass([u class]) rangeOfString:@"Icon"].location != NSNotFound || [NSStringFromClass([u class]) rangeOfString:@"Widget"].location != NSNotFound) { onWidget = YES; break; }
     if (!onWidget) return;
     DMLog([NSString stringWithFormat:@"[today] widget tapped (%@): the panel goes", NSStringFromClass([hit class])]);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gTodayVC) DMCloseOverlay(); });
+    UIView *o = gOverlay;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gTodayVC && gOverlay == o) DMCloseOverlay(); });   // (this panel, not one opened since)
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b { return YES; }
 @end
@@ -7640,14 +7653,15 @@ static BOOL DMOpenTodayPanel(UIButton *clockBtn) {
     gOverlayTitle = clockBtn;   // (a menu title tapped now switches to that menu)
     CGRect anchor = DMConvertToHost(fg, clockBtn.frame, host);
     CGFloat W = 380.0, top = CGRectGetMaxY(anchor) + 2.0;
-    BOOL portrait = host.bounds.size.width < host.bounds.size.height;
+    CGFloat hostW = MSBDCoreMenuHostWidth(host), hostH = MSBDCoreMenuHostHeight(host);   // (iPadOS 15: the menu window keeps the size of before a turn until it is shown, 649)
+    BOOL portrait = hostW < hostH;
     CGFloat dockTop = CGRectGetMaxY(DMUsableArea());   // (the Dock's top, measured: its height differs between iPads)
-    if (dockTop < top + 150.0 || dockTop > host.bounds.size.height) dockTop = host.bounds.size.height - (portrait ? 110.0 : 96.0);
-    if (DMIsExtMenuHost(host)) dockTop = host.bounds.size.height - 96.0;   // (on an external display: that display's height, not the iPad's Dock)
-    CGFloat maxH = MIN(dockTop - top - 10.0, host.bounds.size.height * 0.72);   // (clear of the Dock, with a margin; a bit smaller than all the room: the owner)
+    if (dockTop < top + 150.0 || dockTop > hostH) dockTop = hostH - (portrait ? 110.0 : 96.0);
+    if (DMIsExtMenuHost(host)) dockTop = hostH - 96.0;   // (on an external display: that display's height, not the iPad's Dock)
+    CGFloat maxH = MIN(dockTop - top - 10.0, hostH * 0.72);   // (clear of the Dock, with a margin; a bit smaller than all the room: the owner)
     // (it hangs from the clock's right end; a right-to-left language: the clock is at the left end, the panel hangs from its left edge. With the Dock at a side it
     //  keeps out of it as it keeps above a Dock at the bottom, common/DockSide.h: before, its right part lay over the top of a Right Dock, A12Z 18.5)
-    MSBDPanelSpan span = MSBDDockSidePanelSpan(host.bounds.size.width, DMIsExtMenuHost(host) ? MSBDDockBottom : DMDockSideNow([UIScreen mainScreen].bounds.size), DMUsableArea());   // (the side DMUsableArea reads)
+    MSBDPanelSpan span = MSBDDockSidePanelSpan(hostW, DMIsExtMenuHost(host) ? MSBDDockBottom : DMDockSideNow([UIScreen mainScreen].bounds.size), DMUsableArea());   // (the side DMUsableArea reads)
     CGFloat x = MSBDPanelHungX(anchor.origin.x, CGRectGetMaxX(anchor), W, span, DMBarRTL(fg));
     UIView *panel = [[DMTouchSinkView alloc] initWithFrame:CGRectMake(x, top, W, maxH)];
     panel.accessibilityLabel = @"Notifications and widgets"; panel.accessibilityContainerType = UIAccessibilityContainerTypeSemanticGroup;   // (assistive features: the group's name, as the clock's hint says)
@@ -7928,8 +7942,9 @@ static void DMWatchTodayView(void) {   // (every tick) once the Today View we op
 //  - top right, just below our status bar, 360 pt wide (BNContentViewController decides a banner's frame: _presentedFrameForViewController:... and
 //    _dismissedFrame...; we move those frames), sliding in from and out to the right instead of dropping from the top;
 //  - swipe it to the right to dismiss it (our own pan; the system's vertical drag is left alone for vertical drags);
-//  - with a pointer: hovering shows a Close (x) button at its top-left corner and an Options button at its top right (Options = the same actions
-//    platter a long press opens);
+//  - with a pointer: hovering shows a Close (x) button at its top-left corner and a button at its top right: the notification's one action by its
+//    name, or Options with a menu of them (BannerActions.h, 1.9.6); a reply is typed in the banner itself; a secondary click has the app's rows (mute,
+//    its notification settings). A finger's long press opens iPadOS's larger view, as before;
 //  - a slightly smaller macOS corner radius and a hairline edge.
 // Only notification banners are touched (their view controller is an NCNotification... one), never the other system banners/HUDs.
 // Settings > Status Bar > Notifications > Banner Style: Mac (1.8.0, BannerStyleSB.h: Mac and iPadOS switch live; with Destra chosen, not hooked).
@@ -7937,6 +7952,7 @@ static void DMWatchTodayView(void) {   // (every tick) once the Today View we op
 - (id)_presentableForGestureInView:(UIView *)view;
 - (void)_dismissPresentable:(id)presentable withReason:(NSString *)reason animated:(BOOL)animated userInfo:(id)userInfo;
 @end
+MSBD_INTERNAL UIView *MSBDMenu_DMMakeFitPanel(NSArray *items, CGFloat room);   // (MSBDMenuWindow.x: a menu's rows on its panel)
 // (Banner Style, 1.8.0: Mac in force -- worked out at the start and at each change, BannerStyleSB.h; Destra still loaded and switched on, until the
 //  respring that stops it loading, is in force: ours steps aside, both at once squeezed every banner)
 static BOOL DMBannersOn(void) { return DMBannerStyleInForceNow() == kMSBDBannerMac; }
@@ -7995,10 +8011,110 @@ static BOOL DMOnlyNotificationBanners(UIViewController *banners, id asked) {   /
 }
 #endif
 
-@interface DMBannerHelper : NSObject <UIGestureRecognizerDelegate>
+// The notification's own actions on a banner (1.9.6; common/BannerActions.h has the rules).
+// Why the Options button showed iPadOS's larger view and no actions (read in 16.7.7's, 17.5.1's and 18.5's UserNotificationsUIKit): the actions
+// are the menu of that view's interaction, and -_presentLongLookForScrollAnimated:completion:, which our button called, brings the view alone.
+// Now they are read from the notification (what that menu is made of: the static content provider's -currentActions) and run through the calls
+// iPadOS's own menu and reply field use: -contentProvider:performAction:animated:, and for a typed text -_askDelegateToExecuteAction:withParameters:
+// animated:. Unlocking, starting the app in the background or opening it stays iPadOS's. While our menu is open or a reply is typed, the banner is
+// held as under a finger (the banner destination's -notificationViewControllerWillBeginUserInteraction:): it does not go, a second one waits.
+// What is typed is never logged, nor what an action or a notification says.
+@interface DMBannerGoneView : UIView   // (in the banner, and in its menu: says when that one has left the screen, whoever took it away)
+@property (nonatomic, copy) dispatch_block_t gone;
+@end
+@implementation DMBannerGoneView
+- (void)didMoveToWindow { [super didMoveToWindow]; if (!self.window && self.gone) self.gone(); }
+@end
+@interface DMBannerRow : DMRow   // (a menu row of a notification: red when its action deletes something; its name never in the log)
+@property (nonatomic, assign) BOOL destructive;
+@property (nonatomic, copy) dispatch_block_t picked;   // (at once, before the menu closes)
+@end
+@implementation DMBannerRow
+- (void)refresh {
+    [super refresh];
+    if (self.destructive && self.enabled && self.highlightView.hidden) self.label.textColor = [UIColor systemRedColor];
+}
+- (void)setDestructive:(BOOL)d { _destructive = d; [self refresh]; }
+- (void)fire:(id)sender forEvent:(UIEvent *)event {
+    if (self.enabled && self.picked) self.picked();
+    NSString *name = self.label.text;
+    self.label.text = @"(an action of the notification)";   // (what DMRow logs; back before anything is drawn)
+    [super fire:sender forEvent:event];                      // (its blink and all: as in our other menus)
+    self.label.text = name;
+}
+@end
+@interface DMBannerReplyField : UITextField
+@property (nonatomic, copy) dispatch_block_t onEscape;
+@end
+@implementation DMBannerReplyField
+- (NSArray<UIKeyCommand *> *)keyCommands {   // (Return is the field's own return key = Send)
+    if (MSBDComposing(self)) return @[];   // (Esc takes the unfinished word back: the input method's)
+    UIKeyCommand *esc = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(dm_escape)];
+    esc.wantsPriorityOverSystemBehavior = YES;
+    return @[esc];
+}
+- (void)dm_escape { if (self.onEscape) self.onEscape(); }
+// (a hardware keyboard's Esc comes to SpringBoard's text fields as a press only: its key command is never asked for, 17.5.1)
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    if (!MSBDComposing(self)) for (UIPress *p in presses) if (p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape && !(p.key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierControl | UIKeyModifierAlternate | UIKeyModifierShift))) { [self dm_escape]; return; }
+    [super pressesBegan:presses withEvent:event];
+}
+- (BOOL)accessibilityPerformEscape { [self dm_escape]; return YES; }
+@end
+static NSString *DMBannerSystemKey(NSArray<NSString *> *names) {   // (the first of these constants of iPadOS's that is there)
+    for (NSString *n in names) { __unsafe_unretained NSString **p = (__unsafe_unretained NSString **)dlsym(RTLD_DEFAULT, n.UTF8String); if (p && [*p isKindOfClass:[NSString class]]) return *p; }
+    return nil;
+}
+static NSString *DMBannerTypedTextKey(void) { return DMBannerSystemKey(@[@"kBBResponseContextUserResponseInfoTypedTextKey", @"UIUserNotificationActionResponseTypedTextKey"]); }
+static BOOL DMBannerBool(id o, NSString *name) { SEL s = NSSelectorFromString(name); return MSBDFocusHas(o, s, @"B@:") && ((BOOL (*)(id, SEL))objc_msgSend)(o, s); }
+
+@interface DMBannerHelper : NSObject <UIGestureRecognizerDelegate, UITextFieldDelegate>
 @property (nonatomic, weak) UIView *banner;
 @property (nonatomic, strong) UIButton *closeButton, *optionsButton;
+@property (nonatomic, assign) BOOL hovered;
+@property (nonatomic, assign) int kind;                       // (BannerActions.h: what the button is now)
+@property (nonatomic, assign) CFTimeInterval secondaryAt;     // (when a secondary click went down on the banner; 0: never)
+@property (nonatomic, assign) CFTimeInterval lookedAt;        // (when the button's name was last read from the notification)
+@property (nonatomic, copy) NSString *saw;                    // (what the notification said then)
+@property (nonatomic, assign) CFTimeInterval changedAt;       // (when it was seen to say something else; 0: never)
+@property (nonatomic, assign) CFTimeInterval ranAt;           // (when an action of it was run after which it goes; 0: never)
+@property (nonatomic, weak) UIView *menu;                     // (the catch-all our menu lies on, while it is open)
+@property (nonatomic, strong) UIView *replyBox;               // (while a reply is typed)
+@property (nonatomic, strong) DMBannerReplyField *field;
+@property (nonatomic, strong) UIButton *sendButton;
+@property (nonatomic, strong) id replyAction, keysLock, holdTarget, holdVC;
+@property (nonatomic, weak) UIWindow *previousKey;
+@property (nonatomic, copy) NSString *front;                  // (the app in front when the field took the keys)
+@property (nonatomic, assign) BOOL cornersDue;
+@property (nonatomic, assign) BOOL picking;                   // (a row of its menu is picked and has not run yet: the banner stays held)
+@property (nonatomic, assign) int waits;                      // (counts the times its field got or gave back the keys: the wait of the last time counts)
+@property (nonatomic, copy) NSString *said;                   // (what the notification said when its menu or its reply field opened)
+- (void)endAll:(NSString *)why;
 @end
+MSBD_INTERNAL SBApplication *MSBDCoreActiveApp(void);           // (StatusBar.x: the app in front, a window's too)
+MSBD_INTERNAL void MSBDKeyboardDockWatch(void);                  // (MSBDDesktopNotes.m: our keyboard on the screen is watched, the Dock goes under it)
+MSBD_INTERNAL BOOL MSBDCoreSpotlightShown(void);
+MSBD_INTERNAL BOOL MSBDCoreSwitcherVisible(void);
+MSBD_INTERNAL BOOL MSBDMSW_DMMSWIsOpen(void);                    // (MSBDMacSwitcher.m: the Mac Switcher is up)
+MSBD_INTERNAL void MSBDMenu_DMInstallOverlayEsc(void);           // (MSBDMenuWindow.x: once)
+MSBD_INTERNAL BOOL MSBDNativePointOnKeyboardOf(CGPoint p, UIScreen *screen);   // (MSBDNativeWindowFinder.m: SpringBoard's own on-screen keyboard is there, or its edit menu)
+static __weak DMBannerHelper *gDMBannerTyping;   // (the banner a reply is typed in)
+static __weak DMBannerHelper *gDMBannerMenuOf;   // (the banner whose menu is open)
+static BOOL gDMBannerTicking;
+static void DMBannerTickStart(void) {   // (a look every 0.25 s of its own while a menu or a reply is open: with Use Stock Status Bar no other tick runs)
+    if (gDMBannerTicking) return;
+    gDMBannerTicking = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMBannerTick(); });
+}
+static void DMBannerScreenOff(void) {
+    [gDMBannerTyping endAll:@"the screen went off"];
+    [gDMBannerMenuOf endAll:@"the screen went off"];
+}
+// The room its reply field needs in a banner's frame (vc: the banner's own controller).
+static CGFloat DMBannerReplyRoom(UIViewController *vc) {
+    UIView *b = gDMBannerTyping.banner, *v = vc.viewIfLoaded;
+    return b && v && [b isDescendantOfView:v] ? kMSBDBannerReplyHeight : 0.0;
+}
 @implementation DMBannerHelper
 - (UIButton *)roundButton:(NSString *)symbol title:(NSString *)title {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -8027,35 +8143,535 @@ static BOOL DMOnlyNotificationBanners(UIViewController *banners, id asked) {   /
     self.closeButton = [self roundButton:@"xmark" title:nil];
     [self.closeButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     self.optionsButton = [self roundButton:nil title:@"Options"];
+    self.optionsButton.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.optionsButton addTarget:self action:@selector(options) forControlEvents:UIControlEventTouchUpInside];
     [banner addSubview:self.closeButton]; [banner addSubview:self.optionsButton];
+    DMBannerGoneView *gone = [[DMBannerGoneView alloc] initWithFrame:CGRectZero];
+    gone.hidden = YES; gone.userInteractionEnabled = NO;
+    __weak DMBannerHelper *ws = self;
+    gone.gone = ^{ [ws endAll:@"the banner went away"]; };
+    [banner addSubview:gone];
+    [self refreshButton];
     [self layout];
+}
+// Laid out anew is also a banner whose app has put another notification into it, perhaps with the same button.
+- (void)seeChange {
+    if (!self.saw || [[self says] isEqualToString:self.saw]) return;
+    self.changedAt = CACurrentMediaTime();
+    [self refreshButton];
 }
 - (void)layout {
     UIView *b = self.banner; if (!b) return;
+    [self seeChange];
     self.closeButton.frame = CGRectMake(DMBannerRTL() ? b.bounds.size.width - 13 : -7, -7, 20, 20);
     for (UIView *sv in self.closeButton.subviews) sv.frame = self.closeButton.bounds;
     self.closeButton.layer.cornerRadius = 10; ((UIView *)self.closeButton.subviews.firstObject).layer.cornerRadius = 10;
     CGSize t = [self.optionsButton.titleLabel sizeThatFits:CGSizeMake(200, 20)];
+    t.width = MIN(t.width, kMSBDBannerOneTitleMax);
     self.optionsButton.frame = CGRectMake(DMBannerRTL() ? 8 : b.bounds.size.width - t.width - 20 - 8, 8, t.width + 20, 22);
     self.optionsButton.layer.cornerRadius = 11; for (UIView *v in self.optionsButton.subviews) if ([v isKindOfClass:[UIVisualEffectView class]]) v.layer.cornerRadius = 11;
+    if (self.replyBox) [self layoutReply];
     [b bringSubviewToFront:self.closeButton]; [b bringSubviewToFront:self.optionsButton];
 }
 - (void)hover:(UIHoverGestureRecognizer *)g {
     BOOL show = g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged;
+    if (g.state == UIGestureRecognizerStateBegan || (show && CACurrentMediaTime() - self.lookedAt > 0.5)) [self refreshButton];   // (a banner still on its way in, or changed by its app, gets its right name while the pointer moves on it)
+    self.hovered = show;
     [self layout];
-    [UIView animateWithDuration:0.15 animations:^{ self.closeButton.alpha = show ? 1 : 0; self.optionsButton.alpha = show ? 1 : 0; }];
+    [self showButtons];
+}
+- (void)showButtons {   // (the button whose menu is open stays; while a reply is typed Send has its place)
+    BOOL menu = self.menu != nil, reply = self.replyBox != nil;
+    [UIView animateWithDuration:0.15 animations:^{
+        self.closeButton.alpha = self.hovered || menu ? 1 : 0;
+        self.optionsButton.alpha = (self.hovered || menu) && !reply && self.kind != kMSBDBannerButtonNone ? 1 : 0;
+    }];
 }
 - (void)close { DMBannerDismiss(self.banner, YES); }
-- (void)options {   // the actions platter, as a long press would open it
-    UIViewController *vc = nil;
-    for (UIResponder *r = self.banner; r; r = r.nextResponder) if ([r isKindOfClass:objc_getClass("NCNotificationShortLookViewController")]) { vc = (UIViewController *)r; break; }
-    SEL longLook = NSSelectorFromString(@"_presentLongLookForScrollAnimated:completion:");
-    DMLog([NSString stringWithFormat:@"[banner] options: %@", vc ? @"opening the actions platter" : @"no short-look controller"]);
-    if ([vc respondsToSelector:longLook]) ((void (*)(id, SEL, BOOL, id))objc_msgSend)(vc, longLook, YES, nil);
+- (BOOL)ranJustNow { return MSBDBannerRanJustNow(self.ranAt > 0 ? CACurrentMediaTime() - self.ranAt : -1.0); }
+- (double)sinceSecondary { return self.secondaryAt > 0 ? CACurrentMediaTime() - self.secondaryAt : -1.0; }
+- (UIViewController *)shortLook {
+    for (UIResponder *r = self.banner; r; r = r.nextResponder) if ([r isKindOfClass:objc_getClass("NCNotificationShortLookViewController")]) return (UIViewController *)r;
+    return nil;
+}
+- (id)request { return DMCall([self shortLook], @"notificationRequest"); }
+// iPadOS shows this notification's text now (Show Previews, the iPad unlocked, the app not locked: iPadOS 18).
+- (BOOL)contentShown {
+    UIViewController *vc = [self shortLook];
+    id options = DMCall([self request], @"options");
+    SEL ps = NSSelectorFromString(@"contentPreviewSetting");
+    long long setting = MSBDFocusHas(options, ps, @"q@:") || MSBDFocusHas(options, ps, @"Q@:") ? ((long long (*)(id, SEL))objc_msgSend)(options, ps) : -1;
+    return MSBDBannerContentShown(setting, [self unlocked], DMBannerBool(vc, @"_isLockedByAppProtection"));
+}
+- (int)unlocked {   // (1 yes, 0 no, -1 not known)
+    id to = DMCall([self shortLook], @"delegate");
+    SEL auth = NSSelectorFromString(@"_isDeviceAuthenticated");
+    return MSBDFocusHas(to, auth, @"B@:") ? ((BOOL (*)(id, SEL))objc_msgSend)(to, auth) : -1;
+}
+// What it says now. An app may change a notification that is on the screen: then an action picked or words typed for the old one must not go to the new
+// one unseen (an app that keeps one notification for all its chats).
+- (NSString *)says {
+    id c = DMCall([self request], @"content");
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSString *k in @[@"header", @"title", @"subtitle", @"message"]) { id v = DMCall(c, k); [all addObject:[v isKindOfClass:[NSString class]] ? v : @""]; }
+    id thread = DMCall([self request], @"threadIdentifier"); [all addObject:[thread isKindOfClass:[NSString class]] ? thread : @""];
+    return [all componentsJoinedByString:@"\n"];
+}
+// The notification's actions, in their order: what iPadOS's own menu of the larger view is made of.
+- (NSArray *)actions {
+    id now = DMCall(DMCall([self shortLook], @"staticContentProvider"), @"currentActions") ?: DMCall([self request], @"defaultEnvironmentActions");
+    NSMutableArray *out = [NSMutableArray array];
+    if ([now isKindOfClass:[NSArray class]]) for (id a in (NSArray *)now) {
+        NSString *t = DMCall(a, @"title");
+        if ([t isKindOfClass:[NSString class]] && t.length && ![out containsObject:a]) [out addObject:a];
+    }
+    return out;
+}
+static BOOL DMBannerTextInput(id action) {   // (behavior 1: a text goes with it, UNTextInputNotificationAction)
+    SEL s = NSSelectorFromString(@"behavior");
+    return (MSBDFocusHas(action, s, @"q@:") || MSBDFocusHas(action, s, @"Q@:")) && ((long long (*)(id, SEL))objc_msgSend)(action, s) == 1;
+}
+static BOOL DMBannerStays(id action) {   // (an action after which its notification stays, by iPadOS's own word)
+    SEL s = NSSelectorFromString(@"shouldDismissNotification");
+    return MSBDFocusHas(action, s, @"B@:") && !((BOOL (*)(id, SEL))objc_msgSend)(action, s);
+}
+// The larger view has more than the banner: a picture or a film, or text the banner has no room for.
+static BOOL DMBannerCutsText(UIView *v, int depth) {
+    if (depth > 8 || v.hidden) return NO;
+    if ([v isKindOfClass:[UILabel class]] && ((UILabel *)v).text.length > 20 && v.bounds.size.width > 40)
+        return [(UILabel *)v textRectForBounds:CGRectMake(0, 0, v.bounds.size.width, 10000) limitedToNumberOfLines:0].size.height > v.bounds.size.height + 2.0;
+    for (UIView *s in v.subviews) if (![s isKindOfClass:[UIControl class]] && DMBannerCutsText(s, depth + 1)) return YES;
+    return NO;
+}
+- (BOOL)moreToSee { return DMBannerBool([self request], @"hasAttachments") || DMBannerBool(self.banner, @"isTruncatingSecondaryText") || DMBannerCutsText(self.banner, 0); }
+- (void)refreshButton {
+    self.lookedAt = CACurrentMediaTime(); self.saw = [self says];
+    BOOL shown = [self contentShown];
+    NSArray *actions = shown ? [self actions] : @[];
+    NSString *one = actions.count == 1 ? DMCall(actions.firstObject, @"title") : nil;
+    double w = one ? ceil([one sizeWithAttributes:@{ NSFontAttributeName: self.optionsButton.titleLabel.font }].width) : 0;
+    self.kind = MSBDBannerButton((int)actions.count, shown, shown && [self moreToSee], w);
+    NSString *t = self.kind == kMSBDBannerButtonOne ? one : self.kind == kMSBDBannerButtonShow ? @"Show" : @"Options";
+    if (![[self.optionsButton titleForState:UIControlStateNormal] isEqualToString:t]) [UIView performWithoutAnimation:^{ [self.optionsButton setTitle:t forState:UIControlStateNormal]; [self.optionsButton layoutIfNeeded]; }];
+    self.optionsButton.userInteractionEnabled = self.kind != kMSBDBannerButtonNone;   // (a click there opens the app, as on the rest of the banner)
+}
+- (void)options {
+    if (self.menu) { DMCloseOverlay(); return; }
+    if ([self ranJustNow]) return;
+    int was = self.kind; NSString *name = [self.optionsButton titleForState:UIControlStateNormal], *saw = self.saw;
+    [self refreshButton];
+    // (the app has put another notification in its place under the pointer: it is read first, the next click runs it. A menu opens all the same, its rows are read there)
+    BOOL other = ![self.saw isEqualToString:saw ?: @""] || (self.changedAt > 0 && CACurrentMediaTime() - self.changedAt < kMSBDBannerReadGap);
+    if (self.kind != was || ![[self.optionsButton titleForState:UIControlStateNormal] isEqualToString:name] || (other && self.kind == kMSBDBannerButtonOne)) {
+        DMLog(@"[banner] another notification stands there now: shown, nothing run");
+        [self layout]; [self showButtons];
+        return;
+    }
+    DMLog([NSString stringWithFormat:@"[banner] its button: %@", @[@"nothing", @"Show", @"its one action", @"the menu"][self.kind]]);
+    NSArray *actions = self.kind == kMSBDBannerButtonOne || self.kind == kMSBDBannerButtonOptions ? [self actions] : nil;
+    if (self.kind == kMSBDBannerButtonShow) { [self show]; return; }
+    self.said = [self says];
+    if (self.kind == kMSBDBannerButtonOne) { [self run:actions.firstObject]; return; }
+    if (!actions.count) return;
+    NSMutableArray *rows = [NSMutableArray array];
+    __weak DMBannerHelper *ws = self;
+    for (id a in actions) {
+        DMBannerRow *r = [[DMBannerRow alloc] initWithTitle:DMCall(a, @"title") enabled:YES handler:DMCloseThen(^{ DMBannerHelper *h = ws; [h run:a]; [h picked]; })];
+        r.destructive = DMBannerBool(a, @"isDestructiveAction");
+        r.picked = ^{ ws.picking = YES; };
+        if (DMBannerRTL()) r.label.textAlignment = NSTextAlignmentRight;   // (the app's own words: our menus' rows are left-to-right)
+        [rows addObject:r];
+    }
+    {   // (iPadOS's larger view, always, as the button of 1.9.5.2 led to it: a picture, text the banner cuts off, or an app's own view, which nothing here tells of)
+        DMBannerRow *r = [[DMBannerRow alloc] initWithTitle:@"Show" enabled:YES handler:DMCloseThen(^{ DMBannerHelper *h = ws; [h show]; [h picked]; })];
+        r.picked = ^{ ws.picking = YES; };
+        if (DMBannerRTL()) r.label.textAlignment = NSTextAlignmentRight;
+        [rows addObject:[NSNull null]]; [rows addObject:r];
+    }
+    UIView *host = [self menuHost];
+    [self openMenu:rows under:[self.optionsButton convertRect:self.optionsButton.bounds toView:host] atPoint:NO];
+}
+// iPadOS's larger view, whole: with its menu of actions, as a tap opens it for a notification without an app to open (trigger 4). Asks for the unlock itself.
+- (void)show {
+    UIViewController *vc = [self shortLook];
+    SEL s = NSSelectorFromString(@"presentLongLookAnimated:trigger:completion:");
+    self.hovered = NO; [self showButtons];   // (the banner stays under it, dimmed)
+    if (MSBDFocusHas(vc, s, @"v@:Bq@?")) ((void (*)(id, SEL, BOOL, long long, id))objc_msgSend)(vc, s, YES, 4, nil);
+    else DMLog(@"[banner] the larger view cannot be asked for here");
+}
+- (void)run:(id)action {
+    UIViewController *vc = [self shortLook];
+    if (!action || !vc || !self.banner.window || ![self contentShown]) { DMLog(@"[banner] an action picked, but its banner has gone: not run"); return; }
+    if (![[self says] isEqualToString:self.said ?: @""]) { DMLog(@"[banner] an action picked, but the notification says something else now: not run"); return; }
+    if (DMBannerTextInput(action)) { [self reply:action]; return; }
+    if ([self ranJustNow]) return;
+    SEL s = NSSelectorFromString(@"contentProvider:performAction:animated:");
+    if (!MSBDFocusHas(vc, s, @"v@:@@B")) { DMLog(@"[banner] an action cannot be run here: the larger view instead"); [self show]; return; }
+    DM_FEATURE_MARK("banner-action");
+    if (!DMBannerStays(action)) self.ranAt = CACurrentMediaTime();   // (one whose notification stays may be clicked again)
+    ((void (*)(id, SEL, id, id, BOOL))objc_msgSend)(vc, s, DMCall(vc, @"staticContentProvider"), action, YES);
+    if (!DMBannerStays(action)) [self leaveSoon];
+}
+- (void)picked {   // (the picked row has run, or was refused: what it did not take over is given back)
+    self.picking = NO;
+    if (!self.replyBox && !self.menu) { [self keys:NO]; [self hold:NO]; }
+}
+// (after an action the banner goes, as after a click on it; iPadOS may have taken it away already)
+- (void)leaveSoon {
+    __weak UIView *v = self.banner;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (v.window) DMBannerDismissWithReason(v, YES, @"dismissOverlays"); });
+}
+// (held, and the keys)
+- (void)hold:(BOOL)on {
+    if (on == (self.holdTarget != nil)) return;
+    if (on) {
+        UIViewController *vc = [self shortLook]; id to = DMCall(vc, @"delegate");
+        SEL s = NSSelectorFromString(@"notificationViewControllerWillBeginUserInteraction:");
+        if (!MSBDFocusHas(to, s, @"v@:@")) { DMLog([NSString stringWithFormat:@"[banner] cannot be held (its delegate: %@)", NSStringFromClass([to class])]); return; }
+        self.holdTarget = to; self.holdVC = vc;
+        ((void (*)(id, SEL, id))objc_msgSend)(to, s, vc);
+    } else {
+        id to = self.holdTarget, vc = self.holdVC; self.holdTarget = nil; self.holdVC = nil;
+        SEL s = NSSelectorFromString(@"notificationViewControllerDidEndUserInteraction:");
+        if (MSBDFocusHas(to, s, @"v@:@")) ((void (*)(id, SEL, id))objc_msgSend)(to, s, vc);
+    }
+}
+- (void)keys:(BOOL)on {
+    if (!on) { MSBDFocusUnlock(self.keysLock); self.keysLock = nil; return; }
+    if (self.keysLock || (!self.replyBox && !DMHardwareKeyboardAttached())) return;   // (a menu without a hardware keyboard: nothing to take, and an app's own keyboard on the screen stays)
+    UIWindowScene *mine = self.banner.window.windowScene, *there = nil;   // (16 and 17: a lock counts on the display in use only, so on both: FocusLock.h)
+    if (mine.screen && mine.screen != [UIScreen mainScreen]) { self.keysLock = MSBDFocusLockIn(mine, @"MacStatusBar banner", NULL); return; }   // (a banner on another display: on 18 only the iPad's own scene counts, so that one is named as the iPad's, 706)
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) if ([sc isKindOfClass:[UIWindowScene class]] && sc != mine && ((UIWindowScene *)sc).screen && ((UIWindowScene *)sc).screen != mine.screen) { there = (UIWindowScene *)sc; break; }
+    self.keysLock = MSBDFocusLockOnDisplay(there, mine, @"MacStatusBar banner", NULL);
+}
+// (the menu)
+// In the banners' own window, over the banner (the menu window of the bar lies under it).
+- (UIView *)menuHost { UIWindow *w = self.banner.window; return w.rootViewController.viewIfLoaded ?: w; }
+- (void)openMenu:(NSArray *)rows under:(CGRect)at atPoint:(BOOL)point {
+    UIView *host = [self menuHost];
+    if (!host || !rows.count || self.replyBox) return;
+    DM_FEATURE_MARK("banner-menu");
+    MSBDMenu_DMInstallOverlayEsc();   // (there already, but with Use Stock Status Bar)
+    UIControl *o = DMMakeOverlay(host, 0.0);
+    o.frame = host.bounds;
+    // (which process a click goes to is decided from what is seen under it: DMMakeOverlayFor does this for the bar's own menu window)
+    o.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.02];
+    SEL opaque = NSSelectorFromString(@"setHitTestsAsOpaque:");
+    if ([o.layer respondsToSelector:opaque]) ((void (*)(id, SEL, BOOL))objc_msgSend)(o.layer, opaque, YES);
+    [o addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
+    CGFloat longest = 0;
+    for (id r in rows) if ([r isKindOfClass:[DMRow class]]) longest = MAX(longest, ceil([((DMRow *)r).label sizeThatFits:CGSizeMake(CGFLOAT_MAX, 30)].width));
+    CGFloat top = CGRectGetMaxY(at) + (point ? 2.0 : 4.0);
+    UIView *panel = MSBDMenu_DMMakeFitPanel(rows, host.bounds.size.height - top - 12.0);
+    CGRect f = panel.frame;
+    CGFloat w = MSBDBannerMenuWidth(longest, f.size.width, MIN(kMSBDBannerMenuMax, host.bounds.size.width - 12.0));
+    if (w != f.size.width) [self widen:panel rows:rows to:w];
+    f.size.width = w;
+    BOOL rtl = DMBannerRTL();
+    f.origin = CGPointMake(point ? MSBDBannerMenuX(at.origin.x, at.origin.x, w, host.bounds.size.width, !rtl) : MSBDBannerMenuX(CGRectGetMinX(at), CGRectGetMaxX(at), w, host.bounds.size.width, rtl), top);
+    [o addSubview:panel];
+    CGFloat ax = MAX(0.0, MIN(1.0, (CGRectGetMidX(at) - f.origin.x) / w));   // (it grows out of the button, or the click)
+    panel.layer.anchorPoint = CGPointMake(ax, 0.0);
+    panel.bounds = CGRectMake(0, 0, w, f.size.height); panel.center = CGPointMake(f.origin.x + ax * w, f.origin.y);
+    DMBannerGoneView *gone = [[DMBannerGoneView alloc] initWithFrame:CGRectZero];
+    gone.hidden = YES;
+    __weak DMBannerHelper *ws = self; __weak UIView *wo = o;
+    gone.gone = ^{ DMBannerHelper *h = ws; if (h && (!h.menu || h.menu == wo)) [h menuGone]; };
+    [o addSubview:gone];
+    self.menu = o; gDMBannerMenuOf = self;
+    DMBannerTickStart();
+    [self hold:YES];
+    [self keys:YES];
+    [self showButtons];
+    if (MSBReduceMotion()) { panel.alpha = 0.0; [UIView animateWithDuration:kMSBRMDuration animations:^{ panel.alpha = 1.0; }]; return; }
+    panel.transform = CGAffineTransformMakeScale(0.82, 0.70); panel.alpha = 0.0;
+    [UIView animateWithDuration:kMSBDFadeTime * 0.7 animations:^{ panel.alpha = 1.0; }];
+    MSBAnimateSpring(kMSBDSpringArrive, 0, UIViewAnimationOptionAllowUserInteraction, ^{ panel.transform = CGAffineTransformIdentity; }, nil);
+}
+- (void)widen:(UIView *)panel rows:(NSArray *)rows to:(CGFloat)w {   // (the panel, the blur it is drawn on, its rows and the lines between them)
+    CGFloat was = panel.bounds.size.width;
+    UIView *in = nil;
+    for (id r in rows) if ([r isKindOfClass:[UIView class]] && (in = ((UIView *)r).superview)) break;
+    CGRect f = panel.frame; f.size.width = w; panel.frame = f;
+    for (UIView *v in panel.subviews) { CGRect g = v.frame; g.size.width = w; v.frame = g; }
+    if ([in isKindOfClass:[UIScrollView class]]) { CGRect g = in.frame; g.size.width = w; in.frame = g; ((UIScrollView *)in).contentSize = CGSizeMake(w, ((UIScrollView *)in).contentSize.height); }
+    for (UIView *v in in.subviews) { CGRect g = v.frame; if (g.size.width < was - 30.0 || g.size.width >= w) continue; g.size.width += w - was; v.frame = g; }
+}
+- (void)menuGone {
+    self.menu = nil;
+    if (gDMBannerMenuOf == self) gDMBannerMenuOf = nil;
+    if (!self.replyBox && !self.picking) { [self keys:NO]; [self hold:NO]; }
+    if (self.picking) {   // (the row runs a moment later; should it never, the banner is let go all the same)
+        __weak DMBannerHelper *ws = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (ws.picking) [ws picked]; });
+    }
+    [self showButtons];
+}
+// The app's own rows (a secondary click on the banner, as Control-click on a Mac): mute it for an hour or for today, its notification settings.
+// (SpringBoard gets it as a finger's touch whose event has the button, and UIKit gives such a touch to no tap recognizer: DMBannerPress, below)
+- (void)secondaryAt:(CGPoint)p { self.secondaryAt = CACurrentMediaTime(); [self appRowsAt:p]; }
+- (void)appRowsAt:(CGPoint)p {
+    if (self.menu || self.replyBox || self.picking || !DMBannersOn() || [self unlocked] == 0) return;   // (nobody mutes an app of a locked iPad)
+    NSString *section = DMCall([self request], @"topLevelSectionIdentifier") ?: DMCall([self request], @"sectionIdentifier");
+    if (![section isKindOfClass:[NSString class]] || !section.length) { DMLog(@"[banner] a secondary click: its app is not known"); return; }
+    id to = DMCall([self shortLook], @"delegate");
+    SEL mute = NSSelectorFromString(@"notificationManagementViewPresenter:setMuted:untilDate:forSectionIdentifier:threadIdentifier:");
+    NSMutableArray *rows = [NSMutableArray array];
+    if (MSBDFocusHas(to, mute, @"v@:@B@@@")) {   // (what iPadOS's own Mute sheet asks for; not as we know it on some iPadOS: no such rows)
+        for (NSNumber *today in @[@NO, @YES]) [rows addObject:[[DMRow alloc] initWithTitle:today.boolValue ? @"Mute for Today" : @"Mute for 1 Hour" enabled:YES handler:DMCloseThen(^{
+            DM_FEATURE_MARK("banner-mute");
+            DMLog([NSString stringWithFormat:@"[banner] its app muted %@", today.boolValue ? @"for today" : @"for 1 hour"]);
+            ((void (*)(id, SEL, id, BOOL, id, id, id))objc_msgSend)(to, mute, nil, YES, MSBDBannerMuteUntil(today.boolValue, [NSDate date], [NSCalendar currentCalendar]), section, nil);
+            [self leaveSoon];
+        })]];
+        [rows addObject:[NSNull null]];
+    }
+    [rows insertObject:[[DMRow alloc] initWithTitle:@"Show" enabled:YES handler:DMCloseThen(^{ [self show]; })] atIndex:0]; [rows insertObject:[NSNull null] atIndex:1];   // (iPadOS's larger view, also where the button is the only action)
+    [rows addObject:[[DMRow alloc] initWithTitle:@"Notification Settings…" enabled:YES handler:DMCloseThen(^{ DMOpenURL(MSBDBannerSettingsLink(section), @"banner"); [self leaveSoon]; })]];
+    CGPoint at = [self.banner convertPoint:p toView:[self menuHost]];
+    [self openMenu:rows under:CGRectMake(at.x, at.y, 0, 0) atPoint:YES];
+}
+// (a reply, typed in the banner)
+- (void)reply:(id)action {
+    UIWindow *win = self.banner.window;
+    if (self.replyBox || !win || ![self contentShown]) return;
+    if (!DMBannerTypedTextKey() || !MSBDFocusHas([self shortLook], NSSelectorFromString(@"_askDelegateToExecuteAction:withParameters:animated:"), @"v@:@@B")) {
+        DMLog(@"[banner] a typed text cannot be sent from here: the larger view instead"); [self show]; return;
+    }
+    DM_FEATURE_MARK("banner-reply");
+    [gDMBannerTyping endAll:@"another banner"];
+    self.replyAction = action;
+    NSDictionary *words = DMCall(action, @"behaviorParameters");
+    if (![words isKindOfClass:[NSDictionary class]]) words = nil;
+    NSString *titleKey = DMBannerSystemKey(@[@"UNNotificationActionTextInputButtonTitleKey", @"UIUserNotificationTextInputActionButtonTitleKey"]), *holderKey = DMBannerSystemKey(@[@"UNNotificationActionTextInputPlaceholderKey"]);
+    NSString *send = titleKey ? words[titleKey] : nil, *holder = holderKey ? words[holderKey] : nil;
+    UIView *box = [UIView new];
+    DMBannerReplyField *f = [DMBannerReplyField new];
+    f.font = [UIFont systemFontOfSize:13.0]; f.textColor = [UIColor labelColor];
+    f.placeholder = [holder isKindOfClass:[NSString class]] ? holder : nil;
+    f.accessibilityLabel = DMCall(action, @"title");
+    f.backgroundColor = [UIColor tertiarySystemFillColor]; f.layer.cornerRadius = 7.0; f.layer.cornerCurve = kCACornerCurveContinuous;
+    f.layer.borderWidth = 0.5; f.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.35].CGColor;
+    f.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 1)]; f.leftViewMode = UITextFieldViewModeAlways;
+    f.rightView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 1)]; f.rightViewMode = UITextFieldViewModeAlways;
+    f.returnKeyType = UIReturnKeySend; f.enablesReturnKeyAutomatically = YES; f.delegate = self;
+    __weak DMBannerHelper *ws = self;
+    f.onEscape = ^{ [ws endReply:@"Esc"]; };
+    [f addTarget:self action:@selector(typed) forControlEvents:UIControlEventEditingChanged];
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:[send isKindOfClass:[NSString class]] && send.length ? send : @"Send" forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold]; b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.backgroundColor = [UIColor systemBlueColor]; b.layer.cornerRadius = 7.0; b.layer.cornerCurve = kCACornerCurveContinuous;
+    [b addTarget:self action:@selector(send) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:f]; [box addSubview:b];
+    self.replyBox = box; self.field = f; self.sendButton = b;
+    [self.banner addSubview:box];
+    gDMBannerTyping = self;
+    self.said = [self says];
+    DMBannerTickStart();
+    [self typed];
+    [self hold:YES];
+    [UIView performWithoutAnimation:^{ [self layoutReply]; }];
+    box.transform = MSBReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, -14); box.alpha = 0.0;
+    [UIView animateWithDuration:kMSBDFadeTime animations:^{ box.alpha = 1.0; }];
+    [self grow];
+    [self showButtons];
+    self.previousKey = nil;
+    [self takeKeys];
+    BOOL first = [f becomeFirstResponder];
+    DMLog([NSString stringWithFormat:@"[banner] a reply is typed in it (window key %d, field first %d, held %d)", win.isKeyWindow, first, self.holdTarget != nil]);
+}
+// The keys: the field's while one types in it. A touch elsewhere (the app under the banner, the Dock, the desktop), another app in front or another
+// text field gives them back, as a click elsewhere does on a Mac: else what is typed for the app would land here, and Return would send it. Words
+// typed so far stay in the field, unsent; a touch on it takes the keys again, a swipe or the close button puts the banner away. An empty field goes.
+- (void)takeKeys {
+    UIWindow *win = self.banner.window;
+    if (!win) return;
+    if (!win.isKeyWindow) for (UIWindow *w in DMAllWindows()) if (w.isKeyWindow) { self.previousKey = w; break; }
+    self.waits++;
+    [self hold:YES];
+    [self keys:YES];
+    if (!win.isKeyWindow) [win makeKeyWindow];
+    self.front = [MSBDCoreActiveApp() bundleIdentifier] ?: @"";
+    MSBDKeyboardDockWatch();   // (the Dock goes under a docked keyboard, and its keys count as the banner's: DMDesktopOwnKeyboard asks MSBDCC_DMBannerTyping)
+}
+- (void)giveKeys {
+    UIWindow *back = self.previousKey, *win = self.banner.window;
+    self.previousKey = nil;   // (given back once: closed later, the banner took them from the field one types in by then)
+    [self keys:NO];
+    if (self.replyBox) [self letGoLater];
+    if (win && !win.isKeyWindow) return;   // (somebody else has them already: a switcher's window)
+    if (back && !back.hidden && !back.isKeyWindow) [back makeKeyWindow];
+}
+// (words wait in the field and nobody types: while the banner is held every later one, of any app, waits behind it. So it is held for a while only --
+//  long enough to look something up in the app --, then it is iPadOS's again, which takes it away in its own time)
+- (void)letGoLater {
+    int mine = ++self.waits;
+    __weak DMBannerHelper *ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDBannerWordsWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        DMBannerHelper *h = ws;
+        if (!h.replyBox || h.waits != mine) return;
+        DMLog(@"[banner] nobody types in it any more: not held, the next banners come");
+        [h hold:NO];
+    });
+}
+- (void)keysBack:(NSString *)why {
+    if (!self.replyBox || (!self.keysLock && !self.field.isFirstResponder)) return;
+    if (!MSBDBannerCanSend(self.field.text)) { [self endReply:why]; return; }
+    DMLog([NSString stringWithFormat:@"[banner] the keys go back (%@), the words stay in the field", why]);
+    [self.field resignFirstResponder];
+    [self giveKeys];
+}
+- (void)textFieldDidBeginEditing:(UITextField *)f { if (f == self.field && self.replyBox) [self takeKeys]; }
+- (void)textFieldDidEndEditing:(UITextField *)f { if (f == self.field && self.replyBox) [self giveKeys]; }
+- (BOOL)takes:(UITouch *)t {   // (on the banner, its close button at the corner, or the on-screen keyboard)
+    UIWindow *w = self.banner.window;
+    UIScreen *mine = w.screen ?: [UIScreen mainScreen], *its = t.window.screen ?: [UIScreen mainScreen];
+    if (!w) return NO;
+    CGPoint p = t.window ? [t.window convertPoint:[t locationInView:nil] toCoordinateSpace:its.coordinateSpace] : [t locationInView:nil];
+    if (MSBDNativePointOnKeyboardOf(p, its)) return YES;   // (its keyboard can stand on the other display than the banner, 706)
+    if (mine != its) return NO;
+    CGRect r = [self.banner convertRect:CGRectInset(self.banner.bounds, -10, -10) toCoordinateSpace:mine.coordinateSpace];
+    return CGRectContainsPoint(r, p);
+}
+- (void)layoutReply {
+    CGRect b = self.banner.bounds; CGFloat h = kMSBDBannerReplyFieldH, w = b.size.width - 24.0;
+    CGFloat sw = MAX(54.0, MIN(120.0, ceil([self.sendButton.titleLabel sizeThatFits:CGSizeMake(200, h)].width) + 22.0));
+    self.replyBox.bounds = CGRectMake(0, 0, w, h);
+    self.replyBox.center = CGPointMake(b.size.width / 2.0, b.size.height - 12.0 - h / 2.0);
+    BOOL rtl = DMBannerRTL();
+    self.field.frame = CGRectMake(rtl ? sw + 8.0 : 0.0, 0, w - sw - 8.0, h);
+    self.sendButton.frame = CGRectMake(rtl ? 0.0 : w - sw, 0, sw, h);
+    [self.banner bringSubviewToFront:self.replyBox];
+}
+// The banner grows by the field's room, or shrinks again: iPadOS asks for every banner's frame anew (our _presentedFrameForViewController:... gives it).
+- (void)grow {
+    BNContentViewController *c = DMBannerContentController(self.banner);
+    UIViewController *mine = nil;
+    for (UIViewController *x in c.childViewControllers) if (x.viewIfLoaded && [self.banner isDescendantOfView:x.view]) { mine = x; break; }
+    if (!mine) { DMLog(@"[banner] its size cannot change here"); return; }
+    UIView *b = self.banner;
+    [self live:[self platter] depth:0];
+    MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionAllowUserInteraction, ^{
+        [c preferredContentSizeDidChangeForChildContentContainer:mine];
+        [c.view setNeedsLayout]; [c.view layoutIfNeeded]; [b layoutIfNeeded];
+        if (self.replyBox) { self.replyBox.transform = CGAffineTransformIdentity; [self layoutReply]; }
+        [self card];
+    }, ^(BOOL f) { [self card]; });
+}
+// The card's look again at its new size: iPadOS gives what fills the card its own, larger corner then, inside our edge (17.5.1).
+- (UIView *)platter { for (UIView *v in self.banner.subviews) if ([NSStringFromClass([v class]) isEqualToString:@"PLPlatterView"]) return v; return nil; }
+- (void)card {
+    UIView *p = [self platter];
+    if (!p || !DMBannersOn()) return;
+    SEL set = @selector(setCornerRadius:);
+    if ([p respondsToSelector:set]) ((void (*)(id, SEL, CGFloat))objc_msgSend)(p, set, MSBD_CARD_RADIUS + 0.01);   // (the same number again would change nothing in it)
+    MSBDMacCardApply(p, self.banner.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, NO);
+    [self fill:p of:p.bounds.size depth:0];
+}
+// iPadOS 17 puts a still picture of itself in place of what fills the card once the banner stands (17.5.1), corners and all, and a picture made for
+// the old size is stretched as the banner grows. So the fill is live again before its size changes.
+- (void)live:(UIView *)v depth:(int)depth {
+    SEL set = NSSelectorFromString(@"setContentReplacedWithSnapshot:");
+    for (UIView *s in v.subviews) {
+        if (DMBannerBool(s, @"isContentReplacedWithSnapshot") && MSBDFocusHas(s, set, @"v@:B")) ((void (*)(id, SEL, BOOL))objc_msgSend)(s, set, NO);
+        if (depth < 2) [self live:s depth:depth + 1];
+    }
+}
+- (void)corners { UIView *p = [self platter]; if (p && DMBannersOn()) [self fill:p of:p.bounds.size depth:0]; }
+- (void)cornersSoon {   // (what fills the card is made, or laid out, after our turn: once more as this layout is over)
+    if (self.cornersDue) return;
+    self.cornersDue = YES;
+    __weak DMBannerHelper *ws = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ ws.cornersDue = NO; [ws corners]; });
+}
+- (void)fill:(UIView *)v of:(CGSize)size depth:(int)depth {
+    for (UIView *s in v.subviews) {
+        if (fabs(s.bounds.size.width - size.width) > 1.0 || fabs(s.bounds.size.height - size.height) > 1.0) continue;
+        if (s.layer.cornerRadius > 0.5 && fabs(s.layer.cornerRadius - MSBD_CARD_RADIUS) > 0.1) { s.layer.cornerRadius = MSBD_CARD_RADIUS; s.layer.cornerCurve = kCACornerCurveContinuous; }
+        if (depth < 3) [self fill:s of:size depth:depth + 1];
+    }
+}
+- (void)typed {
+    BOOL can = MSBDBannerCanSend(self.field.text);
+    self.sendButton.enabled = can; self.sendButton.alpha = can ? 1.0 : 0.45;
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)f { [self send]; return NO; }
+- (void)send {
+    NSString *text = [self.field.text copy], *key = DMBannerTypedTextKey();
+    id action = self.replyAction; UIViewController *vc = [self shortLook];
+    if (!MSBDBannerCanSend(text) || !action || !vc || !key) return;
+    if (![self contentShown] || [self unlocked] == 0) { [self endReply:@"its text is hidden now"]; return; }   // (locked meanwhile: nothing is sent from under the lock)
+    NSString *now = [self says];
+    if (![now isEqualToString:self.said ?: @""]) {   // (the app has changed it meanwhile: the new words are looked at first, the next Send sends)
+        self.said = now;
+        DMLog(@"[banner] not sent: the notification says something else now");
+        self.field.layer.borderColor = [UIColor systemOrangeColor].CGColor; self.field.layer.borderWidth = 1.5;
+        if (!MSBReduceMotion()) { self.replyBox.transform = CGAffineTransformMakeTranslation(9, 0); MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionAllowUserInteraction, ^{ self.replyBox.transform = CGAffineTransformIdentity; }, nil); }
+        return;
+    }
+    DMLog(@"[banner] the reply is sent");
+    ((void (*)(id, SEL, id, id, BOOL))objc_msgSend)(vc, NSSelectorFromString(@"_askDelegateToExecuteAction:withParameters:animated:"), action, @{ key: text }, YES);
+    BOOL stays = DMBannerStays(action);
+    [self endReply:@"sent"];
+    if (!stays) [self leaveSoon];
+}
+- (void)endReply:(NSString *)why {
+    UIView *box = self.replyBox;
+    if (!box) return;
+    DMLog([NSString stringWithFormat:@"[banner] the reply field closes (%@)", why]);
+    if (gDMBannerTyping == self) gDMBannerTyping = nil;
+    self.field.delegate = nil; self.field.onEscape = nil;
+    [self.field resignFirstResponder];
+    self.field.text = nil;   // (what was typed goes with the field)
+    self.replyBox = nil; self.field = nil; self.sendButton = nil; self.replyAction = nil;
+    [self giveKeys]; self.previousKey = nil;
+    [self hold:NO];
+    if (!self.banner.window) { [box removeFromSuperview]; return; }
+    [UIView animateWithDuration:kMSBDFadeTime animations:^{ box.alpha = 0.0; if (!MSBReduceMotion()) box.transform = CGAffineTransformMakeTranslation(0, -14); } completion:^(BOOL f) { [box removeFromSuperview]; }];
+    [self grow];
+    [self showButtons];
+}
+- (void)endAll:(NSString *)why {
+    self.picking = NO;
+    [self endReply:why];
+    if (self.menu && self.menu == gOverlay) DMCloseOverlay();
+    if (self.menu) [self menuGone];
+    [self keys:NO]; [self hold:NO];
+}
+#if DEBUG
+- (void)radii:(UIView *)v depth:(int)depth into:(NSMutableString *)out {
+    [out appendFormat:@" %d:%@ %.0fx%.0f r%.2f", depth, NSStringFromClass([v class]), v.bounds.size.width, v.bounds.size.height, v.layer.cornerRadius];
+    if (depth < 3) for (UIView *s in v.subviews) [self radii:s depth:depth + 1 into:out];
+}
+#endif
+#if DEBUG
+- (void)debugCorners {   // (the layers that fill the card: their size, corner, mask and any corner picture)
+    NSMutableString *out = [NSMutableString string]; UIView *p = [self platter];
+    NSMutableArray *todo = [NSMutableArray array]; if (p) [todo addObject:@[p.layer, @0]];
+    while (todo.count) {
+        CALayer *l = todo.firstObject[0]; int d = [todo.firstObject[1] intValue]; [todo removeObjectAtIndex:0];
+        if (fabs(l.bounds.size.width - p.bounds.size.width) > 70.0) continue;
+        id cc = nil, ce = nil; @try { cc = [l valueForKey:@"cornerContents"]; ce = [l valueForKey:@"cornerContentsCenter"]; } @catch (id e) {}
+        [out appendFormat:@"\n %d:%@ %.0fx%.0f shown %.0fx%.0f r%.2f shown %.2f %@ clips %d mask %@ contents %d corner %@ %@ anim %@", d, NSStringFromClass([l class]), l.bounds.size.width, l.bounds.size.height, l.presentationLayer.bounds.size.width, l.presentationLayer.bounds.size.height,
+         l.cornerRadius, l.presentationLayer.cornerRadius, l.cornerCurve, l.masksToBounds, l.mask ? NSStringFromClass([l.mask class]) : @"-", l.contents != nil, cc ? @"picture" : @"-", ce ?: @"", [l.animationKeys componentsJoinedByString:@","] ?: @"-"];
+        if (d < 4) for (CALayer *c in l.sublayers) [todo addObject:@[c, @(d + 1)]];
+    }
+    DMLog([@"[banner] corners:" stringByAppendingString:out]);
+}
+#endif
+- (void)debugState {   // (counts and frames only: never a name or a text)
+#if DEBUG
+    NSMutableString *r = [NSMutableString string]; UIView *p = [self platter]; if (p) [self radii:p depth:0 into:r];
+    DMLog([NSString stringWithFormat:@"[banner] card:%@", r]);
+#endif
+    DMLog([NSString stringWithFormat:@"[banner] state: button %d (%lu actions, text shown %d), menu %d, reply %d (%lu letters, first %d, window key %d), held %d, keys %d, banner %@, delegate %@", self.kind, (unsigned long)[self actions].count, [self contentShown],
+           self.menu != nil, self.replyBox != nil, (unsigned long)self.field.text.length, self.field.isFirstResponder, self.banner.window.isKeyWindow, self.holdTarget != nil, self.keysLock != nil,
+           NSStringFromCGRect([self.banner convertRect:self.banner.bounds toView:nil]), NSStringFromClass([DMCall([self shortLook], @"delegate") class])]);
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
-    if (![g isKindOfClass:[UIPanGestureRecognizer class]] || !DMBannersOn()) return NO;
+    if (![g isKindOfClass:[UIPanGestureRecognizer class]] || !DMBannersOn() || self.menu || self.field.isFirstResponder) return NO;   // (a banner one types in stays where it is)
     CGPoint v = [(UIPanGestureRecognizer *)g velocityInView:self.banner];
     return (DMBannerRTL() ? v.x < 0 : v.x > 0) && fabs(v.x) > fabs(v.y) * 1.2;   // rightward swipes only (leftward, right-to-left); vertical drags stay the system's
 }
@@ -8077,6 +8693,65 @@ static BOOL DMOnlyNotificationBanners(UIViewController *banners, id asked) {   /
 }
 @end
 static const void *kDMBannerHelperKey = &kDMBannerHelperKey;
+static DMBannerHelper *DMBannerHelperIn(UIView *v, int depth) {   // (v: a banner's own view or one around it)
+    DMBannerHelper *h = v ? objc_getAssociatedObject(v, kDMBannerHelperKey) : nil;
+    if (!h && v && depth < 6) for (UIView *s in v.subviews) if ((h = DMBannerHelperIn(s, depth + 1))) break;
+    return h;
+}
+// Does this banner keep a touch from iPadOS now? (MSBDBannerKeepsTouch)
+static BOOL DMBannerKeeps(id shortLook) {
+    DMBannerHelper *h = DMBannersOn() ? DMBannerHelperIn(((UIViewController *)shortLook).viewIfLoaded, 0) : nil;
+    return h && MSBDBannerKeepsTouch(h.menu != nil || h.picking, h.replyBox != nil, [h sinceSecondary]);
+}
+static DMBannerHelper *DMBannerHelperAt(UIView *v, UITouch *t, int depth) {   // (the banner under that touch: two can be there while one leaves)
+    DMBannerHelper *h = v ? objc_getAssociatedObject(v, kDMBannerHelperKey) : nil;
+    if (h) return [h.banner pointInside:[t locationInView:h.banner] withEvent:nil] ? h : nil;
+    if (v && depth < 12) for (UIView *s in v.subviews.reverseObjectEnumerator) if ((h = DMBannerHelperAt(s, t, depth + 1))) return h;
+    return nil;
+}
+// A press that begins on a banner with the secondary button, or with the first one and Control held: its app's rows, as the button goes down (as on a
+// Mac). A finger has no button. Asked for every touch event of SpringBoard's, before iPadOS sees it; a finger's ends at the first line.
+__attribute__((noinline)) static void DMBannerPress(UIEvent *e) {
+    UIEventButtonMask b = e.buttonMask;
+    if (!b || !((b & UIEventButtonMaskSecondary) || (e.modifierFlags & UIKeyModifierControl)) || !DMBannersOn()) return;
+    for (UITouch *t in e.allTouches) {
+        if (t.phase != UITouchPhaseBegan || ![NSStringFromClass([t.window class]) isEqualToString:@"SBBannerWindow"]) continue;
+        DMBannerHelper *h = DMBannerHelperAt(t.window, t, 0);
+        if (!h || h.menu || h.replyBox) return;
+        if (!(b & UIEventButtonMaskSecondary)) for (UIButton *b2 in @[h.closeButton, h.optionsButton]) if (b2.alpha > 0.1 && !b2.hidden && b2.userInteractionEnabled && [b2 pointInside:[t locationInView:b2] withEvent:nil]) return;   // (Control and the main button on one of its own buttons: that button; the secondary one never presses them)
+        [h secondaryAt:[t locationInView:h.banner]];
+        return;
+    }
+}
+// A touch that begins while a reply is typed (SpringBoard's gesture window sees those in apps too, first): elsewhere, and the keys go back.
+__attribute__((noinline)) static void DMBannerTouchElsewhere(UIEvent *e) {
+    DMBannerHelper *h = gDMBannerTyping;
+    if (!h) return;
+    for (UITouch *t in e.allTouches) if (t.phase == UITouchPhaseBegan && t.type != UITouchTypeIndirect) {   // (indirect: two fingers scroll on a trackpad)
+        if (![h takes:t]) [h keysBack:@"a touch elsewhere"];
+        return;
+    }
+}
+static void DMBannerTick(void) {   // (what ends a menu or a reply, or takes the keys, without a touch: the lock, another style, Command-Tab, Spotlight)
+    gDMBannerTicking = NO;
+    DMBannerHelper *h = gDMBannerTyping;
+    if (!h && !gDMBannerMenuOf) return;
+    NSString *why = DMLockUp(DMSBManager("SBLockScreenManager")) || MSBDCoreCoverSheetShown() ? @"locked" : !DMBannersOn() ? @"another banner style" : nil;
+    if (why) { [gDMBannerMenuOf endAll:why]; [gDMBannerTyping endAll:why]; return; }
+    if (h.keysLock) {
+        if (![[MSBDCoreActiveApp() bundleIdentifier] ?: @"" isEqualToString:h.front ?: @""]) [h keysBack:@"another app came to the front"];
+        else if (MSBDCoreSpotlightShown()) [h keysBack:@"Spotlight is up"];
+        else if (MSBDMSW_DMMSWIsOpen() || MSBDCoreSwitcherVisible()) [h keysBack:@"a switcher is up"];
+    }
+    DMBannerTickStart();
+}
+// Does no drag put this banner away now? A menu of a banner lies over all of them. A reply holds its own banner alone, and only while one types in it: with
+// words that wait it goes by a flick up like any other, and a call, Siri or AirPods beside it keep every drag of their own.
+static BOOL DMBannerBusy(UIGestureRecognizer *g) {
+    UIView *menu = gDMBannerMenuOf.banner, *typing = gDMBannerTyping.field.isFirstResponder ? gDMBannerTyping.banner : nil;
+    if (menu.window && menu.window == g.view.window) return YES;
+    return typing.window && typing.window == g.view.window && CGRectContainsPoint(typing.bounds, [g locationInView:typing]);
+}
 static void DMBannerDebug(NSString *what) {
     DMBannerHelper *h = nil;
     for (UIWindow *w in DMAllWindows()) {
@@ -8084,10 +8759,32 @@ static void DMBannerDebug(NSString *what) {
         NSMutableArray *st = [NSMutableArray arrayWithObject:w];
         while (st.count && !h) { UIView *v = st.lastObject; [st removeLastObject]; h = objc_getAssociatedObject(v, kDMBannerHelperKey); [st addObjectsFromArray:v.subviews]; }
     }
-    DMLog([NSString stringWithFormat:@"[banner] debug %@: %@", what, h ? @"banner found" : @"no banner on screen"]);
+    // (only a banner a test posted itself, by its app or its own id: a debug word never opens, runs or answers a person's own notification)
+    NSString *app = DMCall([h request], @"sectionIdentifier"), *ident = DMCall([h request], @"notificationIdentifier");
+    BOOL test = ([app isKindOfClass:[NSString class]] && [app hasPrefix:@"local.msbd."]) || ([ident isKindOfClass:[NSString class]] && [ident containsString:@"msbtnote-"]);
+    NSRange cut = [what rangeOfString:@"_"];   // (type_<text>: what is typed stays out of the log)
+    DMLog([NSString stringWithFormat:@"[banner] debug %@: %@", cut.length ? [what substringToIndex:cut.location] : what, !h ? @"no banner on screen" : test ? @"a test's banner found" : @"a banner that is no test's: nothing done"]);
+    if (!test) return;
     if ([what isEqualToString:@"close"]) [h close];
-    else if ([what isEqualToString:@"options"]) [h options];
-    else if ([what isEqualToString:@"hover"]) { [h layout]; h.closeButton.alpha = 1; h.optionsButton.alpha = 1; }
+    else if ([what isEqualToString:@"options"]) { if (!h.hovered) [h refreshButton]; [h options]; }
+    else if ([what isEqualToString:@"hover"]) { [h refreshButton]; h.hovered = YES; [h layout]; [h showButtons]; }
+    else if ([what isEqualToString:@"rows"]) [h appRowsAt:CGPointMake(CGRectGetMidX(h.banner.bounds), CGRectGetMidY(h.banner.bounds))];
+    else if ([what isEqualToString:@"state"]) [h debugState];
+#if DEBUG
+    else if ([what isEqualToString:@"corners"]) [h debugCorners];
+    else if ([what isEqualToString:@"card"]) [h card];
+    else if ([what isEqualToString:@"hold"]) [h hold:YES];       // (no other banner takes its place, so a test's click cannot land on one)
+    else if ([what isEqualToString:@"letgo"]) [h hold:NO];
+    else if ([what isEqualToString:@"send"]) [h.sendButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    else if ([what isEqualToString:@"esc"]) { if (h.field) [h.field dm_escape]; else if (h.menu) DMCloseOverlay(); }
+    else if ([what hasPrefix:@"type_"]) [h.field insertText:[what substringFromIndex:5]];
+    else if ([what hasPrefix:@"row"]) {                          // (row0 ...: that row of its open menu, as a tap)
+        NSMutableArray *rows = [NSMutableArray array], *todo = [NSMutableArray arrayWithObject:h.menu ?: [UIView new]];
+        while (todo.count) { UIView *v = todo.firstObject; [todo removeObjectAtIndex:0]; if ([v isKindOfClass:[DMRow class]]) [rows addObject:v]; else [todo addObjectsFromArray:v.subviews]; }
+        NSUInteger n = (NSUInteger)[[what substringFromIndex:3] integerValue];
+        if (n < rows.count) [(DMRow *)rows[n] sendActionsForControlEvents:UIControlEventTouchUpInside]; else DMLog([NSString stringWithFormat:@"[banner] no such row (%lu rows)", (unsigned long)rows.count]);
+    }
+#endif
 }
 
 %group MacBanners
@@ -8108,6 +8805,7 @@ static void DMBannerDebug(NSString *what) {
     static CFTimeInterval lastLog; if (CACurrentMediaTime() - lastLog > 1.0) { lastLog = CACurrentMediaTime(); DMLog([NSString stringWithFormat:@"[banner] frame %@ (system %@, measured %@)", NSStringFromCGRect(f), NSStringFromCGRect(r), NSStringFromCGSize(fit)]); }
 #endif
     if (fit.height > f.size.height && fit.height < 400) f.size.height = ceil(fit.height);
+    f.size.height += DMBannerReplyRoom(vc);   // (a reply is typed in it: room for the field, under its text)
     return f;
 }
 - (CGRect)_dismissedFrameForViewController:(id)vc withContainerBounds:(CGRect)cb {
@@ -8132,6 +8830,7 @@ static void DMBannerDebug(NSString *what) {
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {   // a rightward swipe is ours (DMBannerHelper), not the system's drag
     if (DMBannersOn() && [g isKindOfClass:[UIPanGestureRecognizer class]]) {
+        if (DMBannerBusy(g)) return NO;
         CGPoint v = [(UIPanGestureRecognizer *)g velocityInView:g.view];
         // (only on a notification banner: other banners -- an incoming call, Siri, AirPods -- keep every drag of their own)
         BOOL onNotification = NO;
@@ -8155,6 +8854,27 @@ static void DMBannerDebug(NSString *what) {
     id dg = [(id)self respondsToSelector:@selector(delegate)] ? ((id (*)(id, SEL))objc_msgSend)((id)self, @selector(delegate)) : nil;   // a banner's is SpringBoard's banner destination
     return [NSStringFromClass([dg class]) containsString:@"BannerDestination"] ? 4 : n;
 }
+// (a banner whose menu is open or that is being typed in, and the click that opens its rows: the app does not open, nor iPadOS's larger view)
+- (void)_handleTapOnView:(id)recognizer {
+    if (DMBannerKeeps(self)) return;
+    %orig;
+}
+- (BOOL)expandedPlatterInteractionManager:(id)manager shouldBeginInteractionWithTouchAtLocation:(CGPoint)at {
+    if (DMBannerKeeps(self)) return NO;
+    return %orig;
+}
+- (BOOL)clickPresentationInteractionManager:(id)manager shouldBeginInteractionWithTouchAtLocation:(CGPoint)at {
+    if (DMBannerKeeps(self)) return NO;
+    return %orig;
+}
+%end
+// The banners' window takes the keys only while a reply is typed in one of ours.
+%hook SBBannerWindow
+- (BOOL)_canBecomeKeyWindow {
+    UIWindow *typing = gDMBannerTyping.banner.window;
+    if (typing && typing == (UIWindow *)self) return YES;
+    return %orig;
+}
 %end
 // A banner tapped while apps open as windows: the app opens in a window, which (unlike a full-screen launch) does not make SpringBoard put its
 // overlays away, so the banner used to stay up until its timer. It is put away like after a full-screen launch.
@@ -8165,6 +8885,15 @@ static void DMBannerDebug(NSString *what) {
     if (!DMBannersOn() || ![NSStringFromClass([dg class]) containsString:@"BannerDestination"]) return;
     __weak UIView *v = ((UIViewController *)self).viewIfLoaded;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (v.window) DMBannerDismissWithReason(v, YES, @"dismissOverlays"); });
+}
+%end
+%hook SpringBoard
+- (void)sendEvent:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches) {
+        DMBannerTouchElsewhere(event);
+        DMBannerPress(event);
+    }
+    %orig;
 }
 %end
 %hook NCNotificationShortLookView
@@ -8184,6 +8913,7 @@ static void DMBannerDebug(NSString *what) {
     // (the look is common/MacCardLook.h's, shared with Mac Lock Screen's Mac-Style Cards, 1.8.9: the same card on the Lock Screen)
     for (UIView *sub in v.subviews) if ([NSStringFromClass([sub class]) isEqualToString:@"PLPlatterView"])
         MSBDMacCardApply(sub, v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, NO);
+    [h corners]; [h cornersSoon];   // (16.7.7 gives what fills a card its own, larger corner: a second line inside our edge)
 }
 %end
 %end
@@ -8385,6 +9115,7 @@ MSBD_INTERNAL void MSBDCC_DMTodayKeepOffsetInit(void) { DMTodayKeepOffsetInit();
 MSBD_INTERNAL void MSBDCC_DMToggleTodayViewFrom(UIButton *clockBtn) { DMToggleTodayViewFrom(clockBtn); }
 MSBD_INTERNAL void MSBDCC_DMTryHookBigSurCenter(int attempt) { DMTryHookBigSurCenter(attempt); }
 MSBD_INTERNAL void MSBDCC_DMWatchTodayView(void) { DMWatchTodayView(); }
+MSBD_INTERNAL BOOL MSBDCC_DMBannerTyping(void) { return gDMBannerTyping.keysLock != nil; }   // (a reply is typed in a banner now: its keyboard is ours)
 MSBD_INTERNAL BOOL *MSBDCC_gCCPSizeStored_ref(void) { return &gCCPSizeStored; }
 MSBD_INTERNAL double *MSBDCC_gCCPSizeValue_ref(void) { return &gCCPSizeValue; }
 MSBD_INTERNAL BOOL *MSBDCC_gClockOpensToday_ref(void) { return &gClockOpensToday; }

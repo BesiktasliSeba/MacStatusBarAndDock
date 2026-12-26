@@ -121,6 +121,7 @@ static void MSBExt15TVMenuChoose(void) { gMenuClickAt = T; }
 static BOOL gLocked, gLinkTaken;
 static id DMSBManager(const char *name) { return nil; }
 static BOOL DMLockUp(id manager) { return gLocked; }
+static BOOL MSBDGuidedAccessActive(void) { return NO; }   // (no session here)
 static BOOL MSBDWebAppLinkTakes(id request, id options, id origin) { return gLinkTaken; }
 static void MSBDWebAppOpenResultRefuse(id block) { if (block) { gRefusals++; ((void (^)(void))block)(); } }
 #define dispatch_async(q, b) After(0, b)

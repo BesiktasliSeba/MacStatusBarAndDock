@@ -114,6 +114,7 @@ mtf "9. our iPad window counted on the TV's bar"                 sbx  's/MSBDWin
 mtf "10. a greyed row taken as one that acts"                    sbx  's/&& \(\(DMRow \*\)it\)\.enabled \? kMSBDWinMenuRowActs/? kMSBDWinMenuRowActs/'
 mtf "11. only the rows that act with a window in front too"      sbx  's/MSBDWinMenuOnlyActing\(namesApp, !onTV/MSBDWinMenuOnlyActing(namesApp && 0, !onTV/'
 mtf "12. the rows chosen but the menu shown whole"               sbx  's/\[items removeObjectsAtIndexes:out\];/(void)out;/'
-mtf "13. layouts offered over an app that fills the TV"          sbx  's/if \(enabled && DMBarFrontTVFills\(DMExternalScreenOf\(btn\)\)\) enabled = NO;/(void)0;/'
+mtf "14. the rows of the iPad's windows on such a display (680)"  sbx  's/BOOL aboutActive = !otherBar && [^;]*;/BOOL aboutActive = !otherBar;/'
+mtf "13. layouts offered over an app that fills the TV"          sbx  's/if \(enabled && DMBarFrontTVForeign\(DMExternalScreenOf\(btn\)\)\) enabled = NO;/(void)0;/'
 
 exit $rc

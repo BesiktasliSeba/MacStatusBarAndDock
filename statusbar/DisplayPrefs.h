@@ -516,6 +516,8 @@ static void DMDispInit(void) {
                                 MSBDDispStoreDropConnected() ? @"; the connected list let go" : @""]);   // (nothing keeps it while off: Settings shows every display not connected)
     [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenDidConnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { if (gDMDispLayerOn) DMDispScheduleUpdate(@"a display connected"); }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { if (gDMDispLayerOn) DMDispScheduleUpdate(@"a display disconnected"); }];
+    // (its size, its scale or its turn changed while it stays connected: the registry kept what it read at the connect, and the Displays pages with it, 691)
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenModeDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { if (gDMDispLayerOn && n.object != [UIScreen mainScreen]) DMDispScheduleUpdate(@"a display's mode changed"); }];
     // (a display's own window scene comes and goes after its screen -- Stage Manager on or off: its desktop or a mirror, the registry's "desktop")
     for (NSString *name in @[UISceneWillConnectNotification, UISceneDidDisconnectNotification])
         [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {

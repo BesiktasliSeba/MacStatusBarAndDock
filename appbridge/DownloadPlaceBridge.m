@@ -88,13 +88,21 @@ static void MABDPMoveOwn(NSString *ident) {   // (main thread; one file after an
         dispatch_async(dispatch_get_main_queue(), ^{ if (task != UIBackgroundTaskInvalid) { [app endBackgroundTask:task]; task = UIBackgroundTaskInvalid; } });
     } });
 }
+static BOOL gMABDPLooked;   // (Safari: its own list of downloads was read after its start)
+static BOOL MABDPOn(void) {   // (what the row says now, also before the app has read it at its start)
+    static int token = NOTIFY_TOKEN_INVALID; uint64_t v = 0;
+    if (token == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDSaveToMode, &token) != NOTIFY_STATUS_OK) { token = NOTIFY_TOKEN_INVALID; return NO; }
+    return notify_get_state(token, &v) == NOTIFY_STATUS_OK && MSBDSaveToModeFromState(v) != MSBDSaveToDownloads;
+}
 static void MABDPGranted(void) {   // (SpringBoard put a folder's extension into one of the records)
+    if (gMABDPKind == MSBDSaveToSafari && !gMABDPLooked) return;   // (told again after that: its access to a file in iCloud Drive hangs on its list's own URL)
     for (NSString *p in MSBDSaveToRecordPaths(MABDPHome())) {
         NSDictionary *r = MSBDSaveToRecordRead(p);
-        if (r[@"grant"] && r[@"file"] && !r[@"done"] && !r[@"why"]) MABDPMoveOwn(r[@"id"]);
+        if (!r[@"grant"] || !r[@"file"] || r[@"done"] || r[@"why"]) continue;
+        if (MABDPOn()) MABDPMoveOwn(r[@"id"]); else notify_post(kMSBDSaveToReady);   // (switched to Downloads meanwhile: it stays, SpringBoard drops the record)
     }
 }
-static void MABDPTell(NSDictionary *r) { if (r[@"mark"] && !r[@"tried"] && !r[@"done"] && !r[@"why"]) MABDPMoveOwn(r[@"id"]); else notify_post(kMSBDSaveToReady); }
+static void MABDPTell(NSDictionary *r) { if (MABDPOn() && r[@"mark"] && !r[@"tried"] && !r[@"done"] && !r[@"why"]) MABDPMoveOwn(r[@"id"]); else notify_post(kMSBDSaveToReady); }
 static void MABDPReady(NSString *ident, NSString *file) {
     if (!MSBDSaveToRecordComplete(MABDPHome(), ident, file)) return;
     MABDPNote(@"complete");
@@ -226,16 +234,17 @@ static void MABDPSafariInstall(void) {
     if (done || !c) return;
     done = YES;
     SEL s = NSSelectorFromString(@"_continueAfterDownloadConfirmation:destinationCompletionHandler:");
-    if (!MABDPShape(c, s, "v28@0:8B16@?20")) { MABDPNote(@"Safari: another shape, nothing hooked"); return; }
+    if (!MABDPShape(c, s, "v28@0:8B16@?20")) { MABDPNote(@"Safari: another shape, nothing hooked"); gMABDPLooked = YES; MABDPSweep(); return; }
     MABDPNote(@"Safari: hooked");
     gMABDPGoOn = (void (*)(id, SEL, BOOL, id))method_setImplementation(class_getInstanceMethod(c, s), (IMP)MABDPSafariGoOn);
     for (NSString *n in @[@"_SFDownloadDidStopNotification", @"_SFDownloadDidChangeCompletedURLNotification"])
         [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) { MABDPSafariLook(note.object); }];
     // Safari was closed between the end of a download and our note of it: its own list still has the download.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (!MSBDSaveToRecordPaths(MABDPHome()).count) return;
-        id list = MABDPObject(MABDPSafariManager(), @"downloads");
+        id list = MSBDSaveToRecordPaths(MABDPHome()).count ? MABDPObject(MABDPSafariManager(), @"downloads") : nil;
         if ([list isKindOfClass:[NSArray class]]) for (id dl in list) MABDPSafariLook(dl);
+        gMABDPLooked = YES;
+        MABDPSweep();   // (only now, 700: before its list was read the move had no access to iCloud Drive, and the file stayed in Downloads, said as a failure)
     });
 }
 
@@ -259,9 +268,10 @@ static void MABDPGeckoBaseline(void) {
 }
 static void MABDPGeckoNew(NSString *ident, NSDictionary *entry) {
     MABDPNote([NSString stringWithFormat:@"engine: a new download, %@", gMABDPChoice ? @"asked" : @"not asked"]);
-    if (gMABDPMode == MSBDSaveToDesktop) { MSBDSaveToRecordWrite(MABDPHome(), MSBDSaveToRecord(ident, kMSBDSaveToInDesktop, nil, nil, MABDPNow())); return; }
-    if (gMABDPMode != MSBDSaveToAsk || !gMABDPChoice) return;
-    if (!gMABDPStarting && (MABDPNow() - [gMABDPChoice[@"at"] doubleValue] > 10 || !MSBDSaveToSameName(gMABDPChoice[@"name"], entry[@"name"]))) return;
+    // (an answer of the sheet for this download goes first, whatever the setting says by now: changed while the sheet was open, it threw the folder away, 694)
+    BOOL answered = gMABDPChoice && (gMABDPStarting || (MABDPNow() - [gMABDPChoice[@"at"] doubleValue] <= 10 && MSBDSaveToSameName(gMABDPChoice[@"name"], entry[@"name"])));
+    if (!answered && gMABDPMode == MSBDSaveToDesktop) { MSBDSaveToRecordWrite(MABDPHome(), MSBDSaveToRecord(ident, kMSBDSaveToInDesktop, nil, nil, MABDPNow())); return; }
+    if (!answered) return;
     NSDictionary *c = gMABDPChoice[@"c"];
     NSString *asked = gMABDPChoice[@"name"];
     gMABDPChoice = nil;
@@ -269,7 +279,7 @@ static void MABDPGeckoNew(NSString *ident, NSDictionary *entry) {
 }
 static void MABDPGeckoLook(void) {
     BOOL records = MSBDSaveToRecordPaths(MABDPHome()).count > 0;
-    if (gMABDPMode == MSBDSaveToDownloads && !records) return;
+    if (gMABDPMode == MSBDSaveToDownloads && !records && !gMABDPChoice) return;   // (a folder picked in a sheet that was open when the setting went to Downloads is noted, 682: it is the row's word at the end of the download that counts, and SpringBoard says so when the file stays)
     NSDictionary<NSString *, NSDictionary *> *list = MABDPGeckoList(NO);
     for (NSString *ident in list) {
         NSDictionary *e = list[ident];
@@ -298,7 +308,7 @@ static void MABDPGeckoAsk(UIViewController *from, NSString *name, MABDPAnswer ye
         MABDPNote(c ? @"asked: Save" : gone ? @"asked: no answer" : @"asked: Cancel");
         if (gone) return;   // (the engine took its question back -- the page went elsewhere -- and has answered it itself)
         if (!c) { no(); return; }
-        MABDPGeckoLook();
+        if (gMABDPMode == MSBDSaveToDownloads) MABDPGeckoBaseline(); else MABDPGeckoLook();   // (what the engine's list has by now is not this one)
         gMABDPChoice = @{ @"c": c, @"name": name, @"at": @(MABDPNow()) };
         gMABDPStarting = YES;
         yes();
@@ -356,7 +366,7 @@ static void MABDPModeRead(int token) {
 static void MABDPStart(void) {
     static int token = NOTIFY_TOKEN_INVALID, grant = NOTIFY_TOKEN_INVALID;
     if (gMABDPKind == MSBDSaveToSafari) notify_register_dispatch(kMSBDSaveToGrant, &grant, dispatch_get_main_queue(), ^(int t) { MABDPGranted(); });
-    MABDPSweep();
+    if (gMABDPKind != MSBDSaveToSafari) MABDPSweep();   // (Safari: once its list was read, MABDPSafariInstall)
     if (gMABDPKind == MSBDSaveToGecko) {
         MABDPGeckoBaseline();
         [[NSNotificationCenter defaultCenter] addObserverForName:kMSBDSaveToGeckoNote object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { MABDPGeckoLook(); }];

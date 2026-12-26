@@ -237,7 +237,7 @@ typedef struct { double rightLead, titlesEnd, leftEnd, half, dateW, room, timeLe
                  int stripOurs;                                                                // (Scroll Menus That Don't Fit: ours are titles of the strip)
                  double titleBtnEnd, rightBtnLead; const char *rightBtn;                      // (C9: the titles' touch areas' end, the right end's first touch area and whose)
                  int apItem, apBtn, apCovers, battBtn, battCovers, apOverBatt; double apA, apB, itemA, itemB;   // (C10: the two buttons over their items)
-                 double visEnd, innerMin, innerMax; int inner, leftOut, pill; double need; char nextName[40]; } TResult;   // (C2, 1.8.9.5: the room used, the gaps inside)
+                 double visEnd, innerMin, innerMax; int inner, leftOut, pill; double need, nameCut; char nextName[40]; } TResult;   // (C2, 1.8.9.5: the room used, the gaps inside)
 static TScene gS;
 // The app's titles the bar lays out (309, KT 17 Dec: a View menu whatever is in front): with an app in front, one of ours where it has no View of
 // its own (Settings), as MSBDBarLayout.x adds it (AppMenuRules.h MSBDAppMenuTitlesWithView); the Home Screen keeps the desktop's own View.
@@ -473,6 +473,8 @@ static TResult TMeasure(UIView *fg) {
             if (fileOut) nextW += gap + MAX(DMAMTitleWidth(@"Edit", f), kTitleMinShown);   // (File only with room for Edit after it: StatusBar.x)
         }
         r.need = gap + nextW + slack;
+        UILabel *name = objc_getAssociatedObject(fg, kAppLabelKey);
+        r.nameCut = TShown(name) ? MAX(0.0, name.intrinsicContentSize.width - name.bounds.size.width) : 0.0;
     }
     // the right end: every item of it that shows (ours and iPadOS's), the Live Activities' pills apart
     NSMutableArray<UIView *> *right = [NSMutableArray array];
@@ -576,6 +578,9 @@ static void TC2(TResult r, double k, NSString *tag) {
     if (r.titles && r.leftOut) { gC2LeftOut++; if (unused > gC2MaxUnused) { gC2MaxUnused = unused; gC2MaxAt = tag; } }
     if (r.inner) gC2Inner++;
     TCheck(!r.titles || !r.leftOut || unused <= r.need + 1.0, [NSString stringWithFormat:@"C2 room left unused with %s left out: %@ (titles to %.1f, right end from %.1f: %.1f pt unused, the next needs %.1f) [%s]", r.nextName, tag, r.visEnd, r.rightLead, unused, r.need, r.names]);
+    // C11 (1.9.5.3, 702 and its own fault): the app's name is cut only to give a menu its place: with all of them there whole it never stands cut beside
+    // room it would have fitted into. (With iPadOS's dots in the bar it is cut to stay before them.)
+    TCheck(r.nameCut <= 0.5 || r.leftOut || gDotsViews.count || unused + 0.5 < r.nameCut, [NSString stringWithFormat:@"C11 the app's name is cut by %.1f pt with %.1f pt free and every menu there: %@ [%s]", r.nameCut, unused, tag, r.names]);
     TCheck(r.inner == 0 || (r.innerMax <= gap + 1.5 && r.innerMin >= gap - 1.0), [NSString stringWithFormat:@"C2 a gap inside the menus is not one title gap: %@ (%.2f..%.2f, a title gap %.1f) [%s]", tag, r.innerMin, r.innerMax, gap, r.names]);
 }
 

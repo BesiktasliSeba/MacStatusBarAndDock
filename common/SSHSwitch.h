@@ -112,6 +112,9 @@ static inline const char *MSBDSSHReason(int result, int want) {
 }
 static inline const char *MSBDSSHNoAnswerReason(void) { return "The SSH helper did not answer."; }
 static inline const char *MSBDSSHNoHelperReason(void) { return "The SSH helper is not running."; }
+static inline const char *MSBDSSHLockedReason(void) { return "This iPad is locked."; }
+// May a switch outside Settings act, and show the address? Only on an unlocked iPad. locked: 1, 0, or -1 when it cannot be told, which counts as locked.
+static inline int MSBDSSHMayUse(int locked) { return locked == 0; }
 
 // The iPad's address, as a Mac's Sharing pane gives it for Remote Login: the Wi-Fi's (en0) IPv4 address, else another network interface's
 // (an Ethernet adapter, en1...); loopback, tunnels (utun, ipsec) and cellular (pdp_ip) are no way in. "" when it has none.

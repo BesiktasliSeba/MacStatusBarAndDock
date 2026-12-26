@@ -371,7 +371,7 @@ MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
     //  17.5.1, 0 of 8 taps 0.3 and 0.45 s after the choice came back, 1.9.4 and 1.9.5)
     int asked = DMAppPid(bundleID);
     if (DMWaitForContextMenu(name, ^{ DMQuitGoesOn(bundleID, asked); })) { DMQuitPutOff(bundleID); return; }
-    if (DMBarFrontTVLeaveFirst(bundleID, ^(int how) { DMQuitOffTV(bundleID, how); })) { DMQuitNoteLeaving(bundleID); return; }   // (Zetsu, an app that fills an extended display: off it first, 1.9.5.2; an open meanwhile waits for the quit's end)
+    if (DMBarFrontTVLeaveFirst(bundleID, ^(int how) { DMQuitOffTV(bundleID, how); })) { DMQuitNoteLeaving(bundleID); return; }   // (any engine but Stage Manager, an app that fills an extended display: off it first, 1.9.5.2; an open meanwhile waits for the quit's end)
     // (Stage Manager as the engine: a strip a swipe brought out goes first, and the force quit runs once Stage Manager no longer presents it. Its
     //  windows leave their stages, hidden ones too (DMSMTakeOutOfHiddenStages: the very stages the strip shows as cards), and the app's stage is
     //  deleted: review 1.8.4.4 L2. A key's Force Quit (Spotlight's row, Return) has no touch that put the strip away)
@@ -468,7 +468,9 @@ MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
 }
 MSBD_WINDOW_CORE_SHARED void DMForceQuit(SBApplication *app) { DMForceQuitBundle([app bundleIdentifier]); }
 #if MSBD_EXT15
-void MSBExt15ForceQuitBundle(NSString *bundle) { DMForceQuitBundle(bundle); }   // (Ext15Desktop.m: red on a TV window)
+void MSBExt15ForceQuitBundle(NSString *bundle) { DMForceQuitBundle(bundle); }   // (Ext15Desktop.m: Quit in its Dock's menu)
+MSBD_INTERNAL int MSBExt15QuitLeaving(NSString *bundle) { DMQuitNoteLeaving(bundle); return DMAppPid(bundle); }   // (... red on a TV window, XTVClose)
+MSBD_INTERNAL void MSBExt15QuitGoesOn(NSString *bundle, int asked) { DMQuitGoesOn(bundle, asked); }
 #endif
 
 static NSString *DMQuitAppExecPath(SBApplication *app) {
@@ -990,6 +992,14 @@ static void DMSharedAppDidExit(SBApplication *app, id context) {
     if ([NSThread isMainThread]) run();
     else dispatch_async(dispatch_get_main_queue(), run);
 }
+// An app that ended by itself (a crash, memory) within the 4 s after it was opened in a window: the next open is a new one, in a window again. Until the
+// 4 s were over it was taken for that launch asked for twice, and opened full screen (679). A mark made in the last moment stays: this is the end of
+// the process before that launch, and its new one is still to come; so does the 8 s one of a cold start behind the cover, which ends by itself.
+static void DMWindowLaunchEnded(NSString *bundleID) {
+    NSNumber *until = bundleID.length ? gWindowLaunchUntil[bundleID] : nil;
+    if (!until || DMAppPid(bundleID) != 0 || until.doubleValue - CACurrentMediaTime() > 3.7) return;
+    [gWindowLaunchUntil removeObjectForKey:bundleID];
+}
 %group SwitcherExitKind
 %hook SBApplication
 - (void)_didExitWithContext:(id)context {
@@ -997,6 +1007,8 @@ static void DMSharedAppDidExit(SBApplication *app, id context) {
     DMSharedAppDidExit((SBApplication *)self, context);
     %orig;
     MSBDIdleWakeAll();
+    NSString *ended = [[(SBApplication *)self bundleIdentifier] copy];
+    dispatch_async(dispatch_get_main_queue(), ^{ DMWindowLaunchEnded(ended); });
     dispatch_async(dispatch_get_main_queue(), ^{ DMDockDotsRefresh(); });   // (264: the Dock's dot follows the exit at once -- the App Switcher's swipe-up,
                                                                              //  a crash, memory -- not the Dock's next 0.75 s look)
 }
@@ -1094,6 +1106,10 @@ static BOOL DMQuitLayoutContainsBundle(id al, NSString *bundleID, int *itemCount
     return NO;
 }
 
+// Does that app count beside another one on an extended display's screen? As in a card of the App Switcher, below.
+MSBD_INTERNAL BOOL MSBDWin_DMQuitOtherLives(NSString *b) {
+    return MSBDQuitOtherCounts(DMQuitActsOn(b), DMAppPid(b) != 0, [gAppsEndedByQuit containsObject:b] || [gAppsEndedInCrash containsObject:b]);
+}
 static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) {
     if (!sw || !bundleID.length) return NO;
     SEL recSel = NSSelectorFromString(@"recentAppLayouts"), delItemSel = NSSelectorFromString(@"deleteAppLayoutForDisplayItem:");
@@ -1145,12 +1161,12 @@ static void DMQuitPurgeOurLists(NSString *bundleID) {
     DMMSWPurgeOpenTiles(bundleID);
 }
 
-// The apps on the iPad's screen without a window engine: the full-screen one, or both halves of Split View, and the one in Slide Over. Empty with an engine
-// of ours, with iPadOS's Stage Manager on (its windows are the stage's), at the Home Screen, or when the layout cannot be read.
+// The apps on the iPad's screen that are no windows: the full-screen one, or both halves of Split View, and the one in Slide Over; with Aerial, Zetsu or
+// MilkyWay4 the ones under their windows. Empty with Stage Manager (its windows are the stage's), at the Home Screen, or when the layout cannot be read.
 MSBD_INTERNAL id MSBDStage_DMSMHomeCurrentState(void);   // (MSBDStageDesktops.x)
 static NSSet<NSString *> *DMQuitAppsOnScreen(void) {
     NSMutableSet<NSString *> *out = [NSMutableSet set];
-    if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMSMStageManagerOnNow()) return out;
+    if (DMSMEngine() || DMSMStageManagerOnNow()) return out;
     id state = MSBDStage_DMSMHomeCurrentState();   // (16 to 18: the iPad's own switcher; 15: the one there is)
     if (!state) state = DMCall(DMCall(DMCall(DMSwitcherController(), @"contentViewController"), @"layoutContext"), @"layoutState");
     SEL fc = NSSelectorFromString(@"floatingConfiguration");
@@ -1167,6 +1183,7 @@ static NSSet<NSString *> *DMQuitAppsOnScreen(void) {
 MSBD_INTERNAL SBApplication *MSBDQuitAppInUse(SBApplication *front) {
     NSSet<NSString *> *on = front ? DMQuitAppsOnScreen() : nil;
     if (on.count < 2) return front;
+    if (DMWindowsOwnStatusBar() || ![on containsObject:[front bundleIdentifier]]) return front;   // (a window of the engine is the app in use, also when that app stands under it in a half, or an app of another display: 698)
     id kfc = MSBDWin_DMKeyboardFocusController(); SEL s = NSSelectorFromString(@"externalSceneWithFocus");
     NSString *keys = MSBDFocusHas(kfc, s, @"@@:") ? MSBDCoreBundleOfSceneID(DMCall(kfc, @"externalSceneWithFocus")) : nil;
     BOOL first = MSBDQuitKeysAppFirst(false, (int)on.count, keys.length && [on containsObject:keys]);
@@ -1177,7 +1194,7 @@ MSBD_INTERNAL SBApplication *MSBDQuitAppInUse(SBApplication *front) {
 
 // The kill once the app's half is gone, 0.35 s for the change's own animation (as after Home, below).
 static void DMQuitAfterHalf(NSString *bundleID, int looks, void (^kill)(void)) {
-    BOOL wait = MSBDQuitHalfWaits([DMQuitAppsOnScreen() containsObject:bundleID], looks);
+    BOOL wait = MSBDQuitHalfWaits([DMQuitAppsOnScreen() containsObject:bundleID] || DMBarFrontTVBeside(bundleID), looks);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((wait ? 0.1 : 0.35) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (wait) DMQuitAfterHalf(bundleID, looks - 1, kill); else kill();
     });
@@ -1186,9 +1203,11 @@ MSBD_INTERNAL BOOL MSBDStage_DMCloseHalf(NSString *bundleID);   // (MSBDStageMan
 static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void)) {
     DMQuitPurgeOurLists(bundleID);
     NSSet<NSString *> *on = windowed || !bundleID.length ? nil : DMQuitAppsOnScreen();
-    BOOL half = MSBDQuitClosesHalfFirst(windowed, (int)on.count, bundleID.length && [on containsObject:bundleID]);
+    // (beside another app on an extended display: its own place there closes first too, and the other one has the whole display. Left standing, ended, the
+    //  other one's quit found two there and took the last one's stage out from under the screen: no menu bar and no Dock on that display, 595)
+    BOOL half = MSBDQuitClosesHalfFirst(windowed, (int)on.count, bundleID.length && [on containsObject:bundleID]) || (!windowed && DMBarFrontTVBeside(bundleID));
     if (half && afterHome && MSBDStage_DMCloseHalf(bundleID)) { DMQuitAfterHalf([bundleID copy], kMSBDQuitHalfLooks, afterHome); return YES; }
-    BOOL fgNonWin = !windowed && bundleID.length && [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID];
+    BOOL fgNonWin = !windowed && bundleID.length && [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID] && !DMBarFrontTVBeside(bundleID);
     MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, fgNonWin, half, 1, 0);
     if (!plan.goHomeFirst || !afterHome) return NO;
     DMLog([NSString stringWithFormat:@"[quitpurge] %@ is foreground non-windowed: going Home before switcher removal", bundleID]);

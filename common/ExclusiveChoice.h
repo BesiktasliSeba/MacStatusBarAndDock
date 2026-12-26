@@ -15,6 +15,7 @@
 // Foundation only, no paths read here but by the readers at the end (Mac test tools/test-choicetable.sh).
 #pragma once
 #import <Foundation/Foundation.h>
+#include "ChoicyLets.h"   // (its list for every process, and the programs that overwrite it)
 
 typedef struct {
     const char *choice;    // the choice's key in com.besiktasliseba.macstatusbar (Window Engine, Control Center Style, Banner Style)
@@ -45,6 +46,10 @@ static inline NSArray<NSString *> *MSBDExLibs(NSString *choice, NSString *value)
         for (size_t k = 0; k < 3 && kMSBDExclusive[i].libs[k]; k++) [out addObject:@(kMSBDExclusive[i].libs[k])];
     }
     return out;
+}
+// Does this version know that Window Engine? The table's, Stage Manager, and "off", the old picker's. (None stored, or empty: nothing picked.)
+static inline BOOL MSBDExEngineKnown(NSString *name) {
+    return !name.length || [name isEqualToString:@"stagemanager"] || [name isEqualToString:@"off"] || MSBDExLibs(@"windowEngine", name).count > 0;
 }
 // The options of a choice that are other tweaks: value -> its libraries (the engines' table of before: {aerial: [Aerial], ...}).
 static inline NSDictionary<NSString *, NSArray<NSString *> *> *MSBDExValues(NSString *choice) {
@@ -207,7 +212,7 @@ static inline NSArray<NSString *> *MSBDExChoicyUndoOnly(NSMutableDictionary *pre
 static inline BOOL MSBDExUserOff(NSString *lib, NSDictionary *choicy, NSDictionary *record, NSArray<NSString *> *renamed, BOOL dylib, BOOL disabled) {
     NSArray *denied = [choicy isKindOfClass:[NSDictionary class]] && [choicy[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] ? choicy[@"globalDeniedTweaks"] : @[];
     NSDictionary *ours = [record isKindOfClass:[NSDictionary class]] && [record[@"globalDeniedTweaks"] isKindOfClass:[NSDictionary class]] ? record[@"globalDeniedTweaks"] : @{};
-    if ([denied containsObject:lib] && ![ours[lib] isEqual:@"added"]) return YES;
+    if ([denied containsObject:lib] && ![ours[lib] isEqual:@"added"] && MSBDChoicyGlobalCounts(choicy, kMSBDChoicySpringBoard)) return YES;
     NSDictionary *apps = [choicy isKindOfClass:[NSDictionary class]] && [choicy[@"appSettings"] isKindOfClass:[NSDictionary class]] ? choicy[@"appSettings"] : nil;
     NSDictionary *sb = [apps[@"com.apple.springboard"] isKindOfClass:[NSDictionary class]] ? apps[@"com.apple.springboard"] : nil;
     NSInteger mode = MSBDExChoicyBool(sb[@"customTweakConfigurationEnabled"]) ? MSBDExChoicyMode(sb) : 0;   // (SpringBoard reads this too: no exception on odd values)

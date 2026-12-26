@@ -55,7 +55,7 @@ run() {   # $1 MSBDNativeWindowFinder.m, $2 StatusBar.x, $3 work dir, $4 quiet
      "[ -n \"\$re\" ] && echo _DMNativeNotePress | grep -qE \"\$re\" && echo _DMNativeTakeSecondaryPress | grep -qE \"\$re\""
   if [ "$M" != "$M0" ]; then
     mkdir -p "$d/statusbar"; ln -s "$(cd ../common && pwd)" "$d/common"
-    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h ../statusbar/Finder*.h ../statusbar/ArchiveChannel.h ../statusbar/MSBDGenie.h ../statusbar/MSBDTilePlace.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     m11_o="$d/m11.o"
@@ -91,6 +91,8 @@ if [ -z "$FS_MODULE_M$FS_SB_X" ]; then
   mtf "a press in another view taken" nw 's/    if \(!inside\) return NO;\n/    (void)inside;\n/'
   mtf "a touch in another window noted as the layer's press" nw 's/ \|\| !gNativeLayer \|\| t\.window != gNativeLayer\) continue;/) continue;/'
   mtf "the clicked item not selected first" fh 's/\n    if \(it && !\[self dm_isSelected:it\]\) \[self dm_setSelection:\@\[it\.path\] anchor:it\.path\];//'
+  mtf "the held item looked up by its place again (up to 1.9.5.3)" fh 's/if \(path\) for \(DMFinderItem \*x in _items\) if \(\[x\.path isEqualToString:path\]\) \{ held = x; break; \}/held = [self itemAt:loc in:v]; path = nil;/'
+  mtf "a held item that is gone gets the folder's menu" fh 's/\n    if \(path && !held\) \{[^\n]*//'
   mtf "the drive's menu not opened from the sidebar" fh 's/\[s dm_sideMenuForDrive:root at:sp\]; \}\);/(void)root; });/'
   mtf "a click in the name being edited taken as Finder's" fh 's/\n    if \(_renameField && CGRectContainsPoint\(_renameField\.frame, loc\)\) return;[^\n]*//'
   mtf "the rename not ended by a secondary click elsewhere" fh 's/\n    \[self dm_endRename:YES\];   \/\/ \(elsewhere:[^\n]*//'

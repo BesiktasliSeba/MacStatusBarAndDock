@@ -470,6 +470,7 @@ MSBD_INTERNAL BOOL MSBDWin_DMWindowedLaunchOn(void);
 MSBD_INTERNAL BOOL MSBDWin_DMWindowingEnabled(void);
 MSBD_INTERNAL BOOL MSBDWin_DMWindowsInFront(void);
 MSBD_INTERNAL BOOL MSBDWin_DMWindowsOwnStatusBar(void);
+MSBD_INTERNAL void MSBDWin_DMWindowingNoteStart(void);
 MSBD_INTERNAL BOOL MSBDWin_DMWorkspaceIdle(void);
 MSBD_INTERNAL CFTimeInterval (*MSBDWin_gA5EntranceAt_ref(void));
 MSBD_INTERNAL NSString * __strong (*MSBDWin_gA5EntranceBundle_ref(void));

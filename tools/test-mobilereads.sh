@@ -39,8 +39,8 @@ compiled() {   # $1 main.m, $2 quiet: the cases built on its reader and run, bou
 }
 
 # the functions whose reads of mobile's files are written back (as mobile) where mobile reads them, and how many reads each makes
-ROUTED='GiveBackDomain:static BOOL GiveBackDomain(NSString *dir, NSString *domain, NSString *notifyName) {:1
-CopyAsMobile:static void CopyAsMobile(NSString *from, NSString *to) {:1
+ROUTED='GiveBackDomain:static int GiveBackDomain(NSString *dir, NSString *domain, NSString *notifyName) {:1
+CopyAsMobile:static BOOL CopyAsMobile(NSString *from, NSString *to) {:1
 GiveBackChoicyEngines:static void GiveBackChoicyEngines(void) {:2
 GiveBackChoicyEntriesOf:static void GiveBackChoicyEntriesOf(NSArray<NSString *> *libs, NSString *why) {:2
 ChoicyApplyChoices:static void ChoicyApplyChoices(NSString *why) {:2

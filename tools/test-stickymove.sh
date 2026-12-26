@@ -85,7 +85,7 @@ check "the note being typed in: its bar has a pan named dm.note.move (-dm_noteMo
    && grep -qF '[DMStickyColor(_colorIndex, YES) setFill]; UIRectFill(MSBDStickyBarRect(b));' '$DN' && grep -qF 'CGRect tr = CGRectMake(kDMNoteSide, MSBD_NOTE_BAR + kDMNoteUnderBand,' '$DN' && ! grep -q 'MSBD_NOTE_BAND' '$DN' '$N'"
 MV=$(fnf '- (void)dm_noteMove:(UIPanGestureRecognizer *)g {' "$DN")
 check "  ... -dm_noteMove: does nothing once the editor has gone; follows inside the free area; holds the keyboard's moves off while pulled" \
-  "printf '%s\n' \"\$MV\" | grep -qF 'if (!ed || !host || g.view.superview != ed) return;' && printf '%s\n' \"\$MV\" | grep -qF 'CGRect f = MSBDStickyClampInside(CGRectOffset(_notes.resizeStart, d.x, d.y), desk);' \
+  "printf '%s\n' \"\$MV\" | grep -qF 'if (!ed || !host || g.view.superview != ed || !MSBDOneHand(g, &gNoteHand)) return;' && printf '%s\n' \"\$MV\" | grep -qF 'CGRect f = MSBDStickyClampInside(CGRectOffset(_notes.resizeStart, d.x, d.y), desk);' \
    && printf '%s\n' \"\$MV\" | grep -qF '_notes.resizeStart = ed.frame; _notes.resizing = YES;' && printf '%s\n' \"\$MV\" | grep -qF '_notes.resizing = NO;' && fnf '- (void)dm_noteFit {' '$DN' | grep -qF 'if (!ed || !host || _notes.resizing) return;'"
 check "  ... let go, the place is stored as a drop stores it (clear of the app icons, the centre's share, on top, saved) and laid out; the typing is never ended by it" \
   "printf '%s\n' \"\$MV\" | grep -qF 'CGRect anchor, placed = DMStickyPlaceFit(DMStickyAtItsSize(e, mine, area), area, r, (int)occ.count, &anchor, ed.noteId);' \

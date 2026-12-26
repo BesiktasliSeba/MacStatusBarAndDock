@@ -354,6 +354,8 @@ MSBD_INTERNAL void MSBDLegCore_DMSMBarsForEnvironment(long long mode);
 MSBD_INTERNAL NSArray<NSString *> *MSBDLegCore_DMSMWindowKeys(void);
 MSBD_INTERNAL id MSBDLegCore_DMSMWorkingStage(void);
 MSBD_INTERNAL id MSBDLegCore_DMSMIPadStageShown(void);
+MSBD_INTERNAL id MSBDLegCore_DMSMStageDisplayIdentity(id stage);
+MSBD_INTERNAL BOOL MSBDLegCore_DMSMIsMainIdentity(id identity);
 MSBD_INTERNAL NSDictionary<NSString *, NSValue *> *MSBDLegCore_DMSMOpenWindowFrames(void);
 MSBD_INTERNAL CGRect MSBDLegCore_DMSMUsableAreaForIdentity(id identity, CGSize *screenOut);
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMApplyLayouts(NSDictionary<NSString *, NSString *> *keyToLayout);
@@ -661,6 +663,8 @@ MSBD_INTERNAL void MSBDLegCore_DMKeepCoveredByHand(UIView *v);
 #define DMSMWindowKeys MSBDLegCore_DMSMWindowKeys
 #define DMSMWorkingStage MSBDLegCore_DMSMWorkingStage
 #define DMSMIPadStageShown MSBDLegCore_DMSMIPadStageShown
+#define DMSMStageDisplayIdentity MSBDLegCore_DMSMStageDisplayIdentity
+#define DMSMIsMainIdentity MSBDLegCore_DMSMIsMainIdentity
 #define DMSMOpenWindowFrames MSBDLegCore_DMSMOpenWindowFrames
 #define DMSMUsableAreaForIdentity MSBDLegCore_DMSMUsableAreaForIdentity
 #define DMSMApplyLayouts MSBDLegCore_DMSMApplyLayouts
