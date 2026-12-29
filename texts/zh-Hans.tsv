@@ -63,7 +63,7 @@ b9r7x5f	Hide Sticky Notes		Menu bar, View menu while the desktop is in front	A c
 j3q6q2h	Hide Desktop Icons		Menu bar, View menu while the desktop is in front	A command		
 j8d6j4r	Minimize		Menu bar, Window menu and the menu of the app in front; Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice; VoiceOver, the yellow button of a window	A command: puts the window away into the Dock	最小化	
 c2k8j3g	Fit to Window		Menu bar, Window menu, a row with a tick	A row with a tick. While it is on, windows that are placed beside each other share the room so that no gap stays between them		
-m8g6t3c	Center		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice; List of keyboard shortcuts while the Globe key is held	Puts the window in front in the middle of the screen, as in the Window menu of a Mac	中间	
+m8g6t3c	Center		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice; List of keyboard shortcuts while the Globe key is held	Puts the window in front in the middle of the screen, as in the Window menu of a Mac	居中	
 y5v9g4c	Left Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the left half		
 e8b2z4p	Right Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the right half		
 a8u8g8u	Top Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper half		
@@ -120,7 +120,7 @@ t7b8f7v	Date Added		Finder's menus, Sort By	When the item came into the folder	�
 m8a7t3q	Sticky Note		Desktop, the name at the top of a sticky note; Trash, the name of its file	The name of a note without a name and without text		
 d4a5e8p	New Sticky Note		Desktop, menu of the empty space	A command		
 p7v2z7r	Edit Home Screen		Desktop, menu of the empty space	A command. iPadOS has the same words in an app icon's menu	编辑主屏幕	
-k8n2k3u	Move %@ to Trash		Finder window, menu of several selected items	A command. The iPad fills in: %@ = number and word, like “3 Items”	将“%@”移到废纸篓	
+k8n2k3u	Move %@ to Trash		Finder window, menu of several selected items	A command. The iPad fills in: %@ = number and word, like “3 Items”		
 y6q6v6u	Copying 		Finder, the progress of copying	The beginning of a line: the whole reads “Copying “a.txt” to “Documents”” or “Copying 3 items to “Documents””. Keep the space at its end		
 d4x8y6a	Moving 		Finder, the progress of moving	The beginning of a line: the whole reads “Moving “a.txt” to “Documents”” or “Moving 3 items to the Trash”. Keep the space at its end		
 u8d7u6s	Done		Finder window, the button that ends Select; Force Quit window, a button; Calculator app, Paper Tape, a button	Button: finished, close this	完成	4 letters

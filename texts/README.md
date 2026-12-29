@@ -76,6 +76,7 @@ It finds each line by its English text and says which pairs have no line. The li
 - An unfinished file is welcome: a part at a time is easier to read.
 - Help from an AI is fine when a person who speaks the language has read every line.
 - Write which name you want in the credits, or that you want none. The files are published under the licence of the project, GPL-3.0; by sending a translation you agree to that.
+- By sending a translation you also agree to the short contributor terms in [CONTRIBUTING.md](../CONTRIBUTING.md). You keep your own copyright.
 - Something is unclear? A question with the id of the line is enough.
 
 The tweak shows only English today. The translations come into it in a later version. If an English text changes before that, its line is open again; all the others stay done.
