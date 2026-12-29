@@ -22,6 +22,7 @@
 
 #define MSBD_KEYBOARD_PILL_RULE_V2 1
 #define MSBD_KEYBOARD_PILL_RULE_V3 1
+#define MSBD_KEYBOARD_PILL_PLACE_RULE 1
 #define kMSBDKeyboardPillPosNotify     "com.besiktasliseba.macstatusbar.kbpillpos"
 #define kMSBDKeyboardPillMenuNotify    "com.besiktasliseba.macstatusbar.kbpillmenu"
 #define kMSBDKeyboardPillSwitchNotify  "com.besiktasliseba.macstatusbar.kbpillon"
@@ -127,6 +128,72 @@ static inline bool MSBDKeyboardPillMenuPlace(double menuW, double menuH, double 
     if (outMenuY) *outMenuY = my;
     if (outAnchorFracX) *outAnchorFracX = frac;
     return true;
+}
+
+// ---- iPadOS 15: when the moved button leaves the menu bar, and when it comes back (1089) ----
+// One look alone decided it, so every short change moved the whole keyboard window to the bottom of the screen and back: a bar flashing above the
+// Dock (M1, 15.6.1). Two things change for a moment only: iPadOS opens the small button into a wide bar and takes it back by itself 2.5 to 3.2 s
+// later, and an app with keys of its own in that bar (a terminal, an editor) has gaps between two bars; and the menu bar has no room for one look
+// while its titles change. So it is decided with a time, a different one each way:
+//  - a bar or a keyboard is read: out of the menu bar at once (never drawn small or cut out up there);
+//  - only the small button, or nothing, is read: back after 0.5 s; after 5 s while the app whose wide bar it was is still in front (whose: the app that
+//    was there when it opened, or 1.5 s long: after Command-Tab the old app's bar is still read with the new app in front, 1096). A bar with an app's
+//    own keys above it (69 + 50 pt) is still a bar: a keyboard is taller than 150 pt;
+//  - its menu is open at the bottom: it waits until the menu has closed (moved then, the menu would be drawn small and cut out);
+//  - no room in the menu bar: it keeps its last place for 0.5 s.
+#define kMSBDKeyboardPillBackWait     0.5
+#define kMSBDKeyboardPillBackWaitSame 5.0
+#define kMSBDKeyboardPillRoomWait     0.5
+#define kMSBDKeyboardPillOwnerWait    1.5
+#define kMSBDKeyboardPillBarMax       150.0
+typedef struct {
+    int out;             // 1: a bar or a keyboard sent the button to iPadOS's own place
+    double smallSince;   // since when only the small button was read (0: not now)
+    uint32_t wideApp;    // the app whose wide bar it was (0: a keyboard's, or nobody's)
+    double x;            // the last place there was room for (0: none)
+    double goneAt;       // since when there is no room (0: there is)
+    uint32_t seenApp;    // who was in front at the last look with a bar
+    double seenSince;    // and since when
+} MSBDKeyboardPillPlace;
+
+// Whether the button may stand in the menu bar now. h: the bar's or keyboard's height (MSBDKeyboardPillMeasure), app: who is in front.
+static inline bool MSBDKeyboardPillInBar(MSBDKeyboardPillPlace *p, double h, bool menuOpen, uint32_t app, double now) {
+    if (h >= 1.0) {
+        uint32_t who = h < kMSBDKeyboardPillBarMax ? app : 0u;
+        if (!p->out || who != p->seenApp) {
+            p->seenApp = who;
+            p->seenSince = now;
+        }
+        if (!p->out || now - p->seenSince >= kMSBDKeyboardPillOwnerWait) p->wideApp = who;
+        p->out = 1;
+        p->smallSince = 0.0;
+        return false;
+    }
+    if (!p->out) return true;
+    if (menuOpen) {
+        p->smallSince = 0.0;
+        return false;
+    }
+    if (!(p->smallSince > 0.0)) p->smallSince = now;
+    double wait = (p->wideApp && p->wideApp == app) ? kMSBDKeyboardPillBackWaitSame : kMSBDKeyboardPillBackWait;
+    if (now - p->smallSince < wait) return false;
+    p->out = 0;
+    return true;
+}
+
+// The place in the menu bar. x: what MSBDKeyboardPillTargetX gives in this look (0: no room).
+static inline double MSBDKeyboardPillHeldX(MSBDKeyboardPillPlace *p, double x, double now) {
+    if (x > 0.0) {
+        p->x = x;
+        p->goneAt = 0.0;
+        return x;
+    }
+    if (!(p->x > 0.0)) return 0.0;
+    if (!(p->goneAt > 0.0)) p->goneAt = now;
+    if (now - p->goneAt < kMSBDKeyboardPillRoomWait) return p->x;
+    p->x = 0.0;
+    p->goneAt = 0.0;
+    return 0.0;
 }
 
 // ---- iPadOS 16-18 app-side suppression + SpringBoard status-bar buttons (V3) ----

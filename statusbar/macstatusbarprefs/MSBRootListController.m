@@ -468,6 +468,9 @@ static uint64_t MSBCCStyleSpringBoard(void) {   // (SpringBoard's word: its styl
 }
 static NSString *MSBCCGroupFooter(int style, BOOL sizeSlider, BOOL sizeGreyed) {
 	NSMutableString *s = [NSMutableString stringWithString:@"Only the chosen Control Center is loaded."];
+	// (GitHub 15: with iPadOS's own chosen nothing said that a Mac one is built in -- said only where Mac can be picked: no footer of its own on the picker page)
+	if (style == kMSBDCCStyleStock && MSBD_CC_MAC_BUILT && !MSBDChoiceCCStyleNativeFooter((int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion, MSBDCCMacVerdictNow(NULL), MSBD_CC_MAC_BUILT, MSBDOSVersionString(), MSBDStockBarStored()))
+		[s appendString:@" The Mac Control Center is built in. Set Control Center Style to Mac to use it."];
 	if (sizeSlider && style == kMSBDCCStyleBigSurCenter) [s appendString:@" The slider sets how large BigSurCenter appears when you open it from the status bar."];
 	else if (sizeSlider && sizeGreyed) [s appendString:@" The slider doesn't resize Control Center on iPadOS 18 yet."];
 	else if (sizeSlider) [s appendString:@" The slider sets how large Control Center appears."];
@@ -1337,6 +1340,22 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				[spec setProperty:why ? [NSString stringWithFormat:@"%@\n\n%@", why, kMSBLicenseHint] : kMSBLicenseHint forKey:@"staticTextMessage"];
 			}
 		}
+		// Double-Tap a Title Bar to, never set: the row stood empty (863). It says "Not Set" now -- the row only, as the Window Engine's "None" below:
+		// the picker keeps Apple's four choices with none ticked (audit 1.8.3 L1: Do Nothing ticked was not true, our own windows zoom); the value
+		// behind the word is -readPreferenceValue:'s and is never stored.
+		for (PSSpecifier *spec in _specifiers) {
+			if (![[spec propertyForKey:@"key"] isEqual:@"titleBarDoubleTap"]) continue;
+			SEL setShort = NSSelectorFromString(@"setShortTitleDictionary:"), setTitles = NSSelectorFromString(@"setTitleDictionary:");
+			if (![spec respondsToSelector:setShort] || ![spec respondsToSelector:setTitles]) break;
+			NSDictionary *oldShort = [spec respondsToSelector:NSSelectorFromString(@"shortTitleDictionary")] ? ((id (*)(id, SEL))objc_msgSend)(spec, NSSelectorFromString(@"shortTitleDictionary")) : nil;
+			NSDictionary *oldTitles = [spec respondsToSelector:NSSelectorFromString(@"titleDictionary")] ? ((id (*)(id, SEL))objc_msgSend)(spec, NSSelectorFromString(@"titleDictionary")) : nil;
+			NSMutableDictionary *sd = [oldShort isKindOfClass:[NSDictionary class]] ? [oldShort mutableCopy] : [NSMutableDictionary dictionary];
+			NSMutableDictionary *td = [oldTitles isKindOfClass:[NSDictionary class]] ? [oldTitles mutableCopy] : [NSMutableDictionary dictionary];
+			sd[@"notset"] = @"Not Set"; td[@"notset"] = @"Not Set";
+			((void (*)(id, SEL, id))objc_msgSend)(spec, setShort, sd);
+			((void (*)(id, SEL, id))objc_msgSend)(spec, setTitles, td);
+			break;
+		}
 		// No working engine (none installed, or the one that would run is an untested build, which runs on its own): the Window Engine row says
 		// "None" and the Windows group (whose switches only work through an engine) is left out, with a short note (StatusBar.x shows the dots then),
 		// but for Double-Tap a Title Bar to, which Finder's and TextEdit's windows use without an engine too: it stays in the group, with a line
@@ -1930,6 +1949,8 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 #endif
 	if ([[specifier propertyForKey:@"key"] isEqual:kMSBDCCScaleKey]) return @(MSBCCSizeShown());   // (never set: the chosen Control Center's own size, as SpringBoard reads it)
 	id value = [super readPreferenceValue:specifier];
+	// (Double-Tap a Title Bar to, never set: a value of the row's own, shown as "Not Set" -- see -specifiers; no choice of its picker, so none is ticked)
+	if ([[specifier propertyForKey:@"key"] isEqual:@"titleBarDoubleTap"] && ![@[@"fill", @"zoom", @"minimize", @"none"] containsObject:value ?: @""]) return @"notset";
 	if (![[specifier propertyForKey:@"key"] isEqual:@"windowEngine"]) return value;
 	NSArray *offered = [specifier respondsToSelector:NSSelectorFromString(@"values")] ? ((id (*)(id, SEL))objc_msgSend)(specifier, NSSelectorFromString(@"values")) : nil;
 	return MSBEngineShown(value, offered);   // ("none": no engine at all, shown as "None", see -specifiers)

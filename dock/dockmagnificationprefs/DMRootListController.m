@@ -179,7 +179,14 @@ MSBD_LINE_SWITCH_METHODS
 				NSString *home = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16 ? @"Home Screen & Multitasking" : @"Home Screen";
 				// (iPadOS 15: SpringBoard reads this setting at its start and its Dock doesn't follow a change: its own getter still gave the old value right after its own setter, M1 15.6.1, plans/regression-1.8.4.1-evidence/m1/applib-z03-2.txt)
 				BOOL respring = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16;
-				[g setProperty:[NSString stringWithFormat:@"Home Screen options are in %@.%@", home, respring ? @" Show App Library in Dock takes effect after a respring." : @""] forKey:@"footerText"];
+				// (GitHub 15: Launchpad Icon on and no Launchpad in the Dock -- it is drawn in the App Library's place, so Apple's switch above must be on)
+				[g setProperty:[NSString stringWithFormat:@"Launchpad takes the App Library's place in the Dock, so it shows only while Show App Library in Dock is on. Home Screen options are in %@.%@", home, respring ? @" Show App Library in Dock takes effect after a respring." : @""] forKey:@"footerText"];
+				break;
+			}
+			// (17 and 18: Apple's Home Screen page gives no row to put here, so its switch stays on Apple's page: the group says where)
+			if (!lib.count && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17) for (PSSpecifier *group in specs) {
+				if (group.cellType != PSGroupCell || ![[group identifier] isEqualToString:@"APP_LIBRARY_GROUP"]) continue;
+				[group setProperty:@"Launchpad takes the App Library's place in the Dock. If it is missing, turn on Show App Library in Dock in Settings > Home Screen & App Library." forKey:@"footerText"];
 				break;
 			}
 		}

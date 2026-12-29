@@ -548,6 +548,13 @@ __attribute__((unused)) static CGFloat DMEffectiveAlpha(UIView *v) {   // (as MS
 }
 static double gTClock = 1000.0;   // (the time both sides read: it moves only when a check moves it)
 #define CACurrentMediaTime() (gTClock)
+@interface SBApplication : NSObject
+@property (nonatomic, copy) NSString *bundleIdentifier;
+@end
+@implementation SBApplication
+@end
+static NSString *gTFront = @"com.example.app";   // (the app in front: whose wide bar it was, 1089)
+__attribute__((unused)) static SBApplication *DMActiveApp(void) { SBApplication *a = [SBApplication new]; a.bundleIdentifier = gTFront; return a; }
 
 #include "kbp.inc"
 #include "bridge.inc"
@@ -755,6 +762,10 @@ static void TReset(void) {
 #ifdef HAVE_PILL_MOVED_ANY
     gPillMovedAny = NO;
 #endif
+#ifdef MSBD_KEYBOARD_PILL_PLACE_RULE
+    memset(&gPillPlace, 0, sizeof gPillPlace); gPillPlaceWidth = 0.0;
+#endif
+    gTFront = @"com.example.app";
 #ifdef HAVE_PILL_MENU_STATE
     gPillMenuOpen = NO; gPillMenuPid = 0; gPillLastPublishedPos = 0ULL;
 #endif
@@ -1085,9 +1096,10 @@ int main(void) {
                   && SameTransform(CATransform3DGetAffineTransform(aer.layer.sublayerTransform), CGAffineTransformIdentity) && ap.layer.mask == nil && ap.layer.filters == nil,
                   @"382d Defect 1: remote 69 pt Predictive bar (Translate) is left alone at the bottom (unmoved, no mask, no filter)");
 
-            // Switch to Spotlight small pill (remote 0) -> moves into status bar
-            gRemoteReturn = 0.0;
+            // Switch to Spotlight small pill (remote 0) -> moves into status bar (after half a second without a bar, 1089)
+            gRemoteReturn = 0.0; gTFront = @"com.example.other";
             DMPlaceKeyboardPill();
+            gTClock += 0.6; DMPlaceKeyboardPill();
             Check(!SameTransform(med.transform, CGAffineTransformIdentity) && mp.layer.mask != nil
                   && !SameTransform(CATransform3DGetAffineTransform(aer.layer.sublayerTransform), CGAffineTransformIdentity) && ap.layer.mask != nil,
                   @"382d Defect 1: remote 0 pt small pill (Spotlight) moves into status bar");
@@ -1098,6 +1110,64 @@ int main(void) {
             Check(SameTransform(med.transform, CGAffineTransformIdentity) && mp.layer.mask == nil && mp.layer.filters == nil
                   && SameTransform(CATransform3DGetAffineTransform(aer.layer.sublayerTransform), CGAffineTransformIdentity) && ap.layer.mask == nil && ap.layer.filters == nil,
                   @"382d Defect 1: small pill -> wide Predictive bar (remote 69) unmasks and restores window to identity");
+        }
+
+        // 10b. (1089) The button's place goes by a time, not by one look: rhythms through the whole tick, in Aerial's keyboard window. A terminal
+        //      (Esc, Ctrl and the arrows in the bar) has it wide with gaps, iPadOS opens the small button for 3 s by itself, the menu titles leave
+        //      no room for a look: the keyboard window flew down and up again each time, a bar flashing above the Dock.
+        {
+            TReset();
+            gMainScreen.bounds = CGRectMake(0, 0, 1194, 834);
+            gDMBarSize = MSBDMenuBarMedium; gStatusIconsLeft = 798.5; gTFront = @"com.example.terminal";
+            AerialKeyboardWindow *aer = [[AerialKeyboardWindow alloc] initWithFrame:CGRectMake(0, 0, 1194, 834)];
+            _UIScenePresentationView *ap = [[_UIScenePresentationView alloc] initWithFrame:CGRectMake(0, 0, 834, 1194)];
+            [aer addSubview:ap];
+            [gWindows addObject:aer];
+            BOOL (^low)(void) = ^BOOL { return SameTransform(CATransform3DGetAffineTransform(aer.layer.sublayerTransform), CGAffineTransformIdentity); };
+            void (^looks)(int, CGFloat) = ^(int n, CGFloat h) { for (int i = 0; i < n; i++) { gRemoteReturn = h; gTClock += 0.2; DMPlaceKeyboardPill(); } };
+            looks(1, 0.0);
+            Check(!low() && ap.layer.mask != nil, @"1089: the small button alone stands in the menu bar from the first look");
+
+            [aer.layer removeAllAnimations];
+            looks(1, 69.0);
+            Check(low() && ap.layer.mask == nil && ap.layer.filters == nil, @"1089: a wide bar comes: the keyboard window is back in its place at that look, nothing cut out");
+            Check([aer.layer animationForKey:@"msbd-pill-move"] == nil, @"1089: ... and stands there at once (no flight down from the menu bar)");
+
+            int flights = 0; BOOL was = YES;
+            for (int i = 0; i < 100; i++) { looks(1, i % 25 < 15 ? 69.0 : 0.0); if (low() != was) { flights++; was = low(); } }
+            Check(flights == 0, [NSString stringWithFormat:@"1089: 20 s of a bar open for 3 s and away for 2 s: %d flights (want 0)", flights]);
+            flights = 0; looks(1, 69.0); was = low();
+            for (int i = 0; i < 100; i++) { looks(1, i % 2 ? 69.0 : 0.0); if (low() != was) { flights++; was = low(); } }
+            Check(flights == 0, [NSString stringWithFormat:@"1089: 20 s of a bar there and gone at every look: %d flights (want 0)", flights]);
+
+            looks(1, 69.0); looks(23, 0.0);
+            Check(low(), @"1089: the same app, 4.6 s without a bar: still at the bottom");
+            looks(5, 0.0);
+            Check(!low(), @"1089: the same app, 5.6 s without a bar: in the menu bar again");
+            looks(1, 69.0); gTFront = @"com.example.other"; looks(4, 0.0);
+            Check(!low(), @"1089: another app in front after a wide bar: in the menu bar within 0.8 s");
+
+            gNotifyByName[@(kMSBDKeyboardPillMenuNotify)] = @0ULL;
+            gTFront = @"com.example.terminal"; looks(1, 69.0); looks(2, 0.0);
+            gNotifyByName[@(kMSBDKeyboardPillMenuNotify)] = @(MSBDKeyboardPillMenuPack(true, (int)getpid()));
+            looks(50, 0.0);
+            Check(low(), @"1089: the button's menu is open at the bottom for 10 s: the button stays there with it");
+            gNotifyByName[@(kMSBDKeyboardPillMenuNotify)] = @0ULL;
+            looks(28, 0.0);
+            Check(!low(), @"1089: ... and goes back once the menu has been closed for a while");
+
+            CGFloat icons = gStatusIconsLeft;
+            flights = 0; was = low();
+            for (int i = 0; i < 30; i++) { gStatusIconsLeft = i % 10 == 5 ? 50.0 : icons; looks(1, 0.0); if (low() != was) { flights++; was = low(); } }
+            Check(flights == 0, [NSString stringWithFormat:@"1089: no room in the menu bar for one look, three times: %d flights (want 0)", flights]);
+            gStatusIconsLeft = 50.0; looks(5, 0.0);
+            Check(low(), @"1089: no room for a second: at the bottom");
+            gStatusIconsLeft = icons; looks(1, 0.0);
+            Check(!low(), @"1089: room again: in the menu bar");
+
+            looks(1, 69.0); looks(1, 0.0);
+            gTidyKeyboardPill = NO; looks(1, 0.0); gTidyKeyboardPill = YES; looks(1, 0.0);
+            Check(!low(), @"1089: the switch turned off and on again: in the menu bar at once, no wait left over");
         }
 
         // 11. (382d Defect 2) Live status-bar neighbour frames in _UIStatusBarForegroundView:
@@ -1153,6 +1223,7 @@ int main(void) {
             orb.hidden = NO;
             objc_setAssociatedObject(fg, @selector(dm_layoutLogoBody), @(745.0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             DMPlaceKeyboardPill();
+            gTClock += 0.6; DMPlaceKeyboardPill();   // (no room for good, not for one look: 1089)
             Check(SameTransform(med.transform, CGAffineTransformIdentity) && ((UIView *)med.subviews.firstObject).layer.mask == nil,
                   @"382d Defect 2: when menu titles leave < 8*k room before right status items, pill stays unmoved at bottom (zero title overlap)");
         }
@@ -1291,6 +1362,19 @@ int main(void) {
             MABPillContainerDidMove(kbContainer);
             Check([gNotifyByName[@(kMSBDKeyboardPillMenuNotify)] unsignedLongLongValue] == 0,
                   @"382d Defect 3 (MacAppBridge): menu container dismissal clears kbpillmenu back to 0");
+
+            // (1089) The button is at the bottom (no place told): its menu stays where iPadOS opens it, but SpringBoard hears of it and leaves the button there
+            gNotifyByName[@(kMSBDKeyboardPillPosNotify)] = @0ULL;
+            [rkw addSubview:kbContainer];
+            movedMenu = stockMenu;
+            BOOL lowTouched = MABPillAdjustMenu(kbContainer, nil, &movedMenu, &movedAnchor);
+            int lowPid = 0;
+            BOOL lowOpen = MSBDKeyboardPillMenuUnpack([gNotifyByName[@(kMSBDKeyboardPillMenuNotify)] unsignedLongLongValue], &lowPid);
+            Check(!lowTouched && CGRectEqualToRect(movedMenu, stockMenu) && lowOpen && lowPid == (int)getpid(),
+                  @"1089 (MacAppBridge): the menu of the button at the bottom is not moved, and SpringBoard is told that it is open");
+            [kbContainer removeFromSuperview];
+            MABPillContainerDidMove(kbContainer);
+            Check([gNotifyByName[@(kMSBDKeyboardPillMenuNotify)] unsignedLongLongValue] == 0, @"1089 (MacAppBridge): ... and that it has closed");
 #else
             Check(NO, @"382d Defect 3 (MacAppBridge): pill context menu arbiter and dismissal lifecycle present in appbridge/AppBridge.x");
 #endif

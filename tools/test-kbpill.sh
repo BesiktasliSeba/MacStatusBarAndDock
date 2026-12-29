@@ -188,6 +188,17 @@ mtf "Defect 2 regression: DMPillBarNeighbours skips live fg subviews (overlaps c
 mtf "Defect 3 regression: DMPlaceKeyboardPillIn ignores open pill menu (clips menu in tiny glyph mask)" 's/BOOL menuOpen = move && gPillMenuOpen;/BOOL menuOpen = NO;/'
 mtf "Defect 3 regression: SBMedusaHostedKeyboardWindow level guard skipped (UIStatusBarWindow swallows taps)" 's/DMPillSyncWindowLevel\(pillWindow, move, menuOpen\);/(void)menuOpen;/'
 mtf "Defect 3 regression: SpringBoard raising medusa to 1058.2 above Spotlight overlay pulled back down to 1001.0" 's/if \(saved && ours && fabs\(w\.windowLevel - \[ours doubleValue\]\) > 0\.05\)/if (0)/'
+mtf "1089: one look decides the button's place again" 's/if \(!MSBDKeyboardPillInBar\(&gPillPlace, pillH, gPillMenuOpen, front, CACurrentMediaTime\(\)\)\) pillH = MAX\(pillH, 1\.0\);/(void)front;/'
+mtf "1089: a bar that comes flies down from the menu bar" 's/ \|\| \(!move && keyboardH >= 1\.0 && !DMTestFlag\("\/tmp\/msb-pillplace-old"\)\);/;/'
+mtf "1089: no room for one look sends the button down" 's/    if \(!DMTestFlag\("\/tmp\/msb-pillroom-old"\)\) targetX = MSBDKeyboardPillHeldX\([^\n]*\n//'
+mtf "1089: the switch turned off leaves the wait behind" 's/if \(!pill15 \|\| !hardwareKeyboard \|\| DMTestFlag\("\/tmp\/msb-pillplace-old"\)\) gPillPlace\.out = 0;/if (!pill15 || !hardwareKeyboard || DMTestFlag("\/tmp\/msb-pillplace-old")) (void)0;/'
+{   # 1089, the app's side: the menu of the button at the bottom is told to nobody (the button would go up with the menu open)
+  d="$W/m$((++k))"; mkdir -p "$d/inc"
+  cp "$W/inc/kbp.inc" "$W/inc/KeyboardPillRule.h" "$W/inc/prefs.inc" "$W/inc/controller.inc" "$W/inc/bridge16.inc" "$W/inc/bar16.inc" "$d/inc/"
+  perl -0777 -pe 's/        MABPillMenuSetOpen\(YES\);\n        return NO;/        return NO;/' "$W/inc/bridge.inc" > "$d/inc/bridge.inc"
+  if cmp -s "$d/inc/bridge.inc" "$W/inc/bridge.inc"; then echo "FAIL  made-to-fail copy \"1089 the menu at the bottom is told to nobody\": nothing changed"; rc=1
+  else run_mtf "1089: the menu at the bottom is told to nobody" "$d"; fi
+}
 {   # Defect 3 app-side regression: MacAppBridge scoping opened to normal app windows
   d="$W/m$((++k))"; mkdir -p "$d/inc"
   cp "$W/inc/kbp.inc" "$W/inc/KeyboardPillRule.h" "$W/inc/prefs.inc" "$W/inc/controller.inc" "$W/inc/bridge16.inc" "$W/inc/bar16.inc" "$d/inc/"

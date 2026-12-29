@@ -3949,7 +3949,11 @@ static BOOL MABPillAdjustMenu(UIView *container, id input, CGRect *ioMenuFrame, 
     if (notify_get_state(gMABPillPosTok, &word) != NOTIFY_STATUS_OK) return NO;
     long sbOrient = 0;
     double sx = 0.0, sy = 0.0;
-    if (!MSBDKeyboardPillPosUnpack(word, &sbOrient, &sx, &sy)) return NO;
+    if (!MSBDKeyboardPillPosUnpack(word, &sbOrient, &sx, &sy)) {   // (the button is at the bottom: its menu stays there, and the button too until it has closed, 1089)
+        objc_setAssociatedObject(container, kMABPillMenuKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        MABPillMenuSetOpen(YES);
+        return NO;
+    }
     CGRect cb = container.bounds;
     double ax = 0.0, ay = 0.0;
     if (!MSBDKeyboardPillMenuAnchor(sbOrient, sx, sy, cb.origin.x, cb.origin.y, cb.size.width, cb.size.height, &ax, &ay)) return NO;

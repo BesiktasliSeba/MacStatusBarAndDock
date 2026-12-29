@@ -2719,7 +2719,10 @@ static void DMCCPanelCloseDetail(BOOL animated) {
     UIView *page = gCCPDetail; id<DMCCTile> tile = gCCPDetailTile;
     if (!page) return;
     gCCPDetail = nil; gCCPDetailTile = nil;
-    CGRect f = gCCPPanel.frame; f.size.height = MIN(gCCPScroll.contentSize.height, DMCCPFrame(f.size.width, gCCPScroll.contentSize.height).size.height);
+    // (its place without the lift of a dismissal, DMCCPApplyMotion: read with it, the panel stood 8 pt higher after each close with a page open)
+    CGAffineTransform keep = gCCPPanel.transform; gCCPPanel.transform = CGAffineTransformIdentity;
+    CGRect f = gCCPPanel.frame; gCCPPanel.transform = keep;
+    f.size.height = MIN(gCCPScroll.contentSize.height, DMCCPFrame(f.size.width, gCCPScroll.contentSize.height).size.height);
     void (^go)(void) = ^{ page.alpha = 0.0; gCCPScroll.alpha = 1.0; gCCPPanel.bounds = CGRectMake(0, 0, f.size.width, f.size.height); gCCPPanel.center = CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)); [gCCPPanel layoutIfNeeded]; };
     if (animated) [UIView animateWithDuration:MSBReduceMotion() ? 0.2 : 0.28 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:go completion:^(BOOL d) { [page removeFromSuperview]; }];
     else go();

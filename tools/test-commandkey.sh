@@ -58,6 +58,53 @@ row() {   # row DIR FINDER
   "$W/$1/t"
 }
 row real "$F" || bad=1
+# (1.9.5.3.1) A name being edited, in a Finder window and on the desktop: its field starts with the name before the ending selected, Command-A takes the ending too, as
+# on a Mac. Up to 1.9.5.3 Command-A did nothing there, and "Delta.txt" typed after it made "Delta.txt.txt". Each part's own lines, on a stand-in of a text field.
+cat > "$W/rn.m" <<'EOM'
+#import <Foundation/Foundation.h>
+#if HAVE_RULE
+#include "CommandKey.h"
+#endif
+typedef unsigned long UIKeyModifierFlags; enum { UIKeyModifierShift = 1 << 17, UIKeyModifierControl = 1 << 18, UIKeyModifierAlternate = 1 << 19, UIKeyModifierCommand = 1 << 20 };
+enum { UIKeyboardHIDUsageKeyboardA = 4, UIKeyboardHIDUsageKeyboardC = 6, UIKeyboardHIDUsageKeyboardV = 0x19, UIKeyboardHIDUsageKeyboardX = 0x1B, UIKeyboardHIDUsageKeyboardZ = 0x1D, UIKeyboardHIDUsageKeyboardReturnOrEnter = 0x28, UIKeyboardHIDUsageKeyboardEscape = 0x29 };
+@interface UIKey : NSObject @property UIKeyModifierFlags modifierFlags; @property long keyCode; @property (copy) NSString *charactersIgnoringModifiers; @end @implementation UIKey @end
+@interface Undo : NSObject @property BOOL canUndo, canRedo; @end @implementation Undo - (void)undo {} - (void)redo {} @end
+static NSString *gBoard;
+@interface UITextView : NSObject @property (strong) Undo *undoManager; - (void)copy:(id)s; - (void)cut:(id)s; - (void)paste:(id)s; - (void)selectAll:(id)s; @end @implementation UITextView - (void)copy:(id)s {} - (void)cut:(id)s {} - (void)paste:(id)s {} - (void)selectAll:(id)s {} @end
+@interface UITextField : NSObject @property (strong) Undo *undoManager; @property (copy) NSString *text; @property NSRange sel; @end
+@implementation UITextField - (void)type:(NSString *)s { _text = [_text stringByReplacingCharactersInRange:_sel withString:s]; _sel = NSMakeRange(_sel.location + s.length, 0); }
+- (void)copy:(id)s { if (_sel.length) gBoard = [_text substringWithRange:_sel]; } - (void)cut:(id)s { if (_sel.length) { [self copy:nil]; [self type:@""]; } } - (void)paste:(id)s { if (gBoard) [self type:gBoard]; } - (void)selectAll:(id)s { _sel = NSMakeRange(0, _text.length); } @end
+static void DMNoteOwnPasteboardCopy(void) {} static BOOL gComposing; static BOOL MSBDComposing(id f) { return gComposing; }
+#include "edit.inc"
+@interface Win : NSObject { @public UITextField *_renameField; int _ended; } @end @implementation Win - (void)dm_endRename:(BOOL)keep { _ended = keep ? 1 : 2; }
+- (BOOL)press:(UIKey *)key { UIKeyModifierFlags m = key.modifierFlags; BOOL none = m == 0; __attribute__((unused)) BOOL esc = none && key.keyCode == UIKeyboardHIDUsageKeyboardEscape; __attribute__((unused)) long c = MSBDCommandKeyOf(key, (long)key.keyCode, (m & UIKeyModifierCommand) != 0);
+#include "rename.inc"
+    return NO; } @end
+static int bad; static void E(BOOL ok, const char *w) { printf("%s  %s\n", ok ? "PASS" : "FAIL", w); if (!ok) bad = 1; }
+static UIKey *K(long place, NSString *types, UIKeyModifierFlags m) { UIKey *k = [UIKey new]; k.keyCode = place; k.charactersIgnoringModifiers = types; k.modifierFlags = m; return k; }
+static Win *Editing(NSString *name) { Win *w = [Win new]; w->_renameField = [UITextField new]; w->_renameField.undoManager = [Undo new]; w->_renameField.text = name; w->_renameField.sel = NSMakeRange(0, name.stringByDeletingPathExtension.length); gBoard = nil; gComposing = NO; return w; }
+#define CMD UIKeyModifierCommand
+int main(void) { @autoreleasepool {
+    Win *w = Editing(@"Alpha.txt"); [w->_renameField type:@"Delta"];
+    E([w->_renameField.text isEqual:@"Delta.txt"], "a new name typed right away: the ending stays, as on a Mac");
+    w = Editing(@"Alpha.txt"); BOOL took = [w press:K(0x04, @"a", CMD)]; [w->_renameField type:@"Delta.txt"]; BOOL end = [w press:K(0x28, @"\r", 0)];
+    printf("      Command-A, \"Delta.txt\", Return: \"%s\"\n", w->_renameField.text.UTF8String);
+    E(took && end && w->_ended == 1 && [w->_renameField.text isEqual:@"Delta.txt"], "Command-A, then a whole new name: that name, its ending once");
+    w = Editing(@"Alpha.txt"); [w press:K(0x14, @"a", CMD)]; E(w->_renameField.sel.length == 9 && [w press:K(0x04, @"q", CMD)] == NO, "  ... French: by the letter");
+    w = Editing(@"Alpha.txt"); E([w press:K(0x06, @"c", CMD)] && [gBoard isEqual:@"Alpha"] && [w press:K(0x1B, @"x", CMD)] && [w->_renameField.text isEqual:@".txt"] && [w press:K(0x19, @"v", CMD)] && [w->_renameField.text isEqual:@"Alpha.txt"], "Command-C, X and V are the name's");
+    w = Editing(@"Alpha.txt"); E([w press:K(0x1D, @"z", CMD)] && !w->_ended, "Command-Z with nothing typed stays the field's: no file behind it is undone");
+    w = Editing(@"Alpha.txt"); E([w press:K(0x29, @"\x1b", 0)] && w->_ended == 2, "Esc keeps the old name, as before");
+    w = Editing(@"Alpha.txt"); E(![w press:K(0x04, @"a", 0)] && ![w press:K(0x50, nil, 0)] && ![w press:K(0x1A, @"w", CMD)] && !w->_ended, "letters, arrows and other shortcuts go on as before");
+    gComposing = YES; E(![w press:K(0x04, @"a", CMD)] && ![w press:K(0x28, @"\r", 0)] && !w->_ended, "a word an input method is still at: its keys first");
+    return bad; } }
+EOM
+rename_row() {   # rename_row DIR FILE: the lines of FILE's rename, with the edit keys of $F
+  mkdir -p "$W/$1"; fn "$F" '__attribute__((noinline)) static BOOL DMTextViewEditKey(UITextView *text, UIKey *key, BOOL editable) {' > "$W/$1/edit.inc"
+  awk '/^    if \(_renameField\) \{/ {f=1} f {print} f && /^    }/ {exit}' "$2" > "$W/$1/rename.inc"; [ -s "$W/$1/rename.inc" ] || { echo "FAIL  not built: no rename in $2"; return 1; }
+  clang -fobjc-arc -Wall -Wno-unused-function -Wno-objc-method-access -DHAVE_RULE=1 -I"$R/common" -I"$W/$1" -framework Foundation -o "$W/$1/rn" "$W/rn.m" 2> "$W/$1/cc" || { head -12 "$W/$1/cc"; echo "FAIL  not built"; return 1; }
+  "$W/$1/rn"
+}
+echo "-- a name edited in a Finder window"; rename_row rnf "$F" || bad=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; bad=1; fi; }
 S="$R/statusbar"; ASK='MSBDCommandKeyOf(key, (long)key.keyCode, '
 check "every window's keys ask it: plain windows, Quick Look, Finder (and its search), texts, TextEdit" "[ \$(grep -cF '$ASK' '$F') = 6 ] && [ \$(grep -c 'long)key.keyCode' '$F') = 6 ]"
@@ -66,6 +113,10 @@ check "  ... a text of ours on an external display" "grep -qF 'long at = MSBDCom
 if [ -z "${TREE:-}" ]; then
   mut() { sed "$2" "$F" > "$W/m.m"; if cmp -s "$F" "$W/m.m"; then echo "FAIL  made to fail ($1): changed nothing"; bad=1; elif row mut "$W/m.m" > "$W/mut.out" 2>&1; then echo "FAIL  made to fail ($1): not noticed"; bad=1; elif grep -q "not built" "$W/mut.out"; then echo "FAIL  made to fail ($1): not built"; bad=1; else echo "PASS  made to fail ($1): noticed"; fi; }
   mut "the place alone, as up to 1.9.5.2" 's/MSBDCommandKeyOf(key, (long)key.keyCode, (m \& UIKeyModifierCommand) != 0)/(long)key.keyCode/'
+  for x in "$F"; do
+    sed 's/return DMTextViewEditKey((UITextView \*)(id)_renameField, key, YES);/return NO;/' "$x" > "$W/m.m"
+    if cmp -s "$x" "$W/m.m"; then echo "FAIL  made to fail (Command-A in a name, ${x##*/}): changed nothing"; bad=1; elif rename_row rnm "$W/m.m" > "$W/mut.out" 2>&1; then echo "FAIL  made to fail (Command-A in a name, ${x##*/}): not noticed"; bad=1; elif grep -q "not built" "$W/mut.out"; then echo "FAIL  made to fail (Command-A in a name): not built"; bad=1; else echo "PASS  made to fail (Command-A in a name as up to 1.9.5.3, ${x##*/}): noticed"; fi
+  done
 fi
 [ $bad = 0 ] && echo "PASS  test-commandkey" || echo "FAIL  test-commandkey"
 exit $bad

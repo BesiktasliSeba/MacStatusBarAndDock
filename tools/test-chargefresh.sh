@@ -6,7 +6,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 M0=${CF_MAIN:-../chargehelper/main.m}
 COMMON=$(cd ../common && pwd)
-SCEN="unplugged holding cut plugged unchanged startloop looprest installs crashloop freshstart"
+SCEN="unplugged holding cut plugged unchanged startloop looprest installs crashloop freshstart freshstart-soc"
 build() {   # $1 main.m, $2 dir
   local d=$2
   mkdir -p "$d/tools" "$d/chargehelper" && cp chargejob-sim.h test-chargefresh.m "$d/tools/" && cp "$1" "$d/chargehelper/main.m" && ln -s "$COMMON" "$d/common" || return 1
@@ -35,7 +35,7 @@ check "the job's minute asks for it (after its look and its idle end), as the si
   "grep -qF 'dispatch_source_set_event_handler(gTimer, ^{ Evaluate(nil); if (!ChargeWanted()) EndIdle(@\"tick\"); FreshCopyIfIdle(@\"tick\"); });' $M && grep -qF 'FreshCopyIfIdle(@\"tick\");' chargejob-sim.h"
 check "the start over is an exec of the job's own path with --fresh-copy (launchd keeps the pid), the lock file closed on exec" \
   "fn $M 'static void FreshCopyIfIdle(NSString *why) {' | grep -qF 'char *argv[] = { (char *)\"msbdcharge\", (char *)\"--fresh-copy\", NULL };' && grep -qF '#define MSBD_CHARGE_FRESH_START(path, argv) execv(path, argv)' $M \
-   && grep -qF 'open(kStateDir \"/chargelimit.lock\", O_RDWR | O_CREAT | O_CLOEXEC, 0644)' $M"
+   && grep -qF 'open(kStateDir \"/chargelimit.lock\", O_RDWR | O_CREAT | O_CLOEXEC, 0600)' $M"
 check "the fresh job: no reset of an earlier run (it held nothing), no start counted" \
   "grep -qF 'else ResetCharging(nil, NO, NO);' $M && grep -qF 'if (!fresh) [starts addObject:@(now)];' $M"
 check "the log's time: strftime, no NSDateFormatter made per line" "! grep -q 'NSDateFormatter' $M && fn $M 'static void Log(NSString *fmt, ...) {' | grep -qF 'strftime(when, sizeof when, \"%Y-%m-%d %H:%M:%S\", &tm);'"
@@ -53,4 +53,6 @@ check "made to fail: idle for the rest of the run (up to 1.9.4)" "mutant rest ' 
 check "made to fail: an install's restarts counted" "mutant installs '                if (st[@\"starts\"]) { [st removeObjectForKey:@\"starts\"]; [st writeToFile:@kStateFile atomically:YES]; }' ''"
 check "made to fail: no start loop at all" "mutant noloop '        if (MSBDChargeStartLoop(times, n, now)) {' '        if (0) {'"
 check "made to fail: the fresh job counted as a start" "mutant count '        if (!fresh) [starts addObject:@(now)];' '        [starts addObject:@(now)];'"
+check "made to fail: the hold chosen before the battery is found (up to 1.9.5.3)" "mutant nobattery '        FindBattery();
+        gSoc = 0; gSocWant = -1;' '        gSoc = 0; gSocWant = -1;'"
 [ $fails = 0 ] && echo "test-chargefresh: all checks pass" || { echo "test-chargefresh: FAILED"; exit 1; }

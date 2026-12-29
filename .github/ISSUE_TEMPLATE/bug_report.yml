@@ -13,7 +13,7 @@ body:
     attributes:
       label: MacStatusBar&Dock version
       description: Shown in Sileo under Installed.
-      placeholder: "1.9.5.3"
+      placeholder: "1.9.5.3.1"
     validations:
       required: true
   - type: input

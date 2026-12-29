@@ -1692,6 +1692,8 @@ static long gPillPassOrientation = 1;
 static CGPoint gPillPassKeyBottom = {0.0, 0.0}, gPillPassStandInKB = {0.0, 0.0}, gPillPassStandInMic = {0.0, 0.0};
 static CGFloat gPillPassStandInScale = 0.52;
 static UIColor *gPillPassStandInTint = nil;
+static MSBDKeyboardPillPlace gPillPlace;       // (KeyboardPillRule.h: when the button leaves the menu bar and when it comes back, 1089)
+static CGFloat gPillPlaceWidth = 0.0;          // the screen's width gPillPlace.x is for
 
 static UIView *DMPillActiveScreenBar(void) {
     UIWindow *sbw = DMStatusBarWindow();
@@ -1869,6 +1871,8 @@ static void DMPlaceKeyboardPillIn(UIView *pillWindow, BOOL screenSpace, BOOL har
     CGFloat titlesEnd = 0.0, rightLeft = 0.0;
     DMPillBarNeighbours(&titlesEnd, &rightLeft);
     CGFloat targetX = MSBDKeyboardPillTargetX(rightLeft, titlesEnd, k);
+    if (gPillPlaceWidth != screen.width) { gPillPlaceWidth = screen.width; gPillPlace.x = 0.0; gPillPlace.goneAt = 0.0; }   // (turned: another bar)
+    if (!DMTestFlag("/tmp/msb-pillroom-old")) targetX = MSBDKeyboardPillHeldX(&gPillPlace, targetX, CACurrentMediaTime());   // (the titles change: no room for one look, 1089)
     BOOL move = hardwareKeyboard && gTidyKeyboardPill && MSBDKeyboardPillWindowMoveOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion) && keyboardH < 1.0 && targetX > 0.0 && !pillWindow.hidden;   // (iPadOS 15 hosted-window move only; 16-18 uses app-side assistant bar + status-bar buttons, common/KeyboardPillRule.h)
     BOOL menuOpen = move && gPillMenuOpen;
     DMPillSyncWindowLevel(pillWindow, move, menuOpen);
@@ -1892,7 +1896,7 @@ static void DMPlaceKeyboardPillIn(UIView *pillWindow, BOOL screenSpace, BOOL har
             want = CGAffineTransformMake(scale, 0, 0, scale, nt.x - C.x - scale * (n0.x - C.x), nt.y - C.y - scale * (n0.y - C.y));
         }
     } else if (!wasMoved) return;
-    BOOL snapMenu = (menuOpen != wasMenuOpen);
+    BOOL snapMenu = (menuOpen != wasMenuOpen) || (!move && keyboardH >= 1.0 && !DMTestFlag("/tmp/msb-pillplace-old"));   // (a bar or keyboard came: it stands in its place at once, it does not fly down from the menu bar, 1089)
     if (screenSpace) {
         // (Aerial's keyboard window: UIKit puts that window back at the screen's origin whenever its position is set, so with the window itself
         //  scaled and moved the pill landed mid-screen -- only the scale stuck. The picture inside the window is moved instead: the window's
@@ -2181,6 +2185,7 @@ static void DMAerialKeyboardOut(NSString *why) {
         if (!sizeIsOurs15) h.bounds = CGRectMake(0, 0, b.size.width, b.size.height);
         h.center = mid;
     }
+    if (sizeIsOurs15 && [why isEqualToString:@"placed"]) DMFixKeyboardHostIOS15();   // (iPadOS has just set its frame and turn as well: both back at once, not at the next look)
 }
 static void DMFixKeyboardOrientation(BOOL barOnly) {
     DMKeyboardTimeline();
@@ -2416,9 +2421,24 @@ static void DMPlaceKeyboardPill(void) {
     gPillPassPosActive = NO;
     gPillPassStandIn = NO;
     gPillPassStandInTint = nil;
+    // (iPadOS 15: out of the menu bar at once for a bar or a keyboard, back only after a while without one: KeyboardPillRule.h, 1089. Spotlight counts as
+    //  an app of its own, and so do SpringBoard's own fields (Finder, a name on the desktop): they lie over the app in front, whose wide bar says nothing
+    //  about them. Debug /tmp/msb-pillplace-old: one look decides, as before)
+    if (!pill15 || !hardwareKeyboard || DMTestFlag("/tmp/msb-pillplace-old")) gPillPlace.out = 0;
+    else {
+        uint32_t front = gPillTransientFloor > 0.0 ? 1u : keyboardH >= 1.0 ? 2u : MSBDKeyboardPill16SceneHash([DMActiveApp() bundleIdentifier].UTF8String);
+        if (!MSBDKeyboardPillInBar(&gPillPlace, pillH, gPillMenuOpen, front, CACurrentMediaTime())) pillH = MAX(pillH, 1.0);
+    }
     if (medusa) DMPlaceKeyboardPillIn(medusa, NO, hardwareKeyboard, pillH);
     if (aerialKeyboard) DMPlaceKeyboardPillIn(aerialKeyboard, YES, hardwareKeyboard, pillH);
     if (milkyWayKeyboard) DMPlaceKeyboardPillIn(milkyWayKeyboard, NO, hardwareKeyboard, pillH);
+    if (DMTestFlag("/tmp/macstatusbar-debug")) {   // (1089: each change of place, numbered -- how often the button flies)
+        static BOOL was = NO; static int n = 0;
+        if (gPillMovedAny != was) {
+            was = gPillMovedAny;
+            DMLog([NSString stringWithFormat:@"[pillplace] %d: %@ (remote %.0f keyboardH %.0f, room %d, wide bar's app in front %d)", ++n, was ? @"into the menu bar" : @"to the bottom", remoteH, keyboardH, gPillPlace.x > 0.0, gPillPlace.wideApp != 0]);
+        }
+    }
     DMPillPublishPos(gPillPassPosActive, gPillPassOrientation, gPillPassKeyBottom);
     DMPillUpdateStandIn(gPillPassStandIn, gPillPassStandInKB, gPillPassStandInMic, gPillPassStandInScale, gPillPassStandInTint ?: [UIColor whiteColor]);
     if (milkyWayKeyboard && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) DMMilkyWayKeyboardTurn(milkyWayKeyboard);   // (M-2)

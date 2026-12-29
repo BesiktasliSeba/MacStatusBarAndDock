@@ -3501,7 +3501,7 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
         if (MSBDComposing(_renameField)) return NO;   // (an input method's word: its own keys, Composing.h)
         if (c == UIKeyboardHIDUsageKeyboardEscape && none) { [self dm_endRename:NO]; return YES; }
         if (c == UIKeyboardHIDUsageKeyboardReturnOrEnter && none) { [self dm_endRename:YES]; return YES; }
-        return NO;
+        return NO;   // (Command-A stays without effect here: nobody asks on the desktop when a name loses its ending, a Finder window does)
     }
     NSArray<DMFinderItem *> *sel = [self dm_selectedItems];
     DMFinderWindow *ops = DMFinderOps();

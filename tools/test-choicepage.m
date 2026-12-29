@@ -60,7 +60,9 @@ int main(void) {
         Expect(Row(MSBDChoiceBannerRow(@"mac", NO), 2, YES, nil, nil, nil, NO) && Row(MSBDChoiceBannerRow(@"stock", YES), 2, YES, nil, nil, nil, NO), @"Banner Style: Mac and iPadOS Native, always there");
         Expect(Row(MSBDChoiceBannerRow(@"destra", YES), 2, NO, nil, nil, nil, NO), @"Destra installed: Third-Party, can be picked");
         Expect(Row(MSBDChoiceBannerRow(@"destra", NO), 0, NO, nil, @"Not Installed", nil, NO), @"Destra not installed: on the page all the same, greyed \"Not Installed\", no GET (no page of its developer's left; KT 3 Nov)");
-        Expect(!MSBDChoiceBannerThirdPartyFooter(YES, YES) && !MSBDChoiceBannerThirdPartyFooter(NO, NO) && !MSBDChoiceBannerThirdPartyFooter(NO, YES), @"Third-Party footer: nothing while Destra is on, or not there");
+        Expect(!MSBDChoiceBannerThirdPartyFooter(YES, YES), @"Third-Party footer: nothing while Destra is on");
+        Expect([MSBDChoiceBannerThirdPartyFooter(NO, NO) isEqual:@"Destra is another developer's tweak for Mac-style banners. It is optional: the Mac banners are built in."] && [MSBDChoiceBannerThirdPartyFooter(NO, YES) isEqual:MSBDChoiceBannerThirdPartyFooter(NO, NO)],
+               @"  ... Destra not installed: what it is, and that it is optional");
         Expect([MSBDChoiceBannerThirdPartyFooter(YES, NO) isEqual:@"Destra is turned off in its own settings. Turn on Enabled in Settings > Destra to see its banners."], @"  ... Destra off in its own settings: says where to turn it on");
         Expect([MSBDChoiceBannerGroupFooter(kMSBDBannerMac, NO, NO, 0) isEqual:@"Banners appear at the top right. Only the chosen banner style is loaded."], @"the group's footer, Mac: where ours appear, only the chosen loads");
         Expect([MSBDChoiceBannerGroupFooter(kMSBDBannerStock, YES, YES, 0) isEqual:@"Only the chosen banner style is loaded."] && [MSBDChoiceBannerGroupFooter(kMSBDBannerDestra, YES, YES, 0) isEqual:@"Only the chosen banner style is loaded."],

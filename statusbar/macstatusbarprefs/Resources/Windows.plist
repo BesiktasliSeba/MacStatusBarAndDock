@@ -147,7 +147,7 @@
 			<key>label</key>
 			<string>Double-Tap a Title Bar to</string>
 			<key>staticTextMessage</key>
-			<string>What a double tap on a window's title bar does, as on a Mac. Fill makes the window fill the desktop. Zoom makes it as large as it fits, keeping its shape. Double-tap again to go back to the size the window had before.</string>
+			<string>What a double tap on a window's title bar does, as on a Mac. Fill makes the window fill the desktop. Zoom makes it as large as it fits, keeping its shape. Double-tap again to go back to the size the window had before. Until a choice is made, Finder and TextEdit windows zoom and app windows do nothing.</string>
 			<key>validTitles</key>
 			<array>
 				<string>Fill</string>

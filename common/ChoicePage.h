@@ -84,8 +84,10 @@ static inline NSDictionary *MSBDChoiceBannerRow(NSString *value, BOOL destraInst
     }
     return MSBDChoiceRowMake(2, YES, nil, nil, nil, NO);   // (ours and iPadOS's own: always there)
 }
-// The Banner Style page's Third-Party footer: Destra installed but switched off in its own settings shows nothing when picked (nil otherwise).
+// The Banner Style page's Third-Party footer: Destra installed but switched off in its own settings shows nothing when picked; not installed: what
+// it is, and that nothing needs it (GitHub 15: its greyed "Not Installed" row alone made a user ask). nil otherwise.
 static inline NSString *MSBDChoiceBannerThirdPartyFooter(BOOL destraInstalled, BOOL destraOwnOn) {
+    if (!destraInstalled) return @"Destra is another developer's tweak for Mac-style banners. It is optional: the Mac banners are built in.";
     return destraInstalled && !destraOwnOn ? @"Destra is turned off in its own settings. Turn on Enabled in Settings > Destra to see its banners." : nil;
 }
 // The Notifications group's footer on the Status Bar page: where ours appear, that only the chosen style loads, Destra picked but switched off in

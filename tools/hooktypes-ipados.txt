@@ -358,6 +358,7 @@
 15.6.1	-[_UIContextMenuListView layoutSubviews]	v16@0:8
 15.6.1	-[_UIContextMenuView layoutSubviews]	v16@0:8
 15.6.1	-[_UISceneLayerHostContainerView dealloc]	v16@0:8
+15.6.1	-[_UISceneLayerHostContainerView _adjustHostViewFrameAlignment:]	v24@0:8@16
 15.6.1	-[_UIStatusBar _updateRegionItems]	v16@0:8
 15.6.1	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 15.6.1	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16

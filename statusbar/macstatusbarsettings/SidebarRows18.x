@@ -20,6 +20,7 @@
 //  - A tap opens the row's page in the detail column (made the way a list makes a row's page: -controllerForSpecifier:), on top of the page shown
 //    there, with no Back to it (15-17: a sidebar row's page is the column's first page); Apple's row loses its highlight while ours has it. A tap
 //    on Apple's row takes ours away again (SwiftUI shows Apple's page; the same row as before: our page is taken off).
+//    One of ours in place of another goes through Apple's page below for a moment: a picture of the column lies over it meanwhile (-cover:for:).
 //  - A narrow window (one column): SwiftUI makes another list then, the first page of a column of its own (the split view's compact column); our
 //    footer goes into that one, and a tap pushes the page on it, with Back, as Apple's rows do. Where that list is not there or not as expected
 //    our rows are in General while the window is narrow (SRLook: the list in use decides, looked at again each time the columns change).
@@ -43,7 +44,7 @@
 // Hold switches: MSBD_SIDEBAR18_SHIPPED and MSBD_SIDEBAR18_IN_PLACE (common/SidebarRows18.h); debug builds: /tmp/msbd-sidebar18-atend = as if
 // the places were not known (all after Apple's last row), /tmp/msbd-nosidebar18 = as if held (our group in General),
 // /tmp/msbd-sidebar18-noonecolumn = as if a narrow window's list were not there, /tmp/msbd-sidebar18-hide = the row with the name in this file goes
-// without room too (a card's first or last row).
+// without room too (a card's first or last row), /tmp/msbd-sidebar18-nocover = no picture over the column between two pages of ours.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <notify.h>
@@ -211,6 +212,10 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 @property (nonatomic, strong) NSIndexPath *lent;                      // (as in the last visit)
 @property (nonatomic, weak) UIViewController *leaving;                // (our page a tap on Apple's row takes off)
 @property (nonatomic) NSUInteger asks;                                // (rows asked for so far: the newest counts)
+@property (nonatomic, strong) UIView *cover;                          // (the column's picture over it while one page of ours takes the place of another: -cover:for:)
+@property (nonatomic, weak) UIViewController *coverFor;               // (... until this page is on screen)
+@property (nonatomic) NSUInteger coverSeries;                         // (... its looks so far: the newest series counts)
+@property (nonatomic) CFAbsoluteTime coverAt;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *asked;   // (our switches: what was asked for, when)
 @property (nonatomic, strong) MSBDSR18Host *host;
 @property (nonatomic, strong) UICollectionViewCellRegistration *cellReg, *resultReg;
@@ -881,6 +886,7 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
     NSUInteger ours = SRFirstOfOurs(nav), all = nav.viewControllers.count, keep = ours == NSNotFound ? all : ours;
     BOOL two = [self twoColumns];
     SRLog([NSString stringWithFormat:@"open %@ (%@) %@ on %@ (%lu of %lu pages stay)", row.identifier, NSStringFromClass([page class]), two ? @"in the detail column" : @"in the one column", NSStringFromClass([nav class]), (unsigned long)keep, (unsigned long)all]);
+    if (self.cover || MSBDSR18Uncovers(two, keep, all)) [self cover:nav for:page];
     void (^put)(void) = ^{
         if (self.visit != v) return;
         [nav pushViewController:page animated:!two];
@@ -890,6 +896,52 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
     if (keep == 0 || keep == all) { put(); return; }
     [nav popToViewController:nav.viewControllers[keep - 1] animated:NO];
     dispatch_async(dispatch_get_main_queue(), put);   // (SwiftUI's navigation takes note of the ones gone before it is given the next)
+}
+// One page of ours in place of another: a picture of the column, as it is on the glass now, over the column until the next page is on screen in it
+// (common/SidebarRows18.h MSBDSR18Uncovers: why the page below comes up on the way). Nothing of the column's own is touched for it, and it goes by
+// itself in any case. One that is there already stays, for the newest page: what is under it then is not to be seen either.
+- (void)cover:(UINavigationController *)nav for:(UIViewController *)page {
+#if DEBUG
+    if (access("/tmp/msbd-sidebar18-nocover", F_OK) == 0) return;   // (as in 1.9.5.3)
+#endif
+    UIView *column = nav.viewIfLoaded;
+    if (!column.window) return;
+    if (!self.cover || self.cover.superview != column) {
+        [self uncover:@"another column"];
+        UIView *picture = [column snapshotViewAfterScreenUpdates:NO];   // (what the screen shows by now; nothing is laid out or drawn for it)
+        if (!picture) return;
+        picture.frame = column.bounds;
+        picture.layer.zPosition = 1000;                // (over the column's bar as well, whichever of the two is put in last)
+        picture.userInteractionEnabled = YES;          // (a touch meant for the page in the picture does not reach a row of the page below)
+        picture.accessibilityElementsHidden = YES;
+        [UIView performWithoutAnimation:^{ [column addSubview:picture]; }];
+        self.cover = picture;
+        self.coverAt = CFAbsoluteTimeGetCurrent();
+        SRLog(@"the column's picture over it");
+    }
+    self.coverFor = page;
+    [self coverLook:++self.coverSeries left:MSBD_SR18_COVER_LOOKS];
+}
+- (void)coverLook:(NSUInteger)series left:(int)left {
+    __weak MSBDSR18Sidebar *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MSBD_SR18_COVER_LOOK * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf coverLooked:series left:left - 1]; });
+}
+- (void)coverLooked:(NSUInteger)series left:(int)left {
+    UIView *column = self.cover.superview;
+    if (!self.cover || series != self.coverSeries) return;   // (gone, or a newer page's looks go on)
+    MSBDSR18Visit *v = self.visit;
+    UIViewController *page = self.coverFor;
+    BOOL wanted = page && v.page == page && column && v.nav.viewIfLoaded == column && [self twoColumns] && CGSizeEqualToSize(self.cover.bounds.size, column.bounds.size);
+    BOOL there = wanted && SROnScreenIn(page, v.nav) && page.viewIfLoaded.bounds.size.height >= 1;
+    if (MSBDSR18CoverGoes(wanted, there, v.nav.transitionCoordinator != nil, left)) [self uncover:there ? @"the page is there" : wanted ? @"the page did not come" : @"not wanted any more"];
+    else [self coverLook:series left:left];
+}
+- (void)uncover:(NSString *)why {
+    UIView *picture = self.cover;
+    if (!picture) return;
+    self.cover = nil;
+    [picture removeFromSuperview];
+    SRLog([NSString stringWithFormat:@"the column's picture off after %.0f ms: %@", (CFAbsoluteTimeGetCurrent() - self.coverAt) * 1000, why]);
 }
 // The row's page, made the way a list makes a row's page; told in plain words when it can't be.
 - (UIViewController *)pageFor:(PSSpecifier *)row over:(UINavigationController *)nav {

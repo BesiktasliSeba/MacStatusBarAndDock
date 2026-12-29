@@ -3960,6 +3960,23 @@ static void DMZetsuAdoptContent(UIView *host, UIView *v) {
 }
 %end
 %end
+// iPadOS 15: UIKit places each host of an app's scene at minus the scene's place on the screen (-_adjustHostViewFrameAlignment:, transform and frame; read
+// in 15.6.1's UIKitCore): right inside the app's stage, wrong in Aerial's keyboard window, and after the hook above. Seen on the M1 (1090): at each new
+// TITLE of the app's scene the bar above the Dock jumped up by the window's top (54 pt) and stood there until the next look, up to 1 s at rest -- about once a
+// second in a terminal whose program writes its state into the title, with the Keyboard Button on or off. Put back at once, before it is drawn; the look
+// stays as the backstop. Debug /tmp/msb-akbplace-old: as before.
+%group AerialKeyboardPlace15
+%hook _UISceneLayerHostContainerView
+- (void)_adjustHostViewFrameAlignment:(UIView *)host {
+    %orig;
+    static BOOL busy = NO;
+    if (busy || ![host isKindOfClass:objc_getClass("_UIKeyboardLayerHostView")] || ![NSStringFromClass([host.window class]) isEqualToString:@"AerialKeyboardWindow"] || DMTestFlag("/tmp/msb-akbplace-old")) return;
+    busy = YES;
+    DMAerialKeyboardOut(@"placed");
+    busy = NO;
+}
+%end
+%end
 // An app's picture that Aerial 5 lets go of while the app's scene lives on (1.9.5): UIKit's view for it (_UISceneLayerHostContainerView) aborts SpringBoard
 // in its -dealloc unless it was invalidated before ("Must be invalidated before deallocating", iPadOS 15.6.1: an app opened again while its quit still
 // ended, and earlier an app that ended while its window was opening). Aerial leaves that to the scene's own end, which does not come for the app's next
@@ -6312,6 +6329,11 @@ MSBD_INTERNAL void DMTryHookAerial(int attempt) {
         if (gAerialFlavor == 5 && objc_getClass("_UIKeyboardLayerHostView")) {
             %init(AerialKeyboardHost);   // (a UIKit class, not Aerial's: the keyboard host leaves the app's stage as it arrives, DMAerialKeyboardOut)
             DMLog(@"[aerial] keyboard host hook installed (moved into Aerial's keyboard window at once)");
+            Method placeM = class_getInstanceMethod(objc_getClass("_UISceneLayerHostContainerView"), NSSelectorFromString(@"_adjustHostViewFrameAlignment:"));   // (read on 15.6.1 alone: on another 15 with other types it stays out)
+            if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15 && placeM && !strcmp(method_getTypeEncoding(placeM) ?: "", "v24@0:8@16")) {
+                %init(AerialKeyboardPlace15);   // (a UIKit class, not Aerial's)
+                DMLog(@"[aerial] keyboard host kept in its place when iPadOS places it again");
+            }
         }
         if (gAerialFlavor == 5 && [objc_getClass("_UISceneLayerHostContainerView") instancesRespondToSelector:@selector(invalidate)]) {
             %init(AerialSceneHostNet);   // (a UIKit class, not Aerial's)

@@ -1561,7 +1561,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         // right end for the titles (1.8.9.5, common/BarEnds.h MSBDBarEndWithPills: the left half no longer keeps the titles off them).
         CGFloat pillsFrom = left;
         left = DMLALayoutPills(fg, left, timeCentre.y, k);
-        if (left < CGFLOAT_MAX && fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0) gStatusIconsLeft = rtl ? 0.0 : left;   // (the keyboard button's place: left-to-right only, see DMPlaceKeyboardPill)
+        if (left < CGFLOAT_MAX && fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0 && (!fg.window.screen || fg.window.screen == [UIScreen mainScreen] || DMTestFlag("/tmp/msb-pillanchor-old"))) gStatusIconsLeft = rtl ? 0.0 : left;   // (the keyboard button's place: left-to-right only, see DMPlaceKeyboardPill; never a display's bar, whose icons start beyond the iPad's edge: the button was thrown there and back, 1089)
         if (left < pillsFrom) { rightLead = MSBDBarEndWithPills(rightLead, left); rightLeadOther = MSBDBarEndWithPills(rightLeadOther, left); }
         // (the 16-18 keyboard button's place, either direction; 0: this bar has no status icons, as beside another app in landscape, where iPadOS
         //  gives them to the other bar -- never the last bar's start, which lay beyond this one's end)

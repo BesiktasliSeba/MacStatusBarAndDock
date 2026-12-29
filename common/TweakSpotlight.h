@@ -87,8 +87,9 @@ static NSArray<NSDictionary *> *MTSOwnRows(void) {
         [rows addObject:os <= 16 ? @{@"pane": @"STORE", @"paneTitle": @"App Store", @"row": @"MSBD_APPSTORE_UPDATES_TAB", @"title": @"Updates Tab in App Store", @"group": @"App Store"}
                                  : @{@"pane": @"General", @"paneTitle": @"General", @"row": @"MSBD_APPSTORE_UPDATES_TAB", @"title": @"Updates Tab in App Store", @"group": @"App Store"}];
         [rows addObject:@{@"pane": @"DISPLAY", @"paneTitle": @"Display & Brightness", @"row": @"MSBD_HIDE_LARGE_TITLES", @"title": @"Hide Large Titles", @"group": @"Apple Apps"}];
-        [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"MSBD_SIDEBAR_SEARCH", @"title": @"Search Field in Settings", @"group": @"Settings Search"}];
-        [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"SEARCH_TWEAK_SETTINGS", @"title": @"Show Tweak Settings in Search", @"group": @"Settings Search"}];
+        // (not on 18: General has no Settings Search group there, AppleAppRows.x)
+        if (os <= 17) [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"MSBD_SIDEBAR_SEARCH", @"title": @"Search Field in Settings", @"group": @"Settings Search"}];
+        if (os <= 17) [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"SEARCH_TWEAK_SETTINGS", @"title": @"Show Tweak Settings in Search", @"group": @"Settings Search"}];
     }
     // (1.9.5: the Displays page, by way of the Desktop page: its own row is in the list only while a display is connected, common/SettingsRoot.h MSBDDisplaysLink)
     if (MSBDMacStatusBarActive() && os >= 15 && os <= 18) {

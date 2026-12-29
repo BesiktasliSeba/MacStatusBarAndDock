@@ -3,7 +3,7 @@
 // nothing (chargehelper/main.m FreshCopyIfIdle): nothing of ours held, the cable out, no start loop, at most every 10 minutes; the fresh job
 // (--fresh-copy) lets go of nothing and counts no start. tools/chargejob-sim.h runs the job; its exec is played as one that failed (the job goes
 // on as before and says so), so what is checked is when the job asks for it. Scenarios (one per run): unplugged, holding, cut, plugged,
-// unchanged, startloop, freshstart.
+// unchanged, startloop, freshstart, freshstart-soc.
 #include "chargejob-sim.h"
 
 static void Looks(int minutes) { SimMinutes(minutes); }
@@ -103,6 +103,23 @@ int main(int argc, char **argv) {
             Expect("  ... says so, and runs as the job (publishes its state)", SimLogHas("started over as a fresh process") && SimWord() != 0);
             B.soc = 80; B.cable = 1; SimPowerSourceChanged(); Looks(2);
             Expect("  ... and holds at the limit as the job does", SimOursHeld() > 0 && SimPublishedState() == kMSBDChargeStateOnHold);
+        } else if (!strcmp(s, "freshstart-soc")) {   // (1.9.5.3.1) the fresh job on iPadOS 18, its cable out: the hold an ordinary start chooses there (iPadOS's own charge limit), not powerd's ChargeInhibit, which that charger ignores (charged to 100 %)
+            SimA12ZSoc(); SimSettings(80, 1); B.soc = 60; B.cable = 0;
+            SimStartJob(500);
+            Expect("an ordinary start, the cable out: iPadOS's own charge limit is chosen", gSoc == 1 && SimLogHas("SMC charger"));
+            SimKill(500);
+            gBattery = 0; gPMU = NO; gSoc = 0; gSmcHold = 0;   // (what the exec leaves empty: a new process)
+            [[NSFileManager defaultManager] removeItemAtPath:@kLogFile error:nil];
+            gSimJobPid = 500; SimProcStart(500, "msbdcharge");
+            int was = gSimPid; gSimPid = 500;
+            char *av[] = { "msbdcharge", "--fresh-copy", NULL };
+            msbdcharge_main(2, av);
+            gSimPid = was;
+            Expect("the fresh start, the cable out: it found the battery before it chose", SimLogHas("started over as a fresh process") && !SimLogHas("started (no charger") && gSoc == 1);
+            B.soc = 80; B.cable = 1; SimPowerSourceChanged(); Looks(2);
+            Expect("  ... at 80 % on the cable: held by iPadOS's own charge limit, not by ChargeInhibit", SimSocLive() == 1 && !SimHeldBy(500, "ChargeInhibit") && SimPublishedState() == kMSBDChargeStateOnHold);
+            Looks(60);
+            Expect("  ... an hour on: still about 80 %, not 100 %", B.soc <= 82);
         } else { printf("unknown scenario %s\n", s); return 2; }
     }
     return SimDone();

@@ -162,6 +162,9 @@ int main(void) {
         Check(MSBDSR18SwitchShows(NO, YES, YES, 0) && MSBDSR18SwitchShows(NO, YES, YES, 1.5) && !MSBDSR18SwitchShows(YES, YES, NO, 0.5), @"switch: no jump back while the answer is on its way");
         Check(!MSBDSR18SwitchShows(NO, YES, YES, MSBD_SR18_SWITCH_WAIT) && MSBDSR18SwitchShows(YES, YES, NO, 60), @"switch: no answer in time: what is");
         Check(MSBDSR18SwitchShows(YES, NO, NO, 0) && !MSBDSR18SwitchShows(NO, NO, YES, 0) && MSBDSR18SwitchShows(YES, YES, NO, -5), @"switch: nothing asked (or the clock set back): what is");
+        // one page of ours in place of another: covered only while a page of Apple's below would show, off once the page is there or the looks are used up
+        Check(MSBDSR18Uncovers(YES, 1, 2) && MSBDSR18Uncovers(YES, 2, 4) && !MSBDSR18Uncovers(YES, 1, 1) && !MSBDSR18Uncovers(YES, 0, 1) && !MSBDSR18Uncovers(NO, 1, 2), @"the column covered: ours to ours in two columns only");
+        Check(!MSBDSR18CoverGoes(YES, NO, NO, 1) && !MSBDSR18CoverGoes(YES, YES, YES, 1) && MSBDSR18CoverGoes(YES, YES, NO, 60) && MSBDSR18CoverGoes(NO, NO, YES, 60) && MSBDSR18CoverGoes(YES, NO, YES, 0), @"the picture goes: the page there and nothing moving, not wanted any more, or at the last look");
     }
     printf("%s test-sidebarrows18: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails ? 1 : 0;

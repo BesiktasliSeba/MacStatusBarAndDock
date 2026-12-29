@@ -188,7 +188,11 @@ int main(void) {
         gAARTestOS = 18;
         PSListController *g18 = Page("PSGGeneralController", GeneralRows());
         Specifiers(g18); Spin(0.05);
-        Expect(Count(g18, @"MSBD_APPSTORE_UPDATES_TAB") == 1 && Count(g18, @"MSBD_SIDEBAR_SEARCH") == 1, @"17/18: Updates Tab in App Store in General, with Settings Search");
+        Expect(Count(g18, @"MSBD_APPSTORE_UPDATES_TAB") == 1 && Count(g18, @"MSBD_SIDEBAR_SEARCH") == 0 && Count(g18, @"MSBD_SETTINGS_SEARCH_GROUP") == 0, @"18: Updates Tab in App Store in General, no Settings Search group (nothing there answers its switches)");
+        gAARTestOS = 17;
+        PSListController *g17 = Page("PSGGeneralController", GeneralRows());
+        Specifiers(g17); Spin(0.05);
+        Expect(Count(g17, @"MSBD_APPSTORE_UPDATES_TAB") == 1 && Count(g17, @"MSBD_SIDEBAR_SEARCH") == 1, @"17: Updates Tab in App Store in General, with Settings Search");
         gAARTestOS = 16;
 
         // 305-F6 (1): Show Tweak Settings in Search greyed while Search Field in Settings is off, stored as a switch writes it or as a number

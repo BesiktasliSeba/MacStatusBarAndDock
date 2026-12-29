@@ -2338,6 +2338,10 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     // (the software keyboard: the keyboard pill, focus and the Dock floor follow at once)
     [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { MSBDIdleWakeAll(); }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { MSBDIdleWakeAll(); }];
+    // (iPadOS 15: the small keyboard button opens into a bar and closes again with a new frame alone; at rest that was seen up to a second later, the bar cut
+    //  out up in the menu bar meanwhile, 1089. Only the windows' look wakes: the bar's, the pointer's and the Dock's rest on. Debug /tmp/msb-barwake-old)
+    if (MSBDKeyboardPillWindowMoveOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion))
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { if (gTidyKeyboardPill && !DMTestFlag("/tmp/msb-barwake-old")) DMWatcherWakeNow(); }];
     DMBannerStyleInit(!DMCtorSkip("banners"));   // Banner Style and the Mac-style notification banners (their hooks unless Destra is the style; nothing asked of SpringBoard)
     if (!DMCtorSkip("ctxmenus")) DMContextMenusInit();   // macOS-style Haptic Touch menus (UIKit's context menu views; hooks only)
     if (!DMCtorSkip("audio")) dispatch_async(dispatch_get_main_queue(), ^{ DMAudioRepublishSaved(); });   // per-app audio levels (notify state is lost on a respring); on the first main-queue turn, before any app can start playing (audio audit F16: it waited 2 s, and apps played at full volume meanwhile)

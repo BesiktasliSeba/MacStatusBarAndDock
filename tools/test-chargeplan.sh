@@ -30,6 +30,33 @@ M=../chargehelper/main.m
 check() { if "${@:2}"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 check "the job's lock is an exclusive, non-blocking flock on a file in its state folder, kept for its life" bash -c "grep -q 'flock(f, LOCK_EX | LOCK_NB)' $M && grep -q 'kStateDir \"/chargelimit.lock\"' $M"
 check "  ... taken before ResetCharging, the job's first lever (and by --reset before its own)" bash -c "awk '/^int main\\(/,0' $M | grep -E 'if \\(!JobLockTake\\(\\)\\)|ResetCharging\\(nil, NO, NO\\)' | head -1 | grep -q 'JobLockTake' && awk '/^int main\\(/,0' $M | grep -E 'jobRuns = !JobLockTake\\(\\)|ResetCharging\\(@\"--reset\"' | head -1 | grep -q 'JobLockTake'"
+# (1.9.5.3.1) the lock is root's alone: flock asks for no write access, so whoever could open the file for reading could hold it, and the job then ended at every
+# start. The real JobLockTake on a folder of its own: a lock that an earlier version made (0644) is 0600 after the take, and a new one is made so.
+lock_row() {   # $1 main.m, $2 dir: 0 when the lock is right
+  mkdir -p "$2" || return 1
+  { printf '#import <Foundation/Foundation.h>\n#include <sys/file.h>\n#include <sys/stat.h>\n#include <sys/wait.h>\n#include <fcntl.h>\n#include <unistd.h>\n#define kStateDir "%s/state"\n' "$2"
+    awk 'index($0, "static BOOL JobLockTake(void) {") == 1 {f=1} f {print} f && /^}/ {exit}' "$1"
+    cat <<'EOM'
+static int Mode(void) { struct stat s; return stat(kStateDir "/chargelimit.lock", &s) == 0 ? (int)(s.st_mode & 07777) : -1; }
+static int Second(void) { pid_t p = fork(); if (!p) { int f = open(kStateDir "/chargelimit.lock", O_RDONLY); _exit(f >= 0 && flock(f, LOCK_EX | LOCK_NB) == 0 ? 1 : 0); } int st = 0; waitpid(p, &st, 0); return WEXITSTATUS(st); }
+int main(int argc, char **argv) {
+    umask(022); mkdir(kStateDir, 0755); unlink(kStateDir "/chargelimit.lock");
+    if (argc > 1) { int f = open(kStateDir "/chargelimit.lock", O_RDWR | O_CREAT, 0644); fchmod(f, 0644); close(f); if (Mode() != 0644) return 3; }
+    if (!JobLockTake() || !JobLockTake()) return 4;   // (asked twice: still ours)
+    if (Mode() != 0600) return 5;
+    return Second() ? 6 : 0;   // (and it is held: a second one does not get it)
+}
+EOM
+  } > "$2/lock.m"
+  clang -fobjc-arc -Wall -framework Foundation -o "$2/lock" "$2/lock.m" || return 9
+  "$2/lock" old && "$2/lock"
+}
+check "the lock of an earlier version (0644) is root's alone (0600) after the take, a new one is made so, and it is held" lock_row "$M" "$W/lock"
+sed 's/^    if (f >= 0) fchmod(f, 0600);$//' "$M" > "$W/lock-nochmod.m"
+check "  ... made to fail: the earlier version's lock left as it is" bash -c "! cmp -s '$M' '$W/lock-nochmod.m'"
+if lock_row "$W/lock-nochmod.m" "$W/lock2"; then echo "FAIL  altered copy not caught: no fchmod"; fails=1; else echo "PASS  altered copy caught: no fchmod"; fi
+sed 's/^    if (f >= 0) fchmod(f, 0600);$//; s/O_RDWR | O_CREAT | O_CLOEXEC, 0600)/O_RDWR | O_CREAT | O_CLOEXEC, 0644)/' "$M" > "$W/lock-open.m"
+if lock_row "$W/lock-open.m" "$W/lock3"; then echo "FAIL  altered copy not caught: the lock as up to 1.9.5.3"; fails=1; else echo "PASS  altered copy caught: the lock as up to 1.9.5.3"; fi
 check "an unknown argument: usage, exit 2" grep -q 'return help ? 0 : 2;' "$M"
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$M"; }   # one function of main.m, from its first line to its closing brace
 why() {   # (1.8.8.1) the reason by the tested rule only, from the look's reading, published with the state; its own hold and cut never get one

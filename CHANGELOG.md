@@ -2,6 +2,21 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.3.1
+
+### Fixes
+- Charge Limit on iPadOS 18: with a limit set, the iPad could charge to 100% after iPadOS had restarted its settings service while the cable was out, for example when a tweak was installed. It stops at your limit again.
+- Security: only the tweak's own part with full rights can use the Charge Limit's lock file.
+- iPadOS 18: tapping from one of the tweak's pages in Settings to another no longer shows General for a moment.
+- iPadOS 15 with Aerial 5: in a window, the keyboard bar no longer flashes above the Dock each time the app changes its title, as terminals such as NewTerm do.
+- iPadOS 15, with **Control Center Style** set to Mac: Control Center no longer moves up a little each time it closes with its Wi-Fi, Bluetooth or Sound page open.
+- Finder: the date, size and kind of a selected file in a list are white on the blue and easier to read.
+- iPadOS 18: the Settings Search group is gone from Settings > General. Its two switches did nothing there, because Settings on iPadOS 18 has its own search field.
+
+### Improvements
+- Settings now answers four questions where they come up: how to make the status bar transparent, what Destra is, where the Mac Control Center is, and why Launchpad can be missing from the Dock.
+- **Double-Tap a Title Bar to** in Settings > Windows & Multitasking says Not Set until you make a choice, and its page says what a double tap does until then.
+
 ## 1.9.5.3
 
 ### New

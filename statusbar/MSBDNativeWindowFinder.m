@@ -7193,6 +7193,7 @@ static void DMFinderUndoOver(void) {
 #include "../common/StickyNotes.h"   // (MSBD_NOTE_TRASH_ORIGIN)
 static void DMStickyPutBack(NSString *path, void (^done)(NSError *e));
 static void DMStickyUndoTrash(NSArray<NSArray<NSString *> *> *pairs, DMFinderWindow *window);
+static BOOL DMTextViewEditKey(UITextView *text, UIKey *key, BOOL editable);   // (TextEdit's Command editing keys, for a name being edited too)
 static void DMFinderPushUndo(NSString *kind, NSString *what, NSArray<NSArray<NSString *> *> *pairs) {
     if (!pairs.count) return;
     if (!gFinderRedoKeep) [gFinderRedo removeAllObjects];
@@ -7764,7 +7765,7 @@ static BOOL DMFinderOtherVolume(NSString *src, NSString *dir) { struct stat a, b
     UIImageView *iv = [cell.contentView viewWithTag:10];
     if (!iv) {
         iv = [UIImageView new]; iv.tag = 10; iv.contentMode = UIViewContentModeScaleAspectFit; iv.accessibilityIgnoresInvertColors = YES; [cell.contentView addSubview:iv];   // (Smart Invert leaves pictures as they are, like Apple's own icons: 1.3.3, audit L-3)
-        for (NSInteger t = 11; t <= 14; t++) { UILabel *l = [UILabel new]; l.tag = t; l.font = [UIFont systemFontOfSize:t == 11 ? 13.0 : 11.5]; l.lineBreakMode = NSLineBreakByTruncatingMiddle; [cell.contentView addSubview:l]; }
+        for (NSInteger t = 11; t <= 14; t++) { UILabel *l = [UILabel new]; l.tag = t; l.font = [UIFont systemFontOfSize:t == 11 ? 13.0 : 11.5]; l.lineBreakMode = NSLineBreakByTruncatingMiddle; l.highlightedTextColor = [UIColor colorWithWhite:1.0 alpha:0.9]; [cell.contentView addSubview:l]; }   // (a selected row's date, size and kind: light on the blue, as on a Mac)
     }
     CGFloat h = tv.rowHeight;
     iv.frame = CGRectMake(20, (h - 18) / 2.0, 18, 18);
@@ -7779,6 +7780,7 @@ static BOOL DMFinderOtherVolume(NSString *src, NSString *dir) { struct stat a, b
     objc_setAssociatedObject(cell, kFinderCellSizePathKey, it.dir ? it.path : nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (it.dir && cols.size >= 0 && MSBDFolderSizeWanted(it.dir, it.alias, it.locked, it.cloud) && ![_sizeChecked containsObject:it.path]) DMFinderSizeAsk(it.path, self, NO);   // (its size, in the background: DMFinderSizeAsk)
     n.textColor = it.locked ? [UIColor secondaryLabelColor] : [UIColor labelColor];
+    n.highlightedTextColor = [UIColor colorWithWhite:1.0 alpha:it.locked ? 0.9 : 1.0];
     for (UILabel *l in @[d, z, k]) l.textColor = [UIColor secondaryLabelColor];
     cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.imageView.image = nil;
     cell.backgroundColor = (ip.row % 2) ? [[UIColor labelColor] colorWithAlphaComponent:0.03] : [UIColor clearColor];
@@ -8245,11 +8247,11 @@ static BOOL DMFinderOtherVolume(NSString *src, NSString *dir) { struct stat a, b
         if (esc) { [sh dm_cancel]; return YES; }
         return YES;   // (nothing else reaches the window behind its sheet)
     }
-    if (_renameField) {   // (a name being edited in place: its field has the keys, except Return (rename) and Esc (keep the old name))
+    if (_renameField) {   // (a name being edited in place: its field has the keys, except Return (rename), Esc (keep the old name) and the Command editing keys)
         if (MSBDComposing(_renameField)) return NO;   // (an input method's word: its own keys, Composing.h)
         if (esc) { [self dm_endRename:NO]; return YES; }
         if (key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter && none) { [self dm_endRename:YES]; return YES; }
-        return NO;
+        return DMTextViewEditKey((UITextView *)(id)_renameField, key, YES);   // (Command-A takes the ending too, as on a Mac; C / X / V / Z: the name's, never the files' behind it)
     }
     if ([self dm_typingInSearch]) {   // (typing in Search: the field has the keys, except Esc -- it clears the search and ends the typing, as on a Mac -- and Command-W)
         if (esc && MSBDComposing(_search.searchTextField)) return NO;
@@ -10135,9 +10137,9 @@ __attribute__((noinline)) static BOOL DMTextViewEditKey(UITextView *text, UIKey 
             if (cmd && text.undoManager.canUndo) { [text.undoManager undo]; return YES; }
             if (cmdShift && text.undoManager.canRedo) { [text.undoManager redo]; return YES; }
             return cmd || cmdShift;
-        case UIKeyboardHIDUsageKeyboardC: if (cmd) { [text copy:nil]; DMNoteOwnPasteboardCopy(); return YES; } break;
+        case UIKeyboardHIDUsageKeyboardC: if (cmd) { if (text.selectedTextRange.empty) return YES; [text copy:nil]; DMNoteOwnPasteboardCopy(); return YES; } break;   // (only the caret: copy: would empty the clipboard, seen on 15.6.1)
         case UIKeyboardHIDUsageKeyboardV: if (cmd && editable) { [text paste:nil]; return YES; } break;
-        case UIKeyboardHIDUsageKeyboardX: if (cmd && editable) { [text cut:nil]; DMNoteOwnPasteboardCopy(); return YES; } break;
+        case UIKeyboardHIDUsageKeyboardX: if (cmd && editable) { if (text.selectedTextRange.empty) return YES; [text cut:nil]; DMNoteOwnPasteboardCopy(); return YES; } break;
         case UIKeyboardHIDUsageKeyboardA: if (cmd) { [text selectAll:nil]; return YES; } break;
         default: break;
     }

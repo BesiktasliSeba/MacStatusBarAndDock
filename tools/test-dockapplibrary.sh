@@ -42,5 +42,13 @@ check "  ... the functions follow the recents' own parked-update code (gDMSugges
   "awk '/^static __weak id gDMSuggestionsVC = nil;/{a=NR} /^static void DMDockRunParkedUpdates\\(NSString \\*why\\) \\{/{b=NR} END{exit !(a && b && a < b)}' $D"
 check "sweep of the Dock page: Downloads From's Safari row is read fresh (its domain synchronised first: no notification is posted for it, and the Safari answer came one use late)" \
   "fn 'static NSArray<DMDownloadSource *> *DMSources(void) {' $DL && before 'CFPreferencesAppSynchronize(DM_DOMAIN);' 'CFPropertyListRef s = CFPreferencesCopyValue(CFSTR(\"downloadsSafari\")'"
+# (1.9.5.3.1, GitHub 15) Launchpad Icon on and no Launchpad in the Dock: it is drawn in the App Library's place (Dock.x), so the group says that Apple's switch must be on; on 15 and 16
+# that switch is the row above, on 17 and 18 Apple gives no row and the text names Apple's page, as our own group on this page does (test-lastpage).
+check "the App Library group says why Launchpad may be missing: under Apple's switch on 15 and 16, with Apple's page's name on 17 and 18" \
+  "awk '/^- \\(NSArray \\*\\)specifiers \\{/{f=1} f {print} f && /^\\}/ {exit}' $P > \$W/pg \
+   && [ \$(grep -cF 'stringWithFormat:@\"Launchpad takes the App Library'\\''s place in the Dock, so it shows only while Show App Library in Dock is on. Home Screen options are in %@.%@\"' \$W/pg) = 1 ] \
+   && grep -qF 'if (!lib.count && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17) for (PSSpecifier *group in specs) {' \$W/pg \
+   && grep -qF '[group setProperty:@\"Launchpad takes the App Library'\\''s place in the Dock. If it is missing, turn on Show App Library in Dock in Settings > Home Screen & App Library.\" forKey:@\"footerText\"];' \$W/pg \
+   && awk '/for \\(NSUInteger i = 0; i < specs.count && lib.count; i\\+\\+\\)/{a=NR} /if \\(!lib.count && /{b=NR} END{exit !(a && b && a < b)}' \$W/pg"
 check "no em dash in what this item added" "! grep -q \$'\\xe2\\x80\\x94' $H"
 exit $fails

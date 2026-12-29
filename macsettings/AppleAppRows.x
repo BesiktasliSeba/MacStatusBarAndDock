@@ -154,6 +154,7 @@ static NSArray *AARRows(AARPage kind, AARPrefs *p) {
             return @[AARGroup(@"MSBD_LARGE_TITLES_GROUP", nil, @"Apple's apps, such as Notes, Mail and Files, show a compact title bar instead of a large title, as on a Mac. Applies the next time an app opens."),
                      AARSwitch(p, @"Hide Large Titles", @"MSBD_HIDE_LARGE_TITLES", @"com.besiktasliseba.maclargetitles", @"enabled", YES, @"com.besiktasliseba.maclargetitles/prefsChanged")];
         case AARGeneral: {
+            if (AAROS() >= 18) return AARUpdatesTabRows(p, YES);   // (iPadOS 18's Settings is SwiftUI and has its own search field: SidebarSearch.x and TweakSearch.x hook nothing there, so the two switches did nothing)
             PSSpecifier *tweaks = AARSwitch(p, @"Show Tweak Settings in Search", @"SEARCH_TWEAK_SETTINGS", @"com.besiktasliseba.macsettings", @"sidebarTweaks", NO, @"com.besiktasliseba.macsettings/searchChanged");
             [tweaks setProperty:@(AARSearchFieldOn()) forKey:@"enabled"];
             NSArray *rows = @[AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", AARSearchFooter()),

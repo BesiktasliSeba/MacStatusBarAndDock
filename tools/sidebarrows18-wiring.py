@@ -53,6 +53,11 @@ check("a link from another page of Settings: Settings' own second call taken, an
       before(link, 'if (Sidebar18Kept(page)) {', 'lastAt = now;') and 'isURLHandlingDeferredForViewControllerContainment' in fn(B, 'static BOOL Sidebar18Kept(') and '&& !page.viewIfLoaded.window' in fn(B, 'static BOOL Sidebar18Kept(')
       and before(ask, 'dispatch_async(dispatch_get_main_queue()', '[weakSelf serve:number') and before(serve, '(under && !SROnScreenIn(under, nav))', 'pushViewController:page')
       and 'MSBDSidebar18OpenLink(ident, rest, d, page, ^{' in link)
+cover, gone18 = fn(S, '- (void)cover:(UINavigationController *)nav for:(UIViewController *)page {'), fn(S, '- (void)coverLooked:(NSUInteger)series left:(int)left {')
+check("one page of ours in place of another (1098): the column's picture over it before the page before goes out, the next one in a turn later, and the picture off by the rule",
+      before(serve, 'MSBDSR18Uncovers(two, keep, all)) [self cover:nav for:page];', '[nav popToViewController:') and before(serve, 'self.visit = v;', '[self cover:nav for:page];')
+      and 'dispatch_async(dispatch_get_main_queue(), put);' in serve and '[column snapshotViewAfterScreenUpdates:NO]' in cover and 'MSBDSR18CoverGoes(' in gone18 and 'setViewControllers' not in S)
+check('... never over a page of Apple\'s: nothing else puts it up, and with a hold switch', S.count(' cover:nav for:') == 1 and '#define MSBD_SIDEBAR18_COVER_SHIPPED 1' in H)
 hand = fn(M, 'static void MSSidebar18Hand(void) {')
 check('SSH asked for: never redrawn at once',
       'void (^soon)(int) = ^(int t) { DMSSHWhenDone(^{ reload(); }); };' in hand and 'for (NSNumber *d in @[@0' not in hand)

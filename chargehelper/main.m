@@ -1679,7 +1679,10 @@ static BOOL JobLockTake(void) {
     static int fd = -1;
     if (fd >= 0) return YES;
     mkdir(kStateDir, 0755);
-    int f = open(kStateDir "/chargelimit.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    // (root's alone: flock asks for no write access, so whoever could OPEN a 0644 lock for reading could hold it -- the job then ended at every
+    //  start, launchd tried again every 10 s, and --reset took that holder for a running job. fchmod: the lock of an earlier version is 0644.)
+    int f = open(kStateDir "/chargelimit.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (f >= 0) fchmod(f, 0600);
     if (f < 0) return YES;   // (no lock file can be made: run as before rather than leave the limit unheld)
     if (flock(f, LOCK_EX | LOCK_NB) != 0) { close(f); return NO; }
     fd = f;   // (kept open: the lock lasts as long as this job)
@@ -1924,6 +1927,9 @@ int main(int argc, char **argv) {
         for (id s in starts) if (n < 8) times[n++] = [s doubleValue];
         if (MSBDChargeStartLoop(times, n, now)) { gRunning = 0; gIdleSince = now; Log(@"started %d times in 10 minutes: holding nothing for an hour", n); }
         // the hold on this iPad: iPadOS's own charge limit where powerd offers it (an SMC iPad whose SMC has CHLS: the A12Z on 18), else as before
+        // (the battery found first, whatever start this is: a fresh start skips ResetCharging, whose FindBattery was the only one before this
+        //  line, and the hold was then chosen with no battery -- powerd's ChargeInhibit on iPadOS 18, which its charger ignores: 100 %)
+        FindBattery();
         gSoc = 0; gSocWant = -1;
         if (gBattery && !gPMU && SocQueryOurs(NULL)) gSoc = 1;
         // (275: the SMC's own charge inhibit where a hold with it was seen to take on this iPadOS build: at once, no check of powerd's first)

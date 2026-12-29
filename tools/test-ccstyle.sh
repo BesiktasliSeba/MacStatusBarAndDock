@@ -45,6 +45,21 @@ check "  ... the group: the size slider with BigSurCenter (our status bar) and M
    && grep -qF 'if (sizeSlider && style == kMSBDCCStyleBigSurCenter) [s appendString:@\" The slider sets how large BigSurCenter appears when you open it from the status bar.\"];' $P \
    && grep -qF 'else if (sizeSlider) [s appendString:@\" The slider sets how large Control Center appears.\"];' $P && grep -qF 'if ([[specifier propertyForKey:@\"key\"] isEqual:kMSBDCCScaleKey]) return @(MSBCCSizeShown());' $P \
    && grep -q '(\\[spec.identifier isEqualToString:kMSBDCCGrabberRowID\\] && !grabber)' $P && grep -q 'stringWithString:@\"Only the chosen Control Center is loaded.\"' $P"
+# (1.9.5.3.1, GitHub 15) with iPadOS's own Control Center chosen the group says that a Mac one is built in, only where it can be picked: the page's own function on a pretended iPadOS
+ccfoot() {   # $1 the page's code, $2 dir (9: not built)
+  mkdir -p "$2" && { printf '#import <Foundation/Foundation.h>\n#include "CCStyleNow.h"\n#include "ChoicePage.h"\nstatic int gOS, gVerdict, gStock; static int MSBCCStyleSpringBoard(void) { return 0; }\n'
+    awk 'index($0, "static NSString *MSBCCGroupFooter(int style") == 1 {f=1} f {print} f && /^}/ {exit}' "$1" | sed 's/(int)\[NSProcessInfo processInfo\]\.operatingSystemVersion\.majorVersion/gOS/; s/MSBDCCMacVerdictNow(NULL)/gVerdict/; s/MSBDStockBarStored()/gStock/; s/MSBDCCBigSurCenterInstalled(YES)/NO/; s/MSBDCCStyleRespringNote([^;]*;/0;/'
+    cat <<'EOM'
+static int Says(int os, int verdict, int stock, int style) { gOS = os; gVerdict = verdict; gStock = stock; return [MSBCCGroupFooter(style, NO, NO) containsString:@" The Mac Control Center is built in. Set Control Center Style to Mac to use it."]; }
+int main(void) { @autoreleasepool {
+    for (int os = 15; os <= 18; os++) if (!Says(os, 1, 0, kMSBDCCStyleStock) || Says(os, 1, 0, kMSBDCCStyleMac) || Says(os, 1, 0, kMSBDCCStyleBigSurCenter) || Says(os, 1, 1, kMSBDCCStyleStock) || Says(os, 0, 0, kMSBDCCStyleStock) || Says(os, -1, 0, kMSBDCCStyleStock)) return 1;
+    return Says(19, 1, 0, kMSBDCCStyleStock) || ![MSBCCGroupFooter(kMSBDCCStyleMac, NO, NO) isEqualToString:@"Only the chosen Control Center is loaded."]; } }
+EOM
+  } > "$2/f.m" && clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -I "$PWD/../common" -o "$2/f" "$2/f.m" || return 9; "$2/f"
+}
+check "  ... iPadOS's own chosen: that the Mac one is built in and where to pick it, only where it can be picked (15 to 18, checked, Mac status bar)" 'ccfoot "$P" "$W/cf"'
+sed 's/^\t\t\[s appendString:@" The Mac Control Center is built in\..*$/\t\t;/' "$P" > "$W/cf-none.m"; check "  ... made to fail: not said, as up to 1.9.5.3" '! cmp -s "$P" "$W/cf-none.m" && { ccfoot "$W/cf-none.m" "$W/cf1"; [ $? = 1 ]; }'
+sed '/MSBCCGroupFooter(int style/,/^}/s/ && !MSBDChoiceCCStyleNativeFooter(.*$/)/' "$P" > "$W/cf-all.m"; check "  ... made to fail: said where Mac is greyed" '! cmp -s "$P" "$W/cf-all.m" && { ccfoot "$W/cf-all.m" "$W/cf2"; [ $? = 1 ]; }'
 check "Root.plist: Control Center Style first in the Control Center group (mac / stock / bigsurcenter, the shared choice page, no default), Hide Grabber by its id" \
   "plutil -convert json -o - $R | python3 -c '
 import json,sys

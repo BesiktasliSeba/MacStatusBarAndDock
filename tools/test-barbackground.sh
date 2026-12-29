@@ -94,7 +94,7 @@ fi
 fn() { awk -v h="$2" 'index($0, h) == 1 { f = 1; print; next } f { print } f && /^[}]/ { exit }' "$1"; }   # one function, by its first line
 fn1() { awk -v h="$2" '!f && index($0, h) == 1 {f=1} f {print; n += gsub(/\{/, "{"); n -= gsub(/\}/, "}"); if (n <= 0) exit}' "$1"; }   # one function, by its braces
 fnany() { awk -v h="$2" 'index($0, "static ") == 1 && index($0, h) { f = 1; print; next } f { print } f && /^[}]/ { exit }' "$1"; }   # by a part of it
-FOOTER='A light color turns the status bar text and icons dark, as on a Mac, unless its opacity is too low to make the bar light. A dark color is used while the text is light, and a light background goes behind dark text.'
+FOOTER='Set Background to Off for a transparent status bar. A light color turns the status bar text and icons dark, as on a Mac, unless its opacity is too low to make the bar light. A dark color is used while the text is light, and a light background goes behind dark text.'
 
 build() {   # $1 StatusBar.x, $2 BarBackground.h, $3 dir, $4 quiet (DesktopWallpaper.h: $TWP, a made-to-fail copy's, else WP0; CCPanel.h and
             # CC18Shape.h: $TCCP / $TC18 the same way)

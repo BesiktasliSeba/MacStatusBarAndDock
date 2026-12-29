@@ -139,6 +139,21 @@ static inline BOOL MSBDSR18NativeLinkFor(NSString *page, NSString *path, NSStrin
     }
     return NO;
 }
+// ---- one page of ours in place of another (1098, KT 29 Dec 2026: General flashes between two of our pages) ----
+// The page before has to be out of the column before the next one goes in, with a turn of the main loop between the two: SwiftUI keeps a record of
+// its own of the column's pages, which takes a page that went in only after the page below has come up. Both in one change, or the column's pages set
+// at once, leave empty pages in it (18.5: 1.8.8's Add App, tools/test-appsizestack.m). So the page below ours, Apple's and most often General, is in
+// the column in between, and stays on the glass until the next page has built its rows. A picture of the column as it was lies over it for that long.
+// Hold switch: 0 = no picture, as in 1.9.5.3.
+#define MSBD_SIDEBAR18_COVER_SHIPPED 1
+#define MSBD_SR18_COVER_LOOK 0.016    // (s between two looks ...
+#define MSBD_SR18_COVER_LOOKS 60      //  ... and how many at most: about a second in which Settings can do something, then it goes whatever is under it)
+// Is the page below uncovered on the way? stay: the pages that stay in the column, all: those in it now. In one column a page slides in over the
+// list, as Apple's do, and nothing is covered.
+static inline BOOL MSBDSR18Uncovers(BOOL twoColumns, NSUInteger stay, NSUInteger all) { return MSBD_SIDEBAR18_COVER_SHIPPED && twoColumns && stay > 0 && stay < all; }
+// Does the picture go now? wanted: it still is for the page asked for last, in the column as wide as it was; there: that page is on screen in the
+// column; moving: the column is in a transition.
+static inline BOOL MSBDSR18CoverGoes(BOOL wanted, BOOL there, BOOL moving, int looksLeft) { return !wanted || (there && !moving) || looksLeft <= 0; }
 // The space above our first card and below our last one after a section of Apple's: the gap between two cards, less what the section itself leaves
 // under its last row (our cards come after that) and the next one above its first.
 static inline void MSBDSR18CardInsets(double gap, double sectionTop, double sectionBottom, double *above, double *below) {
