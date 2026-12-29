@@ -1,314 +1,314 @@
 ﻿id	English	translation (zh-Hans)	where it stands	note	Apple's word	longest
 # START HERE	The first 300 lines: what everybody sees every day					
 #	Menu bar and its menus					
-x7a5f8k	File		Menu bar, title of a menu	An app's own menu	文件	
-k7w8j6d	Edit		Menu bar, title of a menu	Apple's title for the menu with Undo, Copy and Paste	编辑	
-k4r3h7h	Format		Menu bar, title of a menu	The menu for the look of a text: font, bold, size	格式	
-z6p6d4t	View		Menu bar, title of a menu	A noun, Apple's title for the menu about how a window looks. Not “to look at”	显示	
-q8p4u9m	History		Menu bar, title of a menu		历史记录	
-v2t6z6z	Bookmarks		Menu bar, title of a menu		书签	
-m8t3y2f	Tabs		Menu bar, title of a menu	The tabs and windows of an app, like Safari's tabs	标签页	
-t7u5m3b	Actions		Menu bar, title of a menu; Settings > Status Bar, a switch; Spotlight, heading above the tweak's results	In the menu bar: an app's commands that fit no other menu. In Spotlight: things the tweak can do, like Lock Screen	操作	
-h2z2w7g-menu	Go		Menu bar, title of a menu	Title of the menu with the places to go to	前往	
-a5f3u9r	Window		Menu bar, title of a menu; Mac Switcher, name of a window that has no title	A noun: a window on the screen	窗口	
-z8m4t3j-menu	Display		Menu bar, title of a menu	Menu for a TV or monitor. Use another word than for View	显示器	
-j5t3z4t	About This iPad		Menu bar, Apple menu, first row	Opens a window about the iPad, as About This Mac on a Mac		
-h6j5r7k	Settings…		Menu bar, the menu with the app's name; Alert and notice after an app crashed, a button	In the menu: opens the app's page in Settings. In the alert: opens the tweak's page	设置…	
-z5d3s9q	App Store…		Menu bar, Apple menu	Opens the updates in the App Store		
-n4v7s8n	Check for Updates…		Menu bar, the menu with the app's name	Opens the updates in the App Store		
-k7j6r9x	Force Quit Apps…		Menu bar, Apple menu	Opens the window Force Quit Applications, a list to choose from		
-f8e7a8j	Sleep		Menu bar, Apple menu	A command: turn the screen off, as Sleep on a Mac. Apple’s own word: look on an iPad or Mac in your language		
-j7n4e8u	Respring…		Menu bar, Apple menu	Respring = start the Home Screen program again, without restarting the iPad. A command		
-x2a9m6u	Safe Mode…		Menu bar, Apple menu	Name of a mode in which no tweak runs. Asks first		
-w9j2n5g	Shut Down…		Menu bar, Apple menu	A command. Asks first	关机…	
-a4c4y9m	About %@		Menu bar, the menu with the app's name, first row	Opens a window about the app. The iPad fills in: %@ = name of the app	关于%@	
-u3t6v6v	Quit %@		Menu bar, the menu with the app's name; Alert Low Memory, a button	The iPad fills in: %@ = name of the app. Apple’s own word: look on an iPad or Mac in your language		
-c3b6b7f	Force Quit %@		Menu bar, the menu with the app's name; Menu bar, Apple menu; VoiceOver on a button in Force Quit Applications	Ends an app at once, also when it hangs. The iPad fills in: %@ = name of the app		
-h2p8d7w	Undo		Menu bar, Edit menu	A command	撤销	
-b9n3s8v	Redo		Menu bar, Edit menu	A command: do again what was undone	重做	
-j7m7f6g	Cut		Menu bar, Edit menu	A command	剪切	
-w9k9u9d	Copy		Menu bar, Edit menu; Finder window, menu of a file; Calculator app, the menu at the top left	A command	拷贝	12 letters
-q2s5z7x	Paste		Menu bar, Edit menu; Calculator app, the menu at the top left	A command. In Finder also the name of a step, as in “Undo Paste”. Stands also inside “Undo Paste” and “Paste didn't work”	粘贴	12 letters
-c6q8g8k	Select All		Menu bar, Edit menu	A command	全选	
-g3a5f5p	Find…		Menu bar, Edit menu	A command: search in the window or page	查找…	
-h5y7x6p	Print…		Menu bar, the menu with the app's name	A command	打印…	
-p6z6t3b	Share…		Menu bar, menu of the app in front; Crash report window, a button; Desktop, menu of a file	A command: hands something to another app or person	共享…	6 letters
-e7x6j5n	Close Window		Menu bar, Finder's File menu; Recent Windows Strip, menu of a window; VoiceOver on a window in the strip	A command	关闭窗口	
-n6p8s3b	Zoom		Menu bar, Window menu; VoiceOver on the green light of a window; Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice	A command: make the window as large as fits. Not a magnifying glass	缩放	
-w9b5w2j	New Text File		Menu bar, Finder's File menu; Finder window, menu on an empty place; Desktop, menu on an empty place	Also the beginning of an alert's title: “New Text File didn't work”. Stands also inside “Undo New Text File” and “New Text File didn't work”		
-t4t2h7z	New Folder with Selection		Menu bar, File menu of Finder	A command: puts the selected items into a new folder. Also a piece of “Undo New Folder with Selection” and “New Folder with Selection didn't work”	用所选项目新建文件夹	
-p3p7h6x	Get Info		Menu bar, Finder's File menu; Finder window and desktop, menu of a file; Dock, menu of a file in a stack	Opens a window about the file	显示简介	
-c6j4v6k	Rename		Menu bar, File menu of Finder; Finder, desktop, sticky note and web app, menu of an item; Rename several items, button	A command. Also a piece of “Undo Rename” and “Rename didn't work”	重新命名	14 letters
-c7k9v2b	Duplicate		Menu bar, Finder's File menu; Finder window and desktop, menu of a file; Finder, title of the window with the progress	A command: make a second copy beside the first. Stands also inside “Undo Duplicate” and “Duplicate didn't work”	复制	
-m8x4x4z	Make Alias		Menu bar, File menu of Finder; Finder window, menu of an item	A command. Also a piece of “Undo Make Alias” and “Make Alias didn't work”	制作替身	
-k8g2z4c	Quick Look		Menu bar, File menu; Finder, desktop and Downloads stack, menu of an item	A command: shows the file without opening an app	快速查看	
-d9j6z2e	Compress		Menu bar, File menu; Finder and desktop, menu of an item; button in questions before compressing	A command. Also the title of the progress window and a piece of “Undo Compress”. Stands also inside “Undo Compress” and “Compress didn't work”	压缩	9 letters
-z8a6v5u	Eject		Menu bar, File menu of Finder; Finder window, a disk in the sidebar, read by VoiceOver; Dock, the Trash while a disk is dragged, read by VoiceOver	A command: ejects a disk	推出	
-t6t5q3s	Move to Trash		Menu bar, File menu of Finder; Finder, desktop, sticky note and Downloads stack, menu of an item; question about iCloud Drive's Trash, button	A command. Also the title of the progress window and a piece of “Undo Move to Trash”. Stands also inside “Undo Move to Trash” and “Move to Trash didn't work”	移到废纸篓	9 letters
-v6y3u5t	Put Back		Menu bar, File menu of Finder in the Trash; Finder, menu of an item in the Trash	A command: the item goes back where it was. Also the title of the progress window and a piece of “Undo Put Back”. Stands also inside “Undo Put Back” and “Put Back didn't work”	放回原处	
-a7a7s4c	Empty Trash…		Menu bar, Finder menu; Finder window of the Trash, menu on an empty place	A command. Not a state	清倒废纸篓…	
-s2d4t9q	Show Original		Menu bar, Finder's File menu; Finder window, menu of an alias	Shows the file an alias points to	显示原项目	
-u4t7d6c	Sort By		Menu bar, Finder's View menu, grey heading; Finder window, menu on an empty place	The choices Name, Kind, Size and dates stand under it	排序方式	
-d2s5a8t	Back		Menu bar, Go menu with a Finder window in front; VoiceOver on the arrow in a Finder window; VoiceOver on the arrow of a page in Control Center	Go to the folder or page before. Not a part of the body	返回	
-n8c6r8b	Forward		Menu bar, Go menu with a Finder window in front; VoiceOver on the arrow in a Finder window	Go to the next folder again. The opposite of Back	前进	
-t3d5n6z	Enclosing Folder		Menu bar, Go menu with a Finder window in front	The folder this folder lies in	上层文件夹	
-s4b2y7s	Go to Folder…		Menu bar, Go menu with a Finder window in front	Asks for the path of a folder and opens it	前往文件夹…	
-w3j2q3h	Edit Go Menu…		Menu bar, last row of the Go menu	A command. Opens Settings, where the apps of the Go menu are chosen		
-x3d4b2p	Add to Dock…		Menu bar, last row of the File menu of Safari and Reynard	Makes a web app of the open page and puts it into the Dock	添加到程序坞…	
-q7b8x8u	Clear Clipboard		Menu bar, last row of the Edit menu	A command: empties what was copied		
-w3p7p3k	Show Hidden Files		Menu bar, Finder's View menu; Finder window, menu on an empty place	A command: also show the files that are hidden		
-n7z4m9n	Show Recent Windows		Menu bar, Window menu	Brings out the Recent Windows Strip, small pictures of windows at the edge of the screen		
-n6w4d9u	Bring All to Front		Menu bar, Window menu		前置全部窗口	
-b9r7x5f	Hide Sticky Notes		Menu bar, View menu while the desktop is in front	A command		
-j3q6q2h	Hide Desktop Icons		Menu bar, View menu while the desktop is in front	A command		
-j8d6j4r	Minimize		Menu bar, Window menu and the menu of the app in front; Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice; VoiceOver, the yellow button of a window	A command: puts the window away into the Dock	最小化	
-c2k8j3g	Fit to Window		Menu bar, Window menu, a row with a tick	A row with a tick. While it is on, windows that are placed beside each other share the room so that no gap stays between them		
-m8g6t3c	Center		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice; List of keyboard shortcuts while the Globe key is held	Puts the window in front in the middle of the screen, as in the Window menu of a Mac	居中	
-y5v9g4c	Left Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the left half		
-e8b2z4p	Right Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the right half		
-a8u8g8u	Top Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper half		
-r5a9b8z	Bottom Half		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the lower half		
-f4f4p5d	Top Left		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper left quarter	左上	
-q9n9b5x	Top Right		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper right quarter	右上	
-b3d9x4p	Bottom Left		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the lower left quarter	左下	
-k4c9r7z	Bottom Right		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the lower right quarter	右下	
-c8u8p9e	Fill Screen		Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A command: the window in front fills the room between the menu bar and the Dock. It is not full screen		
-s2d2z5e	Pin Window		Menu bar, menu of the app in front	A command: the window stays above all others		
-n6a4c2p	Unpin Window		Menu bar, menu of the app in front; VoiceOver, the pin on a window	A command: the window no longer stays above the others		
-q4z4k3v	Minimize All Windows		Menu bar, Window menu	A command		
-k5c2y5a	Move to Other Display		Menu bar, Window menu, while an external display is connected	A command: the window in front goes to the other screen, from the iPad to the display or back		
-r8s8u4u	Activity Monitor		Menu bar, Go menu; Title of the window Activity Monitor; Settings > Optimize Performance, the title above a group	The name of the Mac's app: use the name it has on a Mac in your language	活动监视器	
-c2c6g5r	Finder		Menu bar, name of the app when no app is open; Settings > Dock and Settings > Desktop, title of a group; Dock, VoiceOver name of the Finder icon	Name of the Mac's app for files. macOS keeps it in most languages	访达	
-k3a2a2v	Clean Up		Menu bar, View menu while the desktop is in front; Desktop, the menu of an empty place	A command: puts the desktop's icons back into rows, as on a Mac. Nothing is deleted	整理	
-w4c2h2r	Hide Hidden Files		Menu bar, Finder's View menu; Finder window, menu on an empty place	A command: do not show hidden files any more		
+x7a5f8k	File	文件	Menu bar, title of a menu	An app's own menu	文件	
+k7w8j6d	Edit	编辑	Menu bar, title of a menu	Apple's title for the menu with Undo, Copy and Paste	编辑	
+k4r3h7h	Format	格式	Menu bar, title of a menu	The menu for the look of a text: font, bold, size	格式	
+z6p6d4t	View	显示	Menu bar, title of a menu	A noun, Apple's title for the menu about how a window looks. Not “to look at”	显示	
+q8p4u9m	History	历史记录	Menu bar, title of a menu		历史记录	
+v2t6z6z	Bookmarks	书签	Menu bar, title of a menu		书签	
+m8t3y2f	Tabs	标签页	Menu bar, title of a menu	The tabs and windows of an app, like Safari's tabs	标签页	
+t7u5m3b	Actions	操作	Menu bar, title of a menu; Settings > Status Bar, a switch; Spotlight, heading above the tweak's results	In the menu bar: an app's commands that fit no other menu. In Spotlight: things the tweak can do, like Lock Screen	操作	
+h2z2w7g-menu	Go	前往	Menu bar, title of a menu	Title of the menu with the places to go to	前往	
+a5f3u9r	Window	窗口	Menu bar, title of a menu; Mac Switcher, name of a window that has no title	A noun: a window on the screen	窗口	
+z8m4t3j-menu	Display	显示器	Menu bar, title of a menu	Menu for a TV or monitor. Use another word than for View	显示器	
+j5t3z4t	About This iPad	关于本机	Menu bar, Apple menu, first row	Opens a window about the iPad, as About This Mac on a Mac		
+h6j5r7k	Settings…	设置…	Menu bar, the menu with the app's name; Alert and notice after an app crashed, a button	In the menu: opens the app's page in Settings. In the alert: opens the tweak's page	设置…	
+z5d3s9q	App Store…	App Store…	Menu bar, Apple menu	Opens the updates in the App Store		
+n4v7s8n	Check for Updates…	检查更新…	Menu bar, the menu with the app's name	Opens the updates in the App Store		
+k7j6r9x	Force Quit Apps…	强制退出 App…	Menu bar, Apple menu	Opens the window Force Quit Applications, a list to choose from		
+f8e7a8j	Sleep	睡眠	Menu bar, Apple menu	A command: turn the screen off, as Sleep on a Mac. Apple’s own word: look on an iPad or Mac in your language		
+j7n4e8u	Respring…	注销…	Menu bar, Apple menu	Respring = start the Home Screen program again, without restarting the iPad. A command		
+x2a9m6u	Safe Mode…	安全模式…	Menu bar, Apple menu	Name of a mode in which no tweak runs. Asks first		
+w9j2n5g	Shut Down…	关机…	Menu bar, Apple menu	A command. Asks first	关机…	
+a4c4y9m	About %@	关于 %@	Menu bar, the menu with the app's name, first row	Opens a window about the app. The iPad fills in: %@ = name of the app	关于%@	
+u3t6v6v	Quit %@	退出 %@	Menu bar, the menu with the app's name; Alert Low Memory, a button	The iPad fills in: %@ = name of the app. Apple’s own word: look on an iPad or Mac in your language		
+c3b6b7f	Force Quit %@	强制退出 %@	Menu bar, the menu with the app's name; Menu bar, Apple menu; VoiceOver on a button in Force Quit Applications	Ends an app at once, also when it hangs. The iPad fills in: %@ = name of the app		
+h2p8d7w	Undo	撤销	Menu bar, Edit menu	A command	撤销	
+b9n3s8v	Redo	重做	Menu bar, Edit menu	A command: do again what was undone	重做	
+j7m7f6g	Cut	剪切	Menu bar, Edit menu	A command	剪切	
+w9k9u9d	Copy	拷贝	Menu bar, Edit menu; Finder window, menu of a file; Calculator app, the menu at the top left	A command	拷贝	12 letters
+q2s5z7x	Paste	粘贴	Menu bar, Edit menu; Calculator app, the menu at the top left	A command. In Finder also the name of a step, as in “Undo Paste”. Stands also inside “Undo Paste” and “Paste didn't work”	粘贴	12 letters
+c6q8g8k	Select All	全选	Menu bar, Edit menu	A command	全选	
+g3a5f5p	Find…	查找…	Menu bar, Edit menu	A command: search in the window or page	查找…	
+h5y7x6p	Print…	打印…	Menu bar, the menu with the app's name	A command	打印…	
+p6z6t3b	Share…	共享…	Menu bar, menu of the app in front; Crash report window, a button; Desktop, menu of a file	A command: hands something to another app or person	共享…	6 letters
+e7x6j5n	Close Window	关闭窗口	Menu bar, Finder's File menu; Recent Windows Strip, menu of a window; VoiceOver on a window in the strip	A command	关闭窗口	
+n6p8s3b	Zoom	缩放	Menu bar, Window menu; VoiceOver on the green light of a window; Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice	A command: make the window as large as fits. Not a magnifying glass	缩放	
+w9b5w2j	New Text File	新建文本文件	Menu bar, Finder's File menu; Finder window, menu on an empty place; Desktop, menu on an empty place	Also the beginning of an alert's title: “New Text File didn't work”. Stands also inside “Undo New Text File” and “New Text File didn't work”		
+t4t2h7z	New Folder with Selection	用所选项目新建文件夹	Menu bar, File menu of Finder	A command: puts the selected items into a new folder. Also a piece of “Undo New Folder with Selection” and “New Folder with Selection didn't work”	用所选项目新建文件夹	
+p3p7h6x	Get Info	显示简介	Menu bar, Finder's File menu; Finder window and desktop, menu of a file; Dock, menu of a file in a stack	Opens a window about the file	显示简介	
+c6j4v6k	Rename	重新命名	Menu bar, File menu of Finder; Finder, desktop, sticky note and web app, menu of an item; Rename several items, button	A command. Also a piece of “Undo Rename” and “Rename didn't work”	重新命名	14 letters
+c7k9v2b	Duplicate	复制	Menu bar, Finder's File menu; Finder window and desktop, menu of a file; Finder, title of the window with the progress	A command: make a second copy beside the first. Stands also inside “Undo Duplicate” and “Duplicate didn't work”	复制	
+m8x4x4z	Make Alias	制作替身	Menu bar, File menu of Finder; Finder window, menu of an item	A command. Also a piece of “Undo Make Alias” and “Make Alias didn't work”	制作替身	
+k8g2z4c	Quick Look	快速查看	Menu bar, File menu; Finder, desktop and Downloads stack, menu of an item	A command: shows the file without opening an app	快速查看	
+d9j6z2e	Compress	压缩	Menu bar, File menu; Finder and desktop, menu of an item; button in questions before compressing	A command. Also the title of the progress window and a piece of “Undo Compress”. Stands also inside “Undo Compress” and “Compress didn't work”	压缩	9 letters
+z8a6v5u	Eject	推出	Menu bar, File menu of Finder; Finder window, a disk in the sidebar, read by VoiceOver; Dock, the Trash while a disk is dragged, read by VoiceOver	A command: ejects a disk	推出	
+t6t5q3s	Move to Trash	移到废纸篓	Menu bar, File menu of Finder; Finder, desktop, sticky note and Downloads stack, menu of an item; question about iCloud Drive's Trash, button	A command. Also the title of the progress window and a piece of “Undo Move to Trash”. Stands also inside “Undo Move to Trash” and “Move to Trash didn't work”	移到废纸篓	9 letters
+v6y3u5t	Put Back	放回原处	Menu bar, File menu of Finder in the Trash; Finder, menu of an item in the Trash	A command: the item goes back where it was. Also the title of the progress window and a piece of “Undo Put Back”. Stands also inside “Undo Put Back” and “Put Back didn't work”	放回原处	
+a7a7s4c	Empty Trash…	清倒废纸篓…	Menu bar, Finder menu; Finder window of the Trash, menu on an empty place	A command. Not a state	清倒废纸篓…	
+s2d4t9q	Show Original	显示原项目	Menu bar, Finder's File menu; Finder window, menu of an alias	Shows the file an alias points to	显示原项目	
+u4t7d6c	Sort By	排序方式	Menu bar, Finder's View menu, grey heading; Finder window, menu on an empty place	The choices Name, Kind, Size and dates stand under it	排序方式	
+d2s5a8t	Back	返回	Menu bar, Go menu with a Finder window in front; VoiceOver on the arrow in a Finder window; VoiceOver on the arrow of a page in Control Center	Go to the folder or page before. Not a part of the body	返回	
+n8c6r8b	Forward	前进	Menu bar, Go menu with a Finder window in front; VoiceOver on the arrow in a Finder window	Go to the next folder again. The opposite of Back	前进	
+t3d5n6z	Enclosing Folder	上层文件夹	Menu bar, Go menu with a Finder window in front	The folder this folder lies in	上层文件夹	
+s4b2y7s	Go to Folder…	前往文件夹…	Menu bar, Go menu with a Finder window in front	Asks for the path of a folder and opens it	前往文件夹…	
+w3j2q3h	Edit Go Menu…	编辑“前往”菜单…	Menu bar, last row of the Go menu	A command. Opens Settings, where the apps of the Go menu are chosen		
+x3d4b2p	Add to Dock…	添加到程序坞…	Menu bar, last row of the File menu of Safari and Reynard	Makes a web app of the open page and puts it into the Dock	添加到程序坞…	
+q7b8x8u	Clear Clipboard	清空剪贴板	Menu bar, last row of the Edit menu	A command: empties what was copied		
+w3p7p3k	Show Hidden Files	显示隐藏文件	Menu bar, Finder's View menu; Finder window, menu on an empty place	A command: also show the files that are hidden		
+n7z4m9n	Show Recent Windows	显示最近窗口	Menu bar, Window menu	Brings out the Recent Windows Strip, small pictures of windows at the edge of the screen		
+n6w4d9u	Bring All to Front	前置全部窗口	Menu bar, Window menu		前置全部窗口	
+b9r7x5f	Hide Sticky Notes	隐藏便签	Menu bar, View menu while the desktop is in front	A command		
+j3q6q2h	Hide Desktop Icons	隐藏桌面图标	Menu bar, View menu while the desktop is in front	A command		
+j8d6j4r	Minimize	最小化	Menu bar, Window menu and the menu of the app in front; Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice; VoiceOver, the yellow button of a window	A command: puts the window away into the Dock	最小化	
+c2k8j3g	Fit to Window	适应窗口	Menu bar, Window menu, a row with a tick	A row with a tick. While it is on, windows that are placed beside each other share the room so that no gap stays between them		
+m8g6t3c	Center	居中	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice; List of keyboard shortcuts while the Globe key is held	Puts the window in front in the middle of the screen, as in the Window menu of a Mac	居中	
+y5v9g4c	Left Half	左半部分	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the left half		
+e8b2z4p	Right Half	右半部分	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the right half		
+a8u8g8u	Top Half	上半部分	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper half		
+r5a9b8z	Bottom Half	下半部分	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the lower half		
+f4f4p5d	Top Left	左上	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper left quarter	左上	
+q9n9b5x	Top Right	右上	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the upper right quarter	右上	
+b3d9x4p	Bottom Left	左下	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the lower left quarter	左下	
+k4c9r7z	Bottom Right	右下	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A place on the screen: the window in front goes to the lower right quarter	右下	
+c8u8p9e	Fill Screen	填充屏幕	Menu bar, Window menu; Settings > Keyboard > Custom Shortcuts > a shortcut > Layout, a choice	A command: the window in front fills the room between the menu bar and the Dock. It is not full screen		
+s2d2z5e	Pin Window	固定窗口	Menu bar, menu of the app in front	A command: the window stays above all others		
+n6a4c2p	Unpin Window	取消固定窗口	Menu bar, menu of the app in front; VoiceOver, the pin on a window	A command: the window no longer stays above the others		
+q4z4k3v	Minimize All Windows	最小化所有窗口	Menu bar, Window menu	A command		
+k5c2y5a	Move to Other Display	移到其他显示器	Menu bar, Window menu, while an external display is connected	A command: the window in front goes to the other screen, from the iPad to the display or back		
+r8s8u4u	Activity Monitor	活动监视器	Menu bar, Go menu; Title of the window Activity Monitor; Settings > Optimize Performance, the title above a group	The name of the Mac's app: use the name it has on a Mac in your language	活动监视器	
+c2c6g5r	Finder	访达	Menu bar, name of the app when no app is open; Settings > Dock and Settings > Desktop, title of a group; Dock, VoiceOver name of the Finder icon	Name of the Mac's app for files. macOS keeps it in most languages	访达	
+k3a2a2v	Clean Up	整理	Menu bar, View menu while the desktop is in front; Desktop, the menu of an empty place	A command: puts the desktop's icons back into rows, as on a Mac. Nothing is deleted	整理	
+w4c2h2r	Hide Hidden Files	不显示隐藏文件	Menu bar, Finder's View menu; Finder window, menu on an empty place	A command: do not show hidden files any more		
 #	Finder					
-w2e3p4d	Delete		Finder, question before items are deleted, a button; Settings > Web Apps > a web app, question before it is deleted, a button	A command: deletes something. Stands also inside “Delete didn't work”	删除	
-b6f5d6p	Folder		Finder window, Kind column; Dock, the Downloads stack, in place of a size; menus, the name of a Home Screen folder without a name	A noun: the kind of an item	文件夹	8 letters
-s2p5y7x	Kind		Finder window, heading of a column in the list; Finder's menus, Sort By	The kind of a file, like Folder. No friendly “kind”	种类	8 letters
-q3g4u5v	Name		Finder window, heading of a column and Sort By; Settings > Web Apps, a field; Settings > Lock Screen, a row	A noun. Also the grey word in an empty field for a name	名称	
-q2v4p2u	Trash		Finder window, sidebar and title; Dock, the Trash (read by VoiceOver); Settings > Dock, a heading	The name of the place for deleted items, a noun	废纸篓	
-f2j5g5n	This folder is empty.		Finder window, in place of the files			
-p2q5y5b	Home		Finder window, sidebar, and Go menu, a folder	The user's own folder in Finder, a noun	个人	
-h9w5n3z	Favorites		Finder window, sidebar, heading of the first group	The user's own places, a noun	个人收藏	
-n8u2d4u	Locations		Finder window, sidebar, heading of the second group	The iPad, connected disks, the Trash	位置	
-r5q9d6z	Applications		Finder window, sidebar; Menu bar, Go menu; Lists of apps to choose from in Settings, the title above the apps	The folder with the apps, as on a Mac, and the apps in a list	应用程序	
-b2j9f6t	Open With		Finder, desktop and Downloads stack, menu of a file	Title of a submenu with the apps that open the file	打开方式	
-c2x4b7j	Open in New Window		Desktop and Finder, menu of a folder; Finder window, menu of a disk in the sidebar	A command	在新窗口中打开	
-m3s4a5e	Show in Finder		Desktop, menu of the empty space	A command: opens the Desktop folder in a Finder window	在访达中显示	
-b4y4j6a	View as Icons		Finder window, button at the top, read by VoiceOver	A command: shows the folder as icons	图标视图	
-r9d3v6n	View as List		Finder window, button at the top, read by VoiceOver	A command: shows the folder as a list	列表视图	
-w5t6b3c-other	%lu items		Finder and desktop, under the finger while several items are dragged; menu of folders during a drag	On its own: how many items there are. Always 2 or more. The iPad fills in: %lu = number of items. Count form other: Chinese has only this one		
-m4q8y4g	New Folder With Items		Finder, the name of a new folder	The name of a folder that New Folder with Selection makes	用所选项目新建的文件夹	
-u6j2v8y	Rename %@…		Finder window, menu of several selected items	A command; a panel follows. The iPad fills in: %@ = number and word, like “3 Items”		
-n3b6n2f	Remove		Finder, question when a new name has no extension any more; Settings > Status Bar > Go Menu > Apps	Button, a command	移除	14 letters
-y9u8t4r	Add		Finder, question when a new name has an extension and the old one had none; Settings > Web Apps, Add Web App	Button, a command	添加	14 letters
-u6d9f9f	Install		Finder, question before an app is installed	Button, a command		9 letters
-n3s3a5j	Replace		Finder, question when a copied or moved item's name is taken	Button, a command	替换	9 letters
-w2c7a4z	Select		Finder window, button at the top	A command: then a tap adds an item to the selection. Done takes its place meanwhile	选择	4 letters
-v2h9w6t	Share		Finder and Downloads stack, menu of an item	Title of a submenu with the apps that can take the item	共享	
-v9g5j9e	Stop		Finder, question when a copied or moved item's name is taken	Button, a command: nothing is copied or moved	停止	9 letters
-m3y8e9e	Keep Both		Finder, question when a copied or moved item's name is taken	Button, a command: the new item gets a number after its name	保留两者	9 letters
-d5k8r6s	Continue		Finder, question before an app is shared; question before a very large archive is unpacked	Button, a command	继续	9 letters
-b9t6n6n	Password		Finder, question for the password of an archive; menu bar, Wi-Fi menu, question for a network's password	The grey word in an empty field; VoiceOver reads it too	密码	
-k7w4p2p	Delete Immediately…		Finder window of the Trash, menu of an item	A command; a question follows	立即删除…	
-r2m6a6w-button	Empty		Finder window of the Trash, a button	A button: empties the Trash	清倒	
-s2d8w6z	Eject “%@”		Finder and desktop, menu of a drive; Finder window, eject button in the sidebar, its name for VoiceOver; Settings > General > iPad Storage > a drive, a button	Button or menu row: disconnects a drive safely. “Eject” is a command, Apple's word on a Mac. The iPad fills in: %@ = name of the drive	推出“%@”	
-m5h9b6x	Download Now		Finder window, menu of a file that is only in iCloud	A command	现在下载	
-e5b7n5a	Date Modified		Finder window, heading of a column in the list; Finder's menus, Sort By		修改日期	17 letters
-c4g4p3q	Date Created		Finder's menus, Sort By		创建日期	
-t7b8f7v	Date Added		Finder's menus, Sort By	When the item came into the folder	添加日期	
-m8a7t3q	Sticky Note		Desktop, the name at the top of a sticky note; Trash, the name of its file	The name of a note without a name and without text		
-d4a5e8p	New Sticky Note		Desktop, menu of the empty space	A command		
-p7v2z7r	Edit Home Screen		Desktop, menu of the empty space	A command. iPadOS has the same words in an app icon's menu	编辑主屏幕	
-k8n2k3u	Move %@ to Trash		Finder window, menu of several selected items	A command. The iPad fills in: %@ = number and word, like “3 Items”		
-y6q6v6u	Copying 		Finder, the progress of copying	The beginning of a line: the whole reads “Copying “a.txt” to “Documents”” or “Copying 3 items to “Documents””. Keep the space at its end		
-d4x8y6a	Moving 		Finder, the progress of moving	The beginning of a line: the whole reads “Moving “a.txt” to “Documents”” or “Moving 3 items to the Trash”. Keep the space at its end		
-u8d7u6s	Done		Finder window, the button that ends Select; Force Quit window, a button; Calculator app, Paper Tape, a button	Button: finished, close this	完成	4 letters
-e4m4k9k	Search		Finder window, the search field; Activity Monitor window, the search field; Settings > Status Bar, a heading	Grey text in an empty search field. Also a word that Voice Control listens to for the Spotlight button in the menu bar	搜索	
-s2x5a5b	Emptying the Trash		Finder, the progress of emptying the Trash	The whole line over the progress bar	正在清倒废纸篓	
+w2e3p4d	Delete	删除	Finder, question before items are deleted, a button; Settings > Web Apps > a web app, question before it is deleted, a button	A command: deletes something. Stands also inside “Delete didn't work”	删除	
+b6f5d6p	Folder	文件夹	Finder window, Kind column; Dock, the Downloads stack, in place of a size; menus, the name of a Home Screen folder without a name	A noun: the kind of an item	文件夹	8 letters
+s2p5y7x	Kind	种类	Finder window, heading of a column in the list; Finder's menus, Sort By	The kind of a file, like Folder. No friendly “kind”	种类	8 letters
+q3g4u5v	Name	名称	Finder window, heading of a column and Sort By; Settings > Web Apps, a field; Settings > Lock Screen, a row	A noun. Also the grey word in an empty field for a name	名称	
+q2v4p2u	Trash	废纸篓	Finder window, sidebar and title; Dock, the Trash (read by VoiceOver); Settings > Dock, a heading	The name of the place for deleted items, a noun	废纸篓	
+f2j5g5n	This folder is empty.	此文件夹为空。	Finder window, in place of the files			
+p2q5y5b	Home	个人	Finder window, sidebar, and Go menu, a folder	The user's own folder in Finder, a noun	个人	
+h9w5n3z	Favorites	个人收藏	Finder window, sidebar, heading of the first group	The user's own places, a noun	个人收藏	
+n8u2d4u	Locations	位置	Finder window, sidebar, heading of the second group	The iPad, connected disks, the Trash	位置	
+r5q9d6z	Applications	应用程序	Finder window, sidebar; Menu bar, Go menu; Lists of apps to choose from in Settings, the title above the apps	The folder with the apps, as on a Mac, and the apps in a list	应用程序	
+b2j9f6t	Open With	打开方式	Finder, desktop and Downloads stack, menu of a file	Title of a submenu with the apps that open the file	打开方式	
+c2x4b7j	Open in New Window	在新窗口中打开	Desktop and Finder, menu of a folder; Finder window, menu of a disk in the sidebar	A command	在新窗口中打开	
+m3s4a5e	Show in Finder	在访达中显示	Desktop, menu of the empty space	A command: opens the Desktop folder in a Finder window	在访达中显示	
+b4y4j6a	View as Icons	图标视图	Finder window, button at the top, read by VoiceOver	A command: shows the folder as icons	图标视图	
+r9d3v6n	View as List	列表视图	Finder window, button at the top, read by VoiceOver	A command: shows the folder as a list	列表视图	
+w5t6b3c-other	%lu items	%lu 个项目	Finder and desktop, under the finger while several items are dragged; menu of folders during a drag	On its own: how many items there are. Always 2 or more. The iPad fills in: %lu = number of items. Count form other: Chinese has only this one		
+m4q8y4g	New Folder With Items	用所选项目新建的文件夹	Finder, the name of a new folder	The name of a folder that New Folder with Selection makes	用所选项目新建的文件夹	
+u6j2v8y	Rename %@…	重新命名 %@…	Finder window, menu of several selected items	A command; a panel follows. The iPad fills in: %@ = number and word, like “3 Items”		
+n3b6n2f	Remove	移除	Finder, question when a new name has no extension any more; Settings > Status Bar > Go Menu > Apps	Button, a command	移除	14 letters
+y9u8t4r	Add	添加	Finder, question when a new name has an extension and the old one had none; Settings > Web Apps, Add Web App	Button, a command	添加	14 letters
+u6d9f9f	Install	安装	Finder, question before an app is installed	Button, a command		9 letters
+n3s3a5j	Replace	替换	Finder, question when a copied or moved item's name is taken	Button, a command	替换	9 letters
+w2c7a4z	Select	选择	Finder window, button at the top	A command: then a tap adds an item to the selection. Done takes its place meanwhile	选择	4 letters
+v2h9w6t	Share	共享	Finder and Downloads stack, menu of an item	Title of a submenu with the apps that can take the item	共享	
+v9g5j9e	Stop	停止	Finder, question when a copied or moved item's name is taken	Button, a command: nothing is copied or moved	停止	9 letters
+m3y8e9e	Keep Both	保留两者	Finder, question when a copied or moved item's name is taken	Button, a command: the new item gets a number after its name	保留两者	9 letters
+d5k8r6s	Continue	继续	Finder, question before an app is shared; question before a very large archive is unpacked	Button, a command	继续	9 letters
+b9t6n6n	Password	密码	Finder, question for the password of an archive; menu bar, Wi-Fi menu, question for a network's password	The grey word in an empty field; VoiceOver reads it too	密码	
+k7w4p2p	Delete Immediately…	立即删除…	Finder window of the Trash, menu of an item	A command; a question follows	立即删除…	
+r2m6a6w-button	Empty	清倒	Finder window of the Trash, a button	A button: empties the Trash	清倒	
+s2d8w6z	Eject “%@”	推出“%@”	Finder and desktop, menu of a drive; Finder window, eject button in the sidebar, its name for VoiceOver; Settings > General > iPad Storage > a drive, a button	Button or menu row: disconnects a drive safely. “Eject” is a command, Apple's word on a Mac. The iPad fills in: %@ = name of the drive	推出“%@”	
+m5h9b6x	Download Now	现在下载	Finder window, menu of a file that is only in iCloud	A command	现在下载	
+e5b7n5a	Date Modified	修改日期	Finder window, heading of a column in the list; Finder's menus, Sort By		修改日期	17 letters
+c4g4p3q	Date Created	创建日期	Finder's menus, Sort By		创建日期	
+t7b8f7v	Date Added	添加日期	Finder's menus, Sort By	When the item came into the folder	添加日期	
+m8a7t3q	Sticky Note	便签	Desktop, the name at the top of a sticky note; Trash, the name of its file	The name of a note without a name and without text		
+d4a5e8p	New Sticky Note	新建便签	Desktop, menu of the empty space	A command		
+p7v2z7r	Edit Home Screen	编辑主屏幕	Desktop, menu of the empty space	A command. iPadOS has the same words in an app icon's menu	编辑主屏幕	
+k8n2k3u	Move %@ to Trash	将%@移到废纸篓	Finder window, menu of several selected items	A command. The iPad fills in: %@ = number and word, like “3 Items”		
+y6q6v6u	Copying 	正在拷贝	Finder, the progress of copying	The beginning of a line: the whole reads “Copying “a.txt” to “Documents”” or “Copying 3 items to “Documents””. Keep the space at its end		
+d4x8y6a	Moving 	正在移动	Finder, the progress of moving	The beginning of a line: the whole reads “Moving “a.txt” to “Documents”” or “Moving 3 items to the Trash”. Keep the space at its end		
+u8d7u6s	Done	完成	Finder window, the button that ends Select; Force Quit window, a button; Calculator app, Paper Tape, a button	Button: finished, close this	完成	4 letters
+e4m4k9k	Search	搜索	Finder window, the search field; Activity Monitor window, the search field; Settings > Status Bar, a heading	Grey text in an empty search field. Also a word that Voice Control listens to for the Spotlight button in the menu bar	搜索	
+s2x5a5b	Emptying the Trash	正在清倒废纸篓	Finder, the progress of emptying the Trash	The whole line over the progress bar	正在清倒废纸篓	
 #	Dock					
-h4b4h3a	Download		Dock, the Downloads stack, a running download; The Save As sheet of a download, the name field	Stands in for the name of a download that has none. A noun, not a command	下载	
-j3b6b6h	Launchpad		Dock, the name of the Launchpad icon	The name of the Mac's feature: use the word a Mac has in your language	启动台	
-j4b5x6m	On My iPad		Dock's Downloads stack, name of a folder at the top and the small line under a download; Finder window, sidebar; Finder, Get Info of the iPad	Apple's name of a place in the app Files	我的iPad	
-h9p7r7h	Open		Dock, menu of the Trash; Finder window and desktop, menu of an item, and Finder's File menu; External display (iPadOS 15), menu of an app in the Dock	A command (the verb), never a state. Also a button in Settings > Web Apps > a web app, and an action that VoiceOver reads	打开	
-m8r5j7e	New Finder Window		Dock, menu of the Finder icon; Menu bar, Finder menu and File menu; Spotlight, an action	A command: opens one more window	新建“访达”窗口	
-x2d3c5t	Show Finder		Dock, menu of the Finder icon	A command: brings Finder to the front		
-a6m2f3e	Empty Trash		Dock, menu of the Trash; Finder window, VoiceOver name of the button that empties the Trash	A command: erases what is in the Trash, after a question. Stands also inside “Empty Trash didn't work”	清倒废纸篓	
-f4b7t2d	Keep in Dock		Dock, menu of the Activity Monitor icon while its window is open	A command: the icon stays when the window is closed	在程序坞中保留	
-c5n5c5n	Add to Dock		Dock and App Library, menu of the Activity Monitor icon; Settings > Web Apps, title of a question	A command	添加到程序坞	
-p6u9p7b	Remove from Dock		Dock, menu of an app; Dock, menu of the Finder icon and of the Activity Monitor icon	A command	从程序坞中移除	
-h7e7g5h	Open in Finder		Dock's Downloads stack as a fan, the button at its top; Dock's Downloads stack as a grid, the button at its bottom	A command: opens the Downloads folder in Finder	在访达中打开	
-k4b4e7a	Downloads From…		Dock's Downloads stack, a button at the bottom, and its VoiceOver name; External display (iPadOS 15), the same button	Opens the choice of the apps whose downloads are shown		
-y6d7b7u	Show in Enclosing Folder		Dock, Downloads stack, menu of an item	A command: opens the folder the item is in, in a Finder window	在上层文件夹中显示	
-g7k9c8z	Downloads		Dock, the Downloads stack, its title and its VoiceOver name; The Save As sheet of a download, a folder; Settings > Dock, a heading	A noun: the folder with your downloads	下载	
+h4b4h3a	Download	下载	Dock, the Downloads stack, a running download; The Save As sheet of a download, the name field	Stands in for the name of a download that has none. A noun, not a command	下载	
+j3b6b6h	Launchpad	启动台	Dock, the name of the Launchpad icon	The name of the Mac's feature: use the word a Mac has in your language	启动台	
+j4b5x6m	On My iPad	我的 iPad	Dock's Downloads stack, name of a folder at the top and the small line under a download; Finder window, sidebar; Finder, Get Info of the iPad	Apple's name of a place in the app Files	我的iPad	
+h9p7r7h	Open	打开	Dock, menu of the Trash; Finder window and desktop, menu of an item, and Finder's File menu; External display (iPadOS 15), menu of an app in the Dock	A command (the verb), never a state. Also a button in Settings > Web Apps > a web app, and an action that VoiceOver reads	打开	
+m8r5j7e	New Finder Window	新建“访达”窗口	Dock, menu of the Finder icon; Menu bar, Finder menu and File menu; Spotlight, an action	A command: opens one more window	新建“访达”窗口	
+x2d3c5t	Show Finder	显示访达	Dock, menu of the Finder icon	A command: brings Finder to the front		
+a6m2f3e	Empty Trash	清倒废纸篓	Dock, menu of the Trash; Finder window, VoiceOver name of the button that empties the Trash	A command: erases what is in the Trash, after a question. Stands also inside “Empty Trash didn't work”	清倒废纸篓	
+f4b7t2d	Keep in Dock	在程序坞中保留	Dock, menu of the Activity Monitor icon while its window is open	A command: the icon stays when the window is closed	在程序坞中保留	
+c5n5c5n	Add to Dock	添加到程序坞	Dock and App Library, menu of the Activity Monitor icon; Settings > Web Apps, title of a question	A command	添加到程序坞	
+p6u9p7b	Remove from Dock	从程序坞中移除	Dock, menu of an app; Dock, menu of the Finder icon and of the Activity Monitor icon	A command	从程序坞中移除	
+h7e7g5h	Open in Finder	在访达中打开	Dock's Downloads stack as a fan, the button at its top; Dock's Downloads stack as a grid, the button at its bottom	A command: opens the Downloads folder in Finder	在访达中打开	
+k4b4e7a	Downloads From…	下载来源…	Dock's Downloads stack, a button at the bottom, and its VoiceOver name; External display (iPadOS 15), the same button	Opens the choice of the apps whose downloads are shown		
+y6d7b7u	Show in Enclosing Folder	在上层文件夹中显示	Dock, Downloads stack, menu of an item	A command: opens the folder the item is in, in a Finder window	在上层文件夹中显示	
+g7k9c8z	Downloads	下载	Dock, the Downloads stack, its title and its VoiceOver name; The Save As sheet of a download, a folder; Settings > Dock, a heading	A noun: the folder with your downloads	下载	
 #	Windows					
-d2p2a3j	Size		About an app, name of a row; Finder window, a column and a choice of Sort By; Settings > Displays, a row	How large a file, an app or a display is, or the menu bar and the Dock on a display	大小	
-w3v2e8e	Documents		The Save As sheet of a download, a folder; Settings > General > iPad Storage, a connected drive, a kind of files	A noun, plural. In the sheet the name of a folder, for a drive all files that are documents	文稿	
-y3s3p3k	Save		The Save As sheet of a download; Settings > Keyboard, a custom shortcut, the alert for its URL	Button	存储	
-j4d6y2f	Save As		The Save As sheet of a download, VoiceOver name of the name field	Read by VoiceOver, not drawn	存储为	
-g4c9f7w	Where		The Save As sheet of a download, VoiceOver name of the folder button; Finder, Rename Items sheet, VoiceOver name of the choice After Name or Before Name	Read by VoiceOver, not drawn. A noun: the place. Apple’s own word: look on an iPad or Mac in your language		
-y3b9g2x	Close Without Saving		TextEdit window, question before it closes with unsaved text	Button, a command: what was typed is lost		14 letters
-w2x8y8m	Force Quit		Force Quit Applications window, button in each row; menu bar, Apple menu; Home Screen, menu of an app	A command, also the button of the question before it	强制退出	7 letters
-s8w4k2g	Force Quit Applications		Force Quit Applications window	Title of the window	强制退出应用程序	
-r4z5s2c	No running apps		Force Quit Applications window	Stands in the empty window		
-n8p7k8t	Memory		About This iPad, name of a row; About This iPad in the classic look, a tab; Activity Monitor, a tab and a column	The iPad's working memory (RAM), not its storage. The tab is the narrow place	内存	5 letters
-p6e9q4r	Energy		Activity Monitor window, a tab at the top and heading of a column		能耗	5 letters
-g8p5h2d	Disk		Activity Monitor window, a tab at the top and heading of a column	What a process reads and writes on the storage	磁盘	5 letters
-a6b6x7e	Network		Activity Monitor window, a tab at the top and heading of a column		网络	5 letters
-f3e9j7r	Overview		About This iPad in the classic look, first tab		概览	5 letters
-f6j6v6d	Storage		About This iPad, name of a row; About This iPad in the classic look, a tab	The room for files, not the working memory. The tab is the narrow place	储存空间	5 letters
-g3m5g6q	Support		About This iPad in the classic look, last tab	A noun: help and service	支持	5 letters
-z7v8b6q	More Info…		About This iPad window	Button. Opens Settings > General > About	更多信息…	
-p2j9f7f	Serial number		About This iPad, name of a row		序列号	10 letters
-h8x3g9c	System Report…		About This iPad in the classic look, Overview	Button. Opens Settings > General > About	系统报告…	10 letters
-t8b6m4p	Software Update…		About This iPad in the classic look, Overview	Button. Opens Settings > General > Software Update	软件更新…	11 letters
-q4y7j4k	Version %@		About This iPad in the classic look, under iPadOS; About an app, under its name	The iPad fills in: %@ = version, like 17.5.1. Apple’s own word: look on an iPad or Mac in your language		
-z5z2k4b	Chip		About This iPad, name of a row	The processor of the iPad	芯片	10 letters
-h4w3x5s	Uptime		About This iPad, name of a row	How long the iPad has been on		10 letters
-r7t3b8h	Basic		Calculator app, the button at the top left and its menu; Menu bar, View menu while Calculator is in front	The simple calculator, one of three views	标准型	12 letters
+d2p2a3j	Size	大小	About an app, name of a row; Finder window, a column and a choice of Sort By; Settings > Displays, a row	How large a file, an app or a display is, or the menu bar and the Dock on a display	大小	
+w3v2e8e	Documents	文稿	The Save As sheet of a download, a folder; Settings > General > iPad Storage, a connected drive, a kind of files	A noun, plural. In the sheet the name of a folder, for a drive all files that are documents	文稿	
+y3s3p3k	Save	存储	The Save As sheet of a download; Settings > Keyboard, a custom shortcut, the alert for its URL	Button	存储	
+j4d6y2f	Save As	存储为	The Save As sheet of a download, VoiceOver name of the name field	Read by VoiceOver, not drawn	存储为	
+g4c9f7w	Where	位置	The Save As sheet of a download, VoiceOver name of the folder button; Finder, Rename Items sheet, VoiceOver name of the choice After Name or Before Name	Read by VoiceOver, not drawn. A noun: the place. Apple’s own word: look on an iPad or Mac in your language		
+y3b9g2x	Close Without Saving	不存储并关闭	TextEdit window, question before it closes with unsaved text	Button, a command: what was typed is lost		14 letters
+w2x8y8m	Force Quit	强制退出	Force Quit Applications window, button in each row; menu bar, Apple menu; Home Screen, menu of an app	A command, also the button of the question before it	强制退出	7 letters
+s8w4k2g	Force Quit Applications	强制退出应用程序	Force Quit Applications window	Title of the window	强制退出应用程序	
+r4z5s2c	No running apps	没有正在运行的 App	Force Quit Applications window	Stands in the empty window		
+n8p7k8t	Memory	内存	About This iPad, name of a row; About This iPad in the classic look, a tab; Activity Monitor, a tab and a column	The iPad's working memory (RAM), not its storage. The tab is the narrow place	内存	5 letters
+p6e9q4r	Energy	能耗	Activity Monitor window, a tab at the top and heading of a column		能耗	5 letters
+g8p5h2d	Disk	磁盘	Activity Monitor window, a tab at the top and heading of a column	What a process reads and writes on the storage	磁盘	5 letters
+a6b6x7e	Network	网络	Activity Monitor window, a tab at the top and heading of a column		网络	5 letters
+f3e9j7r	Overview	概览	About This iPad in the classic look, first tab		概览	5 letters
+f6j6v6d	Storage	储存空间	About This iPad, name of a row; About This iPad in the classic look, a tab	The room for files, not the working memory. The tab is the narrow place	储存空间	5 letters
+g3m5g6q	Support	支持	About This iPad in the classic look, last tab	A noun: help and service	支持	5 letters
+z7v8b6q	More Info…	更多信息…	About This iPad window	Button. Opens Settings > General > About	更多信息…	
+p2j9f7f	Serial number	序列号	About This iPad, name of a row		序列号	10 letters
+h8x3g9c	System Report…	系统报告…	About This iPad in the classic look, Overview	Button. Opens Settings > General > About	系统报告…	10 letters
+t8b6m4p	Software Update…	软件更新…	About This iPad in the classic look, Overview	Button. Opens Settings > General > Software Update	软件更新…	11 letters
+q4y7j4k	Version %@	版本 %@	About This iPad in the classic look, under iPadOS; About an app, under its name	The iPad fills in: %@ = version, like 17.5.1. Apple’s own word: look on an iPad or Mac in your language		
+z5z2k4b	Chip	芯片	About This iPad, name of a row	The processor of the iPad	芯片	10 letters
+h4w3x5s	Uptime	已运行时间	About This iPad, name of a row	How long the iPad has been on		10 letters
+r7t3b8h	Basic	标准型	Calculator app, the button at the top left and its menu; Menu bar, View menu while Calculator is in front	The simple calculator, one of three views	标准型	12 letters
 #	Control Center and the menu bar's own menus					
-p4h7h3c	CPU		Control Center, the RAM & CPU tile and its big view; Activity Monitor, a tab	The processor. Stands with its load in percent. In the tile the letters shrink to 70 percent at most	CPU	4 letters
-t5k8c7m	Battery		Menu bar, heading of the battery menu; Menu bar, Go menu; VoiceOver on the battery in the menu bar	In the Go menu it opens Settings > Battery	电池	
-b2b5x3h	Battery Settings…		Menu bar, last row of the battery menu	Opens Settings > Battery > Battery Health		
-j7w2y4g	Power Source: Battery		Menu bar, battery menu, grey row	The iPad runs from its battery	电源：电池	
-k5r3q8v	Power Source: Power Adapter		Menu bar, battery menu, grey row	The iPad gets its power from the cable	电源：电源适配器	
-j4m7c4p	Fully Charged		Menu bar, battery menu, a grey line	A state: the battery is full	已充满电	15 letters
-n9n9p2c	Not Charging		Menu bar, battery menu, a grey line	The iPad is plugged in, but its battery does not charge	不在充电	15 letters
-z7y8j2b	Low Power Mode		Menu bar, battery menu, a switch	Apple's name of the feature	低电量模式	
-f4r4c6c	Wi-Fi		Control Center, a row of the connections tile and the title of its page; Menu bar, Wi-Fi menu, the switch; VoiceOver on the Wi-Fi icon	Apple's word for the wireless network	Wi-Fi	
-c4e6z2s	Wi-Fi Settings…		Menu bar, last row of the Wi-Fi menu; Control Center, last row of the Wi-Fi page	Opens Settings > Wi-Fi	Wi-Fi设置…	
-h2w9b4w	Other Networks…		Menu bar, Wi-Fi menu, a row; Control Center, Wi-Fi page, a row	Opens Settings > Wi-Fi	其他网络…	
-x7d7m5d	Incorrect password		Wi-Fi password window, red line			52 letters
-b4g2v3h	Bluetooth		Control Center, a row of the connections tile and the title of its page		蓝牙	
-z7z6k5c	Bluetooth Settings…		Menu bar, last row of the AirPods menu; Control Center, last row of the Bluetooth page	Opens Settings > Bluetooth	蓝牙设置…	
-d5d7u6k	Connect		Menu bar, a row of the AirPods menu	A command: connect these headphones	连接	
-n6z9v3d	Disconnect		Menu bar, a row of the AirPods menu; Menu bar, a row of the VPN menu	A command: end the connection of these headphones, or of the VPN	断开连接	
-x2y6n4j	Not Connected		Menu bar, AirPods menu, grey line under the name of the headphones; Control Center, under Wi-Fi	A state: the headphones are not connected, or Wi-Fi is on without a network	未连接	
-w9e9q6p	Headphones		Menu bar, AirPods menu, heading when the name is not known; VoiceOver on the headphones icon in the menu bar		耳机	
-g7v7j5v	Devices		Control Center, heading on the Bluetooth page	The Bluetooth devices this iPad knows	设备	
-g2a6j8a	Noise Control		Menu bar, AirPods menu, heading above the choices	Apple's name of the feature	噪声控制	
-b4k4j5x	Sound		Control Center, title of the tile for the volume and of its page		声音	
-a3d4k2z	Sound Settings…		Control Center, last row of the Sound page	Opens Settings > Sounds		
-a4s5y5r	Not Playing		Control Center, the Now Playing tile; Menu bar, the Now Playing card	A state: no music or video plays	未在播放	
-x9r3c5y	Airplane Mode		Control Center, a row of the connections tile	Apple's name of the feature. The three names of the tile share one letter size, so a long one makes all smaller	飞行模式	
-t6k3v6a	Dark Mode		Control Center, a switch on the Display page (iPadOS 18)	Apple's name of the feature	深色模式	
-m4h5y6m	Night Shift		Control Center, a switch on the Display page (iPadOS 18)	Apple's name of the feature	夜览	
-h8s2t8n	True Tone		Control Center, a switch on the Display page (iPadOS 18)	Apple's name of the feature	原彩显示	
-z8m4t3j-tile	Display		Control Center, title of a tile	The tile with the screen's brightness	显示器	
-z3k6x4p	RAM & CPU		Control Center, title of the RAM & CPU tile's big view; VoiceOver on the tile; Settings > Control Center, the name of a control	The name of this control. RAM = memory, CPU = processor		
-r9u4g9n	Display Settings…		Control Center, last row of the Display page (iPadOS 18); Menu bar, last row of the Display menu; About This iPad in the classic look, a button	Opens the settings of the screen. The button is the narrow place	显示器设置…	12 letters
-u3r7g3p	Yesterday		Panel under the clock, the age of a notification	The notification came the day before	昨天	
-m4u7f2v	Show less		Panel under the clock, last row of the notifications	A command: show only the newest notifications again	折叠	28 letters
-g3x9p8d	%dm ago		Panel under the clock, the age of a notification; Settings > Optimize Performance, list of apps closed for low memory	How long ago. m = minutes, as short as possible. The iPad fills in: %d = number of minutes, 1 to 59		
-w2u7f7d	On		Control Center, under Bluetooth and Airplane Mode; Settings, the value at the end of a row; Menu bar, battery menu, value of Sleep Guard	A state: switched on	开 / 打开	
-v3r6v9y	Off		Control Center, under Wi-Fi, Bluetooth and Airplane Mode; Settings, the value at the end of a row; Settings > Status Bar > Background, a choice	A state: switched off	关闭	
-s7d2p2h	Optimize Performance…		Menu bar, memory menu; Alert “Low Memory”, button	A command: opens Settings > Optimize Performance. Use the words of that page		
-c5r6a8j	Nearby Networks		Menu bar, Wi-Fi menu, a heading; Control Center, Wi-Fi page, a heading	Networks in reach that the iPad has not joined before		
-e3j6d8g	Known Networks		Menu bar, Wi-Fi menu, a heading; Control Center, Wi-Fi page, a heading	Networks this iPad has joined before		
-a2b2e5z	Join		Wi-Fi password window	Button, a command: connect to this network. Apple’s own word: look on an iPad or Mac in your language		11 letters
-a2g2q5k	Noise Cancellation		AirPods menu, Noise Control mode		降噪	
-b9m5a8s	Transparency		Menu bar, AirPods menu, a choice of Noise Control	Apple's name of the mode	通透模式	
-a8h6x2v	Charging On Hold		Menu bar, battery menu, grey line	The power adapter is connected, but charging waits. No number: the battery is above the limit, or iPadOS holds it		
+p4h7h3c	CPU	CPU	Control Center, the RAM & CPU tile and its big view; Activity Monitor, a tab	The processor. Stands with its load in percent. In the tile the letters shrink to 70 percent at most	CPU	4 letters
+t5k8c7m	Battery	电池	Menu bar, heading of the battery menu; Menu bar, Go menu; VoiceOver on the battery in the menu bar	In the Go menu it opens Settings > Battery	电池	
+b2b5x3h	Battery Settings…	电池设置…	Menu bar, last row of the battery menu	Opens Settings > Battery > Battery Health		
+j7w2y4g	Power Source: Battery	电源：电池	Menu bar, battery menu, grey row	The iPad runs from its battery	电源：电池	
+k5r3q8v	Power Source: Power Adapter	电源：电源适配器	Menu bar, battery menu, grey row	The iPad gets its power from the cable	电源：电源适配器	
+j4m7c4p	Fully Charged	已充满电	Menu bar, battery menu, a grey line	A state: the battery is full	已充满电	15 letters
+n9n9p2c	Not Charging	不在充电	Menu bar, battery menu, a grey line	The iPad is plugged in, but its battery does not charge	不在充电	15 letters
+z7y8j2b	Low Power Mode	低电量模式	Menu bar, battery menu, a switch	Apple's name of the feature	低电量模式	
+f4r4c6c	Wi-Fi	Wi-Fi	Control Center, a row of the connections tile and the title of its page; Menu bar, Wi-Fi menu, the switch; VoiceOver on the Wi-Fi icon	Apple's word for the wireless network	Wi-Fi	
+c4e6z2s	Wi-Fi Settings…	Wi-Fi 设置…	Menu bar, last row of the Wi-Fi menu; Control Center, last row of the Wi-Fi page	Opens Settings > Wi-Fi	Wi-Fi设置…	
+h2w9b4w	Other Networks…	其他网络…	Menu bar, Wi-Fi menu, a row; Control Center, Wi-Fi page, a row	Opens Settings > Wi-Fi	其他网络…	
+x7d7m5d	Incorrect password	密码不正确	Wi-Fi password window, red line			52 letters
+b4g2v3h	Bluetooth	蓝牙	Control Center, a row of the connections tile and the title of its page		蓝牙	
+z7z6k5c	Bluetooth Settings…	蓝牙设置…	Menu bar, last row of the AirPods menu; Control Center, last row of the Bluetooth page	Opens Settings > Bluetooth	蓝牙设置…	
+d5d7u6k	Connect	连接	Menu bar, a row of the AirPods menu	A command: connect these headphones	连接	
+n6z9v3d	Disconnect	断开连接	Menu bar, a row of the AirPods menu; Menu bar, a row of the VPN menu	A command: end the connection of these headphones, or of the VPN	断开连接	
+x2y6n4j	Not Connected	未连接	Menu bar, AirPods menu, grey line under the name of the headphones; Control Center, under Wi-Fi	A state: the headphones are not connected, or Wi-Fi is on without a network	未连接	
+w9e9q6p	Headphones	耳机	Menu bar, AirPods menu, heading when the name is not known; VoiceOver on the headphones icon in the menu bar		耳机	
+g7v7j5v	Devices	设备	Control Center, heading on the Bluetooth page	The Bluetooth devices this iPad knows	设备	
+g2a6j8a	Noise Control	噪声控制	Menu bar, AirPods menu, heading above the choices	Apple's name of the feature	噪声控制	
+b4k4j5x	Sound	声音	Control Center, title of the tile for the volume and of its page		声音	
+a3d4k2z	Sound Settings…	声音设置…	Control Center, last row of the Sound page	Opens Settings > Sounds		
+a4s5y5r	Not Playing	未在播放	Control Center, the Now Playing tile; Menu bar, the Now Playing card	A state: no music or video plays	未在播放	
+x9r3c5y	Airplane Mode	飞行模式	Control Center, a row of the connections tile	Apple's name of the feature. The three names of the tile share one letter size, so a long one makes all smaller	飞行模式	
+t6k3v6a	Dark Mode	深色模式	Control Center, a switch on the Display page (iPadOS 18)	Apple's name of the feature	深色模式	
+m4h5y6m	Night Shift	夜览	Control Center, a switch on the Display page (iPadOS 18)	Apple's name of the feature	夜览	
+h8s2t8n	True Tone	原彩显示	Control Center, a switch on the Display page (iPadOS 18)	Apple's name of the feature	原彩显示	
+z8m4t3j-tile	Display	显示器	Control Center, title of a tile	The tile with the screen's brightness	显示器	
+z3k6x4p	RAM & CPU	内存与 CPU	Control Center, title of the RAM & CPU tile's big view; VoiceOver on the tile; Settings > Control Center, the name of a control	The name of this control. RAM = memory, CPU = processor		
+r9u4g9n	Display Settings…	显示器设置…	Control Center, last row of the Display page (iPadOS 18); Menu bar, last row of the Display menu; About This iPad in the classic look, a button	Opens the settings of the screen. The button is the narrow place	显示器设置…	12 letters
+u3r7g3p	Yesterday	昨天	Panel under the clock, the age of a notification	The notification came the day before	昨天	
+m4u7f2v	Show less	折叠	Panel under the clock, last row of the notifications	A command: show only the newest notifications again	折叠	28 letters
+g3x9p8d	%dm ago	%d 分钟前	Panel under the clock, the age of a notification; Settings > Optimize Performance, list of apps closed for low memory	How long ago. m = minutes, as short as possible. The iPad fills in: %d = number of minutes, 1 to 59		
+w2u7f7d	On	打开	Control Center, under Bluetooth and Airplane Mode; Settings, the value at the end of a row; Menu bar, battery menu, value of Sleep Guard	A state: switched on	开 / 打开	
+v3r6v9y	Off	关闭	Control Center, under Wi-Fi, Bluetooth and Airplane Mode; Settings, the value at the end of a row; Settings > Status Bar > Background, a choice	A state: switched off	关闭	
+s7d2p2h	Optimize Performance…	优化性能…	Menu bar, memory menu; Alert “Low Memory”, button	A command: opens Settings > Optimize Performance. Use the words of that page		
+c5r6a8j	Nearby Networks	附近网络	Menu bar, Wi-Fi menu, a heading; Control Center, Wi-Fi page, a heading	Networks in reach that the iPad has not joined before		
+e3j6d8g	Known Networks	已知网络	Menu bar, Wi-Fi menu, a heading; Control Center, Wi-Fi page, a heading	Networks this iPad has joined before		
+a2b2e5z	Join	加入	Wi-Fi password window	Button, a command: connect to this network. Apple’s own word: look on an iPad or Mac in your language		11 letters
+a2g2q5k	Noise Cancellation	降噪	AirPods menu, Noise Control mode		降噪	
+b9m5a8s	Transparency	通透模式	Menu bar, AirPods menu, a choice of Noise Control	Apple's name of the mode	通透模式	
+a8h6x2v	Charging On Hold	暂停充电	Menu bar, battery menu, grey line	The power adapter is connected, but charging waits. No number: the battery is above the limit, or iPadOS holds it		
 #	Settings					
-d4z8d4k	Open %@		Settings > Keyboard > Custom Shortcuts, the name of a shortcut in the list; Menu bar, VPN menu	A command. The iPad fills in: %@ = name of an app, like Calculator, or a website, like www.apple.com. Apple’s own word: look on an iPad or Mac in your language		
-d3t6q8k	Fill		Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice; Settings > Windows & Multitasking > App Window Sizes > an app, a choice	The window fills the whole desktop, as macOS calls it. Nothing is filled in or filled out. Apple’s own word: look on an iPad or Mac in your language		
-w5g4x5t	Left		Settings > Dock > Position on Screen, a choice; Question “Where should … go?”, name of a side	The left side, not the past of “leave”	左边	
-y5f7h4a	Right		Settings > Dock > Position on Screen, a choice; Question “Where should … go?”, name of a side	The right side, not “correct”	右边	
-y6q5n6c	Displays		Settings, a row in the sidebar and the title of its page; About This iPad in the classic style, a tab	Screens, like a TV or a monitor. A noun, not “it displays”	显示器	5 letters
-f2u5p4s	Notifications		Settings > Lock Screen, a heading; Settings > Status Bar, a heading; Panel under the clock, heading of the notifications	A heading over a group of rows	通知	21 letters
-u2f6v6d	Desktop		Settings > Desktop, the row and the page's title; The Save As sheet of a download, a folder; Settings search, a result	A noun: the desktop, as on a Mac	桌面	
-e3w2q4g	Dock		Settings, a row in the sidebar and the title of its page; Settings > Displays, the title above a group; Settings > Dock, the title of the page	The Dock at the edge of the screen. Behind a folder's name it says where the folder is: “Games (Dock)”	程序坞	
-t8d3u5f	Status Bar		Settings > Status Bar, a heading; Settings > Status Bar, the title of the page	A heading over a group of rows. The title of a Settings page	状态栏	
-h2h7b7q	Lock Screen		Settings, a row in the sidebar and the title of its page	A noun: the screen of the locked iPad, the name of a page in Settings	锁定屏幕	
-j7d8b7z	Home Screen		Settings > Dock, the title above a group (iPadOS 17 and 18); Settings, the search, the small line under a result (iPadOS 15); Settings > Dock, in the text below the App Library group (iPadOS 15)	Apple's name: use Apple's word for it in your language	主屏幕	
-t3j2e9h	App Library		Settings > Dock, the title above a group	Apple's name for the page with all apps: use Apple's word for it in your language	App资源库	
-v4r9g8e	Windows & Multitasking		Settings > Windows & Multitasking	The page's title		
-q5j7c4k	Optimize Performance		Settings > Optimize Performance	The page's title		
-w2q2y3t	Mac Lock Screen		Settings > Lock Screen, a switch	The name of a switch		
-j9g7q6v	Control Center		Settings > Status Bar, title of a group; Menu bar, icon beside the clock, its name for VoiceOver	Apple's Control Center: use Apple's word	控制中心	
-m5s6f8d	Control Center Style		Settings > Status Bar, a row	The name of a row that opens a list of choices		
-w5h6y2c	Stage Manager		Settings > Windows & Multitasking > Window Engine, a choice; Settings > Windows & Multitasking > Resize Handles > Handle Style, a choice; Title of an alert	Apple's name of a part of iPadOS. Use Apple's word in your language		
-r3y5h9b	Mac Switcher		Settings > Windows & Multitasking, a switch; Menu bar, Apple menu; Spotlight, the small line under the name of a desktop	The name of this tweak's view of all open windows and desktops, like Mission Control on a Mac		
-a7d9y5u	Display Settings		Settings > Displays, a switch; Display Settings window, its title; Search, a result	The switch lets each display have settings of its own	显示器设置	
-p8r4b5y	Keyboard		Settings > Status Bar, a heading; Settings, a row in the sidebar and the title of its page; Menu bar, the keyboard button, read by VoiceOver	A heading over a group of rows	键盘	
-r3x9f3v	Custom Shortcuts		Settings > Keyboard, a row; Settings > Keyboard > Custom Shortcuts, a switch and the title of the page	Keyboard shortcuts of the user's own		
-x3j2r7p	Web Apps		Settings, a row in the sidebar and the title of its page	Websites that are used like apps	WebApp	
-x2x3p5j	Add Web App…		Settings > Web Apps, a button	Opens a sheet for the name and the address		
-r6f9y7w	Windowing		Settings > Windows & Multitasking, the title above a group	Using apps in windows		
-q5m5p3d	Enable Windowing		Settings > Windows & Multitasking, a switch	The name of a switch		
-q7t9a2t	Window Engine		Settings > Windows & Multitasking, a heading; Settings > Windows & Multitasking, a row	A heading over a group of rows. The name of a row that opens a list of choices		
-g2j7j3j	Window Size		Settings > Windows & Multitasking, a row; Settings > Displays, a slider in the group Desktop and Windows; Display Settings window, a row	The size a new window opens at	窗口大小	
-v3j9y9k	App Window Sizes		Settings > Windows & Multitasking, a row	The name of a row that opens a list of choices		
-w8u8t2p	Resize Handles		Settings > Windows & Multitasking, a row and the title of its page	The marks at a window's corners, where it is made larger or smaller		
-j7x4c2n	Traffic Lights		Settings > Windows & Multitasking, the title above a group	The red, yellow and green buttons of a window. Not lights on a street		
-k4d6e2r	Status Bar Style		Settings > Status Bar, a row	The name of a row that opens a list of choices		
-d5j9m7n	Status Bar Background		Settings > Status Bar, a heading	A heading over a group of rows		
-e5a9y3t	Background		Settings > Dock, a row; Settings > Lock Screen, a row; Settings > Status Bar, a row	The name of a row that opens a list of choices	背景	
-a9v8h5c	Menu Bar Size		Settings > Status Bar, a row; Display Settings window, a row	How tall the menu bar is		
-s4r2g9w	Banner Style		Settings > Status Bar, a row	The name of a row that opens a list of choices	横幅风格	
-w4t5u8t	Dock Style		Settings > Dock, a row	The name of a row that opens a list of choices		
-g5e6e3k	Dock Background		Settings > Dock, a heading; Notice after a crash, the name of a feature that was turned off	A heading over a group of rows		
-a9m8q6h	Magnification		Settings > Dock, title of a group; Settings > Displays, a switch in the group Dock; Display Settings window, a switch	Icons in the Dock grow under the pointer		
-a5f9z8p	Icon Size		Settings > Dock, a heading; Settings > Desktop, a heading; Menu bar, View menu while the desktop is in front	A heading over a group of rows		
-q5v9m4j	Small		Settings > Windows & Multitasking, Window Size and App Window Sizes, a choice; Settings > Status Bar > Menu Bar Size, a choice; Menu bar, Window menu	A size: of a window, of the menu bar or of the desktop's icons. Also a piece: “The menu bar changes to Small after a respring.”	小	
-e2c3x6j	Medium		Settings > Windows & Multitasking > App Window Sizes > an app, a choice; Settings > Status Bar > Menu Bar Size, a choice; Menu bar, View menu of the desktop, icon size	A size between Small and Large. Also a piece: “The menu bar changes to Medium after a respring.”	中 / 适中	
-m2s7r4b	Large		Settings > Windows & Multitasking, Window Size and App Window Sizes, a choice; Settings > Status Bar > Menu Bar Size, a choice; Menu bar, Window menu	A size: of a window, of the menu bar or of the desktop's icons. Also a piece: “The menu bar changes to Large after a respring.”	大	
-q5j3z8e	None		Settings > Desktop > Desktop Picture, the first tile; Settings > Dock > Number of Recent Apps, a choice; Settings > Windows & Multitasking, at the right end of the row Window Engine	Not one: no picture, no recent apps, no window engine. Also no clock (Settings > Lock Screen > Clock Style) and no keys (a shortcut). Say so if your language needs different words	无	
-m3u5b8f	Default		Settings > Windows & Multitasking > Window Size, the middle choice; Settings > Dock > Dock Style, a choice; Settings > Displays and Display menu, a choice of Resolution	The usual one of several choices: the usual size of a window, the usual look of the Dock, the usual size of the picture	默认	
-f3d5c7m	Automatic		Settings > Dock > Background, a choice; Settings > Status Bar > Background, a choice	The color of the background is chosen by itself	自动	
-s9f4c6p	Always		Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, a choice		始终	
-h2k2n2u	Never		Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, a choice		从未 / 永不	
-g4s8q3z	Stock		Settings > Status Bar > Status Bar Style, a choice; Settings > Dock or the Home Screen page > Haptic Touch Menus, a choice	The look iPadOS has without this tweak, against “Mac”		
-s5c4m5n	Color		Settings > Dock, a choice of Background and a row; Settings > Status Bar, a row; Desktop, the menu of a sticky note	Also the title of the color picker that these rows open	颜色	
-n6w3w8e	Style		Settings > Dock, a row; Settings > Lock Screen, a heading	The name of a row that opens a list of choices. A heading over a group of rows	样式	
-z7b6x3m	Apps		Settings > Status Bar > Activities, a switch; Settings > Status Bar, a row; Settings > Windows & Multitasking > App Window Sizes, the title above the list	The name of a switch. The name of a row that opens a page	App	
-g2c4v6e	Windows		Settings > Windows & Multitasking, the title above a group; Settings > Status Bar, a switch under Spotlight; Spotlight, the title above a group of results	The windows on the screen, not the system Windows		
-w8w2x2g	Other		Settings > General > iPad Storage, colour legend under the bar of an external drive; iPad Storage > a drive, a row under By Kind	A kind of file: all other files	其他	
-m4e9j3a	Mac-Style Dock		Settings > Dock, the switch at the top; alerts after that switch is changed	Name of a feature: a Dock like a Mac's		
-e9a5h9b	Position on Screen		Settings > Dock, a row	The name of a row that opens a list of choices	置于屏幕上的位置	
-b3k7j2v	Automatically Hide and Show		Settings > Displays, a switch in the group Menu Bar and one in the group Dock	The title of the group says what hides		
-d5b3n3t	Show Trash in Dock		Settings > Dock, a switch; Display Settings window, a switch	The name of a switch		
-d7m2z6c	Show Finder in Dock		Settings > Dock, a switch	The name of a switch		
-r3x7t3a	Show Downloads in Dock		Settings > Dock, a switch	The name of a switch		
-x4h8n5n	Desktop Picture		Settings > Desktop, a row and the title of its page; Settings > Mac Lock Screen > Background, a choice	The picture behind the first page of the Home Screen		
-z7g7z5j	Show Desktop Icons		Settings > Desktop, a switch; Menu bar, View menu while the desktop is in front	The name of a switch		
-p5y8j5s	Show Sticky Notes		Settings > Desktop, a switch; Menu bar, View menu while the desktop is in front	In Settings the name of a switch. In the View menu a command, there only while the notes are hidden		
-w3a9m8c	Charge Limit		Settings > Battery > Battery Health, a row with the choices Off, 80% to 95%; Menu bar, battery menu, a row	Name of a feature: the battery is charged only up to this level. In the menu its value, like 80%, stands in the same line		15 letters
-q3q8p2w	Battery Menu		Settings > Status Bar, a switch	The name of a switch		
-h5m8s3c	Wi-Fi Menu		Settings > Status Bar, a switch	The name of a switch		
-b2j9b6k	Crash Reporter		Settings > Optimize Performance, a switch; Menu bar, the name of the app while a problem report is in front	The name of a feature: a window like the Mac's opens when an app has crashed		
-u5d3q9b	Position		Settings > Dock, a heading	A heading over a group of rows		
-y2d8f6r	Advanced		Settings > Windows & Multitasking, a heading; Settings > Displays > Advanced, the title of the page (iPadOS 15)	A heading over a group of rows		
-d5u5d3v	Report a Problem…		Settings > Optimize Performance, a button row; Settings > Status Bar and Settings > Dock, a button row at the top after a crash; About This iPad (Classic), tab Support, a button	Button: opens a new report on GitHub in the browser. Other sentences say “tap Report a Problem”: use the same words there		13 letters
-s2d7h6z	Not Set		Settings > Windows & Multitasking, at the right end of the row Double-Tap a Title Bar to	The row's value while nothing was chosen yet		
-r4x4g3g	Respring Now		Settings > Status Bar, Dock and Windows & Multitasking, alerts after a change that needs a respring	Button: restarts SpringBoard at once		
-p9t4s7k	Respring to Finish		Settings > Status Bar, Dock and Windows & Multitasking, alert after a change that needs a respring	Title of an alert: a respring is needed before the change works		
-a8y4e7z	Later		Settings, alerts after a change that needs a respring; Alert MacStatusBar Is Off; Alert on the Home Screen after a window engine was switched	Button: nothing is restarted now	稍后	
-e9s7v9g	Turn Back On		Settings > Status Bar and Settings > Dock, at the top after the tweak or a part of it was turned off because of crashes	Button: turns on again what was turned off. Other sentences say “Tap Turn Back On”: use the same words there		
-u3b5b2b	Acknowledgements		Settings > Status Bar, the last row, and the title of its page	Thanks to the projects and people whose work is used		
-t9r3e4e	Number of Recent Apps		Settings > Dock, a row	The name of a row that opens a list of choices		
-a6q7u4g	Recent Windows Strip		Settings > Windows & Multitasking, a switch; VoiceOver, the strip's handle at the edge of the screen	Small pictures of the minimized windows at the side of the desktop		
-c2k2w3q	Animate Opening Applications		Settings > Dock, a switch	The name of a switch	弹跳打开应用程序	
-x4z5y9g	Show Indicators for Open Apps		Settings > Dock, a switch	The name of a switch		
-y7b8t2c	Prewarm Apps		Settings > Optimize Performance, a switch; Settings > Windows & Multitasking, a switch	The name of a switch		
-x9a6f8t	Window Behavior		Settings > Windows & Multitasking, a heading	A heading over a group of rows		
-y5r3z2t	Clock Style		Settings > Lock Screen, a row	The name of a row that opens a list of choices		
-s5w8h4s	Extended Display		Settings > Displays > Use As, a choice; Settings > Displays, the small line under the picture of a display; Menu bar, menu of the display	The display is a second desktop of its own, not a copy of the iPad's screen. Under the picture it can stand behind the size: “65-inch, Extended Display”	扩展显示器	13 letters
-f7b3z2d	Learn more…		Settings > Battery > Battery Health, text at the top	A link at the end of the text “This iPad battery is performing as expected. Learn more…”. Used only where iPadOS has no word of its own for it	了解更多…	
+d4z8d4k	Open %@	打开 %@	Settings > Keyboard > Custom Shortcuts, the name of a shortcut in the list; Menu bar, VPN menu	A command. The iPad fills in: %@ = name of an app, like Calculator, or a website, like www.apple.com. Apple’s own word: look on an iPad or Mac in your language		
+d3t6q8k	Fill	填充	Settings > Windows & Multitasking > Double-Tap a Title Bar to, a choice; Settings > Windows & Multitasking > App Window Sizes > an app, a choice	The window fills the whole desktop, as macOS calls it. Nothing is filled in or filled out. Apple’s own word: look on an iPad or Mac in your language		
+w5g4x5t	Left	左边	Settings > Dock > Position on Screen, a choice; Question “Where should … go?”, name of a side	The left side, not the past of “leave”	左边	
+y5f7h4a	Right	右边	Settings > Dock > Position on Screen, a choice; Question “Where should … go?”, name of a side	The right side, not “correct”	右边	
+y6q5n6c	Displays	显示器	Settings, a row in the sidebar and the title of its page; About This iPad in the classic style, a tab	Screens, like a TV or a monitor. A noun, not “it displays”	显示器	5 letters
+f2u5p4s	Notifications	通知	Settings > Lock Screen, a heading; Settings > Status Bar, a heading; Panel under the clock, heading of the notifications	A heading over a group of rows	通知	21 letters
+u2f6v6d	Desktop	桌面	Settings > Desktop, the row and the page's title; The Save As sheet of a download, a folder; Settings search, a result	A noun: the desktop, as on a Mac	桌面	
+e3w2q4g	Dock	程序坞	Settings, a row in the sidebar and the title of its page; Settings > Displays, the title above a group; Settings > Dock, the title of the page	The Dock at the edge of the screen. Behind a folder's name it says where the folder is: “Games (Dock)”	程序坞	
+t8d3u5f	Status Bar	状态栏	Settings > Status Bar, a heading; Settings > Status Bar, the title of the page	A heading over a group of rows. The title of a Settings page	状态栏	
+h2h7b7q	Lock Screen	锁定屏幕	Settings, a row in the sidebar and the title of its page	A noun: the screen of the locked iPad, the name of a page in Settings	锁定屏幕	
+j7d8b7z	Home Screen	主屏幕	Settings > Dock, the title above a group (iPadOS 17 and 18); Settings, the search, the small line under a result (iPadOS 15); Settings > Dock, in the text below the App Library group (iPadOS 15)	Apple's name: use Apple's word for it in your language	主屏幕	
+t3j2e9h	App Library	App 资源库	Settings > Dock, the title above a group	Apple's name for the page with all apps: use Apple's word for it in your language	App资源库	
+v4r9g8e	Windows & Multitasking	窗口与多任务	Settings > Windows & Multitasking	The page's title		
+q5j7c4k	Optimize Performance	优化性能	Settings > Optimize Performance	The page's title		
+w2q2y3t	Mac Lock Screen	Mac 锁定屏幕	Settings > Lock Screen, a switch	The name of a switch		
+j9g7q6v	Control Center	控制中心	Settings > Status Bar, title of a group; Menu bar, icon beside the clock, its name for VoiceOver	Apple's Control Center: use Apple's word	控制中心	
+m5s6f8d	Control Center Style	控制中心样式	Settings > Status Bar, a row	The name of a row that opens a list of choices		
+w5h6y2c	Stage Manager	台前调度	Settings > Windows & Multitasking > Window Engine, a choice; Settings > Windows & Multitasking > Resize Handles > Handle Style, a choice; Title of an alert	Apple's name of a part of iPadOS. Use Apple's word in your language		
+r3y5h9b	Mac Switcher	Mac 切换器	Settings > Windows & Multitasking, a switch; Menu bar, Apple menu; Spotlight, the small line under the name of a desktop	The name of this tweak's view of all open windows and desktops, like Mission Control on a Mac		
+a7d9y5u	Display Settings	显示器设置	Settings > Displays, a switch; Display Settings window, its title; Search, a result	The switch lets each display have settings of its own	显示器设置	
+p8r4b5y	Keyboard	键盘	Settings > Status Bar, a heading; Settings, a row in the sidebar and the title of its page; Menu bar, the keyboard button, read by VoiceOver	A heading over a group of rows	键盘	
+r3x9f3v	Custom Shortcuts	自定义快捷键	Settings > Keyboard, a row; Settings > Keyboard > Custom Shortcuts, a switch and the title of the page	Keyboard shortcuts of the user's own		
+x3j2r7p	Web Apps	网页应用	Settings, a row in the sidebar and the title of its page	Websites that are used like apps	WebApp	
+x2x3p5j	Add Web App…	添加网页应用…	Settings > Web Apps, a button	Opens a sheet for the name and the address		
+r6f9y7w	Windowing	窗口模式	Settings > Windows & Multitasking, the title above a group	Using apps in windows		
+q5m5p3d	Enable Windowing	启用窗口模式	Settings > Windows & Multitasking, a switch	The name of a switch		
+q7t9a2t	Window Engine	窗口引擎	Settings > Windows & Multitasking, a heading; Settings > Windows & Multitasking, a row	A heading over a group of rows. The name of a row that opens a list of choices		
+g2j7j3j	Window Size	窗口大小	Settings > Windows & Multitasking, a row; Settings > Displays, a slider in the group Desktop and Windows; Display Settings window, a row	The size a new window opens at	窗口大小	
+v3j9y9k	App Window Sizes	App 窗口大小	Settings > Windows & Multitasking, a row	The name of a row that opens a list of choices		
+w8u8t2p	Resize Handles	缩放手柄	Settings > Windows & Multitasking, a row and the title of its page	The marks at a window's corners, where it is made larger or smaller		
+j7x4c2n	Traffic Lights	红绿灯按钮	Settings > Windows & Multitasking, the title above a group	The red, yellow and green buttons of a window. Not lights on a street		
+k4d6e2r	Status Bar Style	状态栏样式	Settings > Status Bar, a row	The name of a row that opens a list of choices		
+d5j9m7n	Status Bar Background	状态栏背景	Settings > Status Bar, a heading	A heading over a group of rows		
+e5a9y3t	Background	背景	Settings > Dock, a row; Settings > Lock Screen, a row; Settings > Status Bar, a row	The name of a row that opens a list of choices	背景	
+a9v8h5c	Menu Bar Size	菜单栏大小	Settings > Status Bar, a row; Display Settings window, a row	How tall the menu bar is		
+s4r2g9w	Banner Style	横幅风格	Settings > Status Bar, a row	The name of a row that opens a list of choices	横幅风格	
+w4t5u8t	Dock Style	程序坞样式	Settings > Dock, a row	The name of a row that opens a list of choices		
+g5e6e3k	Dock Background	程序坞背景	Settings > Dock, a heading; Notice after a crash, the name of a feature that was turned off	A heading over a group of rows		
+a9m8q6h	Magnification	放大效果	Settings > Dock, title of a group; Settings > Displays, a switch in the group Dock; Display Settings window, a switch	Icons in the Dock grow under the pointer		
+a5f9z8p	Icon Size	图标大小	Settings > Dock, a heading; Settings > Desktop, a heading; Menu bar, View menu while the desktop is in front	A heading over a group of rows		
+q5v9m4j	Small	小	Settings > Windows & Multitasking, Window Size and App Window Sizes, a choice; Settings > Status Bar > Menu Bar Size, a choice; Menu bar, Window menu	A size: of a window, of the menu bar or of the desktop's icons. Also a piece: “The menu bar changes to Small after a respring.”	小	
+e2c3x6j	Medium	中	Settings > Windows & Multitasking > App Window Sizes > an app, a choice; Settings > Status Bar > Menu Bar Size, a choice; Menu bar, View menu of the desktop, icon size	A size between Small and Large. Also a piece: “The menu bar changes to Medium after a respring.”	中 / 适中	
+m2s7r4b	Large	大	Settings > Windows & Multitasking, Window Size and App Window Sizes, a choice; Settings > Status Bar > Menu Bar Size, a choice; Menu bar, Window menu	A size: of a window, of the menu bar or of the desktop's icons. Also a piece: “The menu bar changes to Large after a respring.”	大	
+q5j3z8e	None	无	Settings > Desktop > Desktop Picture, the first tile; Settings > Dock > Number of Recent Apps, a choice; Settings > Windows & Multitasking, at the right end of the row Window Engine	Not one: no picture, no recent apps, no window engine. Also no clock (Settings > Lock Screen > Clock Style) and no keys (a shortcut). Say so if your language needs different words	无	
+m3u5b8f	Default	默认	Settings > Windows & Multitasking > Window Size, the middle choice; Settings > Dock > Dock Style, a choice; Settings > Displays and Display menu, a choice of Resolution	The usual one of several choices: the usual size of a window, the usual look of the Dock, the usual size of the picture	默认	
+f3d5c7m	Automatic	自动	Settings > Dock > Background, a choice; Settings > Status Bar > Background, a choice	The color of the background is chosen by itself	自动	
+s9f4c6p	Always	始终	Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, a choice		始终	
+h2k2n2u	Never	永不	Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, a choice		从未 / 永不	
+g4s8q3z	Stock	系统原生	Settings > Status Bar > Status Bar Style, a choice; Settings > Dock or the Home Screen page > Haptic Touch Menus, a choice	The look iPadOS has without this tweak, against “Mac”		
+s5c4m5n	Color	颜色	Settings > Dock, a choice of Background and a row; Settings > Status Bar, a row; Desktop, the menu of a sticky note	Also the title of the color picker that these rows open	颜色	
+n6w3w8e	Style	样式	Settings > Dock, a row; Settings > Lock Screen, a heading	The name of a row that opens a list of choices. A heading over a group of rows	样式	
+z7b6x3m	Apps	App	Settings > Status Bar > Activities, a switch; Settings > Status Bar, a row; Settings > Windows & Multitasking > App Window Sizes, the title above the list	The name of a switch. The name of a row that opens a page	App	
+g2c4v6e	Windows	窗口	Settings > Windows & Multitasking, the title above a group; Settings > Status Bar, a switch under Spotlight; Spotlight, the title above a group of results	The windows on the screen, not the system Windows		
+w8w2x2g	Other	其他	Settings > General > iPad Storage, colour legend under the bar of an external drive; iPad Storage > a drive, a row under By Kind	A kind of file: all other files	其他	
+m4e9j3a	Mac-Style Dock	Mac 风格程序坞	Settings > Dock, the switch at the top; alerts after that switch is changed	Name of a feature: a Dock like a Mac's		
+e9a5h9b	Position on Screen	置于屏幕上的位置	Settings > Dock, a row	The name of a row that opens a list of choices	置于屏幕上的位置	
+b3k7j2v	Automatically Hide and Show	自动隐藏和显示	Settings > Displays, a switch in the group Menu Bar and one in the group Dock	The title of the group says what hides		
+d5b3n3t	Show Trash in Dock	在程序坞中显示废纸篓	Settings > Dock, a switch; Display Settings window, a switch	The name of a switch		
+d7m2z6c	Show Finder in Dock	在程序坞中显示访达	Settings > Dock, a switch	The name of a switch		
+r3x7t3a	Show Downloads in Dock	在程序坞中显示下载	Settings > Dock, a switch	The name of a switch		
+x4h8n5n	Desktop Picture	桌面图片	Settings > Desktop, a row and the title of its page; Settings > Mac Lock Screen > Background, a choice	The picture behind the first page of the Home Screen		
+z7g7z5j	Show Desktop Icons	显示桌面图标	Settings > Desktop, a switch; Menu bar, View menu while the desktop is in front	The name of a switch		
+p5y8j5s	Show Sticky Notes	显示便签	Settings > Desktop, a switch; Menu bar, View menu while the desktop is in front	In Settings the name of a switch. In the View menu a command, there only while the notes are hidden		
+w3a9m8c	Charge Limit	充电上限	Settings > Battery > Battery Health, a row with the choices Off, 80% to 95%; Menu bar, battery menu, a row	Name of a feature: the battery is charged only up to this level. In the menu its value, like 80%, stands in the same line		15 letters
+q3q8p2w	Battery Menu	电池菜单	Settings > Status Bar, a switch	The name of a switch		
+h5m8s3c	Wi-Fi Menu	Wi-Fi 菜单	Settings > Status Bar, a switch	The name of a switch		
+b2j9b6k	Crash Reporter	崩溃报告	Settings > Optimize Performance, a switch; Menu bar, the name of the app while a problem report is in front	The name of a feature: a window like the Mac's opens when an app has crashed		
+u5d3q9b	Position	位置	Settings > Dock, a heading	A heading over a group of rows		
+y2d8f6r	Advanced	高级	Settings > Windows & Multitasking, a heading; Settings > Displays > Advanced, the title of the page (iPadOS 15)	A heading over a group of rows		
+d5u5d3v	Report a Problem…	报告问题…	Settings > Optimize Performance, a button row; Settings > Status Bar and Settings > Dock, a button row at the top after a crash; About This iPad (Classic), tab Support, a button	Button: opens a new report on GitHub in the browser. Other sentences say “tap Report a Problem”: use the same words there		13 letters
+s2d7h6z	Not Set	未设置	Settings > Windows & Multitasking, at the right end of the row Double-Tap a Title Bar to	The row's value while nothing was chosen yet		
+r4x4g3g	Respring Now	立即注销	Settings > Status Bar, Dock and Windows & Multitasking, alerts after a change that needs a respring	Button: restarts SpringBoard at once		
+p9t4s7k	Respring to Finish	注销以完成	Settings > Status Bar, Dock and Windows & Multitasking, alert after a change that needs a respring	Title of an alert: a respring is needed before the change works		
+a8y4e7z	Later	稍后	Settings, alerts after a change that needs a respring; Alert MacStatusBar Is Off; Alert on the Home Screen after a window engine was switched	Button: nothing is restarted now	稍后	
+e9s7v9g	Turn Back On	重新开启	Settings > Status Bar and Settings > Dock, at the top after the tweak or a part of it was turned off because of crashes	Button: turns on again what was turned off. Other sentences say “Tap Turn Back On”: use the same words there		
+u3b5b2b	Acknowledgements	致谢	Settings > Status Bar, the last row, and the title of its page	Thanks to the projects and people whose work is used		
+t9r3e4e	Number of Recent Apps	最近 App 数量	Settings > Dock, a row	The name of a row that opens a list of choices		
+a6q7u4g	Recent Windows Strip	最近窗口栏	Settings > Windows & Multitasking, a switch; VoiceOver, the strip's handle at the edge of the screen	Small pictures of the minimized windows at the side of the desktop		
+c2k2w3q	Animate Opening Applications	弹跳打开应用程序	Settings > Dock, a switch	The name of a switch	弹跳打开应用程序	
+x4z5y9g	Show Indicators for Open Apps	显示已打开 App 的指示点	Settings > Dock, a switch	The name of a switch		
+y7b8t2c	Prewarm Apps	预启动 App	Settings > Optimize Performance, a switch; Settings > Windows & Multitasking, a switch	The name of a switch		
+x9a6f8t	Window Behavior	窗口行为	Settings > Windows & Multitasking, a heading	A heading over a group of rows		
+y5r3z2t	Clock Style	时钟样式	Settings > Lock Screen, a row	The name of a row that opens a list of choices		
+s5w8h4s	Extended Display	扩展显示器	Settings > Displays > Use As, a choice; Settings > Displays, the small line under the picture of a display; Menu bar, menu of the display	The display is a second desktop of its own, not a copy of the iPad's screen. Under the picture it can stand behind the size: “65-inch, Extended Display”	扩展显示器	13 letters
+f7b3z2d	Learn more…	了解更多…	Settings > Battery > Battery Health, text at the top	A link at the end of the text “This iPad battery is performing as expected. Learn more…”. Used only where iPadOS has no word of its own for it	了解更多…	
 #	Alerts and messages					
-t7c7n2a	Shut Down		Question after Shut Down in the Apple menu	Button	关机	9 letters
-f4w5q6r	Respring		Alert MacStatusBar Is Off; Apple menu, question after Respring…; Finder, iCleaner panel	Button: restarts SpringBoard, the program that draws the Home Screen		9 letters
-c8v8x4r	Cancel		Alerts and questions of the menu bar, Finder and Settings; The Save As sheet of a download	Button. Closes the question, nothing is done	取消	9 letters
+t7c7n2a	Shut Down	关机	Question after Shut Down in the Apple menu	Button	关机	9 letters
+f4w5q6r	Respring	注销	Alert MacStatusBar Is Off; Apple menu, question after Respring…; Finder, iCleaner panel	Button: restarts SpringBoard, the program that draws the Home Screen		9 letters
+c8v8x4r	Cancel	取消	Alerts and questions of the menu bar, Finder and Settings; The Save As sheet of a download	Button. Closes the question, nothing is done	取消	9 letters
 #	Read aloud by VoiceOver					
-m8z6t8q	Close		VoiceOver name of the red button of a window; Alert after a crash, a button; Finder, iCleaner panel, a button	A command: closes the window or the panel. Not the word for “near”	关闭	
-s9m6u9g	%@ Downloads		VoiceOver, a button at the top of the Dock's Downloads stack	Opens the folder with the downloads of one source: “Safari Downloads”. The iPad fills in: %@ = name of the source, like Safari, Chrome or On My iPad		
-m6d9c4w	Full Screen		VoiceOver, the green button of a window	What the button does: the window takes the whole screen		
-j2z6j3h	Cancel Download		VoiceOver, an action of a running download in the Dock's Downloads stack	A command	取消下载	
+m8z6t8q	Close	关闭	VoiceOver name of the red button of a window; Alert after a crash, a button; Finder, iCleaner panel, a button	A command: closes the window or the panel. Not the word for “near”	关闭	
+s9m6u9g	%@ Downloads	%@ 下载	VoiceOver, a button at the top of the Dock's Downloads stack	Opens the folder with the downloads of one source: “Safari Downloads”. The iPad fills in: %@ = name of the source, like Safari, Chrome or On My iPad		
+m6d9c4w	Full Screen	全屏幕	VoiceOver, the green button of a window	What the button does: the window takes the whole screen		
+j2z6j3h	Cancel Download	取消下载	VoiceOver, an action of a running download in the Dock's Downloads stack	A command	取消下载	
 #	Other places					
-u5n6j5j	OK		Many alerts of the tweak, in Settings, on the Home Screen and in Finder	Button that closes an alert	好	
-s5h9z2r	New Folder		Home Screen, an app icon's menu > Add App to Folder; Menu bar, File menu of Finder; Finder and the desktop, the menu of an empty place	A command: makes a new folder. Also put behind Undo in Finder's Edit menu: “Undo New Folder”. Stands also inside “Undo New Folder” and “New Folder didn't work”	新建文件夹	
-c6w8p8h	Exit Full Screen		External display (iPadOS 15), Window menu; VoiceOver, the green button in the menu bar while an app is full screen	A command	退出全屏幕	
-t3y4z9w	Clear		Today View (opened by the clock in the menu bar), Notifications, a button; Calculator app, Paper Tape, a button	A command: removes the notifications or the past calculations. Also read by VoiceOver for the round close mark of one notification	清除	4 letters
+u5n6j5j	OK	好	Many alerts of the tweak, in Settings, on the Home Screen and in Finder	Button that closes an alert	好	
+s5h9z2r	New Folder	新建文件夹	Home Screen, an app icon's menu > Add App to Folder; Menu bar, File menu of Finder; Finder and the desktop, the menu of an empty place	A command: makes a new folder. Also put behind Undo in Finder's Edit menu: “Undo New Folder”. Stands also inside “Undo New Folder” and “New Folder didn't work”	新建文件夹	
+c6w8p8h	Exit Full Screen	退出全屏幕	External display (iPadOS 15), Window menu; VoiceOver, the green button in the menu bar while an app is full screen	A command	退出全屏幕	
+t3y4z9w	Clear	清除	Today View (opened by the clock in the menu bar), Notifications, a button; Calculator app, Paper Tape, a button	A command: removes the notifications or the past calculations. Also read by VoiceOver for the round close mark of one notification	清除	4 letters
 # MORE	Everything else, place by place					
 #	Menu bar and its menus					
 h2h7b7q-command	Lock Screen		Menu bar, Apple menu; Spotlight	A command: locks the iPad at once		
