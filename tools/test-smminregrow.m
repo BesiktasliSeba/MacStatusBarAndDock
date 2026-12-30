@@ -14,6 +14,8 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include "../statusbar/SMWindowKey.h"
+__attribute__((visibility("hidden"))) int MSBDCoreDeskCrashSkipped(const char *name); int MSBDCoreDeskCrashSkipped(const char *name) { return 0; }
+#include "../common/DockPicture.h"
 
 #define DM_FEATURE_MARK(name) do { } while (0)
 static BOOL MSBDAppPictureAllowed(NSString *b) { return YES; }   // (no app locked with Face ID here: common/HiddenApps.h, tools/test-lockedpicture.sh)

@@ -1165,6 +1165,19 @@ int main(void) {
             gStatusIconsLeft = icons; looks(1, 0.0);
             Check(!low(), @"1089: room again: in the menu bar");
 
+            // (1117, 7) the keyboard taken off, and attached again in an app whose titles leave no room: the button must not go up to its old place over them
+            for (int inOld = 1; inOld >= 0; inOld--) {   // (taken off with the app that has room in front, or with the other one)
+                gStatusIconsLeft = icons; looks(3, 0.0); BOOL up = !low();
+                if (!inOld) gStatusIconsLeft = 50.0;
+                gHardware = NO; looks(1, 0.0); BOOL off = low();
+                gStatusIconsLeft = 50.0; looks(4, 0.0);
+                gHardware = YES; int over = 0;
+                for (int i = 0; i < 10; i++) { looks(1, 0.0); if (!low()) over++; }
+                Check(up && off && over == 0, [NSString stringWithFormat:@"a keyboard attached again where the titles leave no room (taken off %s): %d looks over them (want 0)", inOld ? "in an app that has room" : "there", over]);
+            }
+            gStatusIconsLeft = icons; looks(1, 0.0);
+            Check(!low(), @"... and room again: in the menu bar");
+
             looks(1, 69.0); looks(1, 0.0);
             gTidyKeyboardPill = NO; looks(1, 0.0); gTidyKeyboardPill = YES; looks(1, 0.0);
             Check(!low(), @"1089: the switch turned off and on again: in the menu bar at once, no wait left over");

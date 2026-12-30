@@ -645,6 +645,7 @@ __attribute__((noinline)) static void DMMSWScrollPan(UIPanGestureRecognizer *g);
 __attribute__((noinline)) static BOOL DMMSWScrollMayBegin(UIPanGestureRecognizer *g);
 static UIPanGestureRecognizer *gMSWScrollPanGR;
 static DMMSWTile *gMSWScrollTile;   // (the thumbnail the two-finger swipe carries)
+static CGFloat gMSWScrollTop;       // (... and its highest place so far, a negative number)
 static CFTimeInterval gMSWFlickDownAt = 0, gMSWFlickBeganAt = 0;   // (the drag's finger: when it touched down, when it first moved past the slop)
 static void DMMSWDragFrame(void);
 static BOOL DMMSWDragMayBegin(UIPanGestureRecognizer *g);
@@ -4835,7 +4836,7 @@ __attribute__((noinline)) static void DMMSWScrollPan(UIPanGestureRecognizer *g) 
         case UIGestureRecognizerStateBegan: {
             DMMSWTile *t = DMMSWTileAt([g locationInView:gMSWRoot]);
             if (!DMMSWFlickable(t)) return;
-            gMSWScrollTile = t;
+            gMSWScrollTile = t; gMSWScrollTop = 0.0;
             DMLog([NSString stringWithFormat:@"[macswitcher] two-finger swipe over %@ begins", t.title]);
             [gMSWRoot bringSubviewToFront:t];
             gMSWHilite.hidden = YES;
@@ -4844,7 +4845,7 @@ __attribute__((noinline)) static void DMMSWScrollPan(UIPanGestureRecognizer *g) 
         case UIGestureRecognizerStateChanged: {
             DMMSWTile *t = gMSWScrollTile;
             if (!t) return;
-            CGFloat dy = MIN(0.0, DMMSWScrollVector(g, NO).y);
+            CGFloat dy = MIN(0.0, DMMSWScrollVector(g, NO).y); gMSWScrollTop = MIN(gMSWScrollTop, dy);
             t.transform = CGAffineTransformMakeTranslation(0, dy);
             t.label.alpha = MAX(0.0, 1.0 + dy / 60.0);
             break;
@@ -4859,7 +4860,7 @@ __attribute__((noinline)) static void DMMSWScrollPan(UIPanGestureRecognizer *g) 
 #if DEBUG
             { CGPoint rw = [g translationInView:nil], rr = [g translationInView:gMSWRoot]; DMLog([NSString stringWithFormat:@"[macswitcher] two-finger swipe read: window %.0f,%.0f (used), the view's (UIKit) %.0f,%.0f", rw.x, rw.y, rr.x, rr.y]); }
 #endif
-            if (g.state == UIGestureRecognizerStateEnded && [gMSWTiles indexOfObjectIdenticalTo:t] != NSNotFound && MSBDMSWScrollQuits(tr.x, tr.y, v.y, t.layoutRect.size.height)) {
+            if (g.state == UIGestureRecognizerStateEnded && [gMSWTiles indexOfObjectIdenticalTo:t] != NSNotFound && MSBDMSWScrollQuits(tr.x, tr.y, MIN(gMSWScrollTop, tr.y), v.y, t.layoutRect.size.height)) {
                 DMMSWFlickQuit(t, [NSString stringWithFormat:@"the trackpad's two-finger swipe: up %.0f pt, %.0f pt/s", -tr.y, -v.y]);
                 return;
             }

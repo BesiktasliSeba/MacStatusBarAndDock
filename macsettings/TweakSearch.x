@@ -96,7 +96,7 @@ static NSString *MTSQueryText(void) { os_unfair_lock_lock(&gMTSLock); NSString *
 static BOOL MTSIsOurs(id s) { return [s isKindOfClass:[NSString class]] && [(NSString *)s hasPrefix:kMTIPrefix]; }
 static BOOL MTSListsAny(void) { return gMTSOwnOn || atomic_load(&gMTSTweaksOn); }   // (the Settings search lists rows of the index)
 static void MTSReadSwitches(void) {
-    atomic_store(&gMTSTweaksOn, MTSBool(CFSTR("sidebarSearch"), kMTSSettingsDomain, YES) && MTSBool(CFSTR("sidebarTweaks"), kMTSSettingsDomain, NO));
+    atomic_store(&gMTSTweaksOn, gMTSResultsOK && MTSBool(CFSTR("sidebarSearch"), kMTSSettingsDomain, YES) && MTSBool(CFSTR("sidebarTweaks"), kMTSSettingsDomain, NO));
     atomic_store(&gMTSSpotOn, MTSSpotlightSwitch());
     MSBDIndexGuardFollow();   // (a switch the guard had turned off is on again)
 }

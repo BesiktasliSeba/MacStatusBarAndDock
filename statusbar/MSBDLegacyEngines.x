@@ -83,6 +83,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/LaunchName.h"
 #include "../common/IdlePulse.h"   // (looks by the clock, not by the tick: MSBDIdleEvery)
 #import "MSBDGenie.h"
+#import "../common/DockPicture.h"   // (a window goes into the picture of its Dock icon, not into its touch area)
 #import "MSBDTilePlace.h"
 #pragma clang diagnostic pop
 #import "MSBDLegacyEnginesCore.h"
@@ -874,7 +875,7 @@ static BOOL gForceFullScreenLaunch = NO;   // set while we deliberately open an 
 static CGRect DMDockTargetFor(NSString *bundle, NSString **what) {   // (screen coordinates; CGRectNull: no Dock on screen)
     UIView *icon = DMSMDockIconViewFor(bundle), *dock = icon ? nil : DMSMDockViewForTarget();
     id<UICoordinateSpace> space = [UIScreen mainScreen].coordinateSpace;
-    if (icon) { if (what) *what = @"its Dock icon"; return [icon convertRect:icon.bounds toCoordinateSpace:space]; }
+    if (icon) { if (what) *what = @"its Dock icon"; return [icon convertRect:MSBDDockPictureRect(icon) toCoordinateSpace:space]; }
     if (dock) { if (what) *what = @"the Dock's middle"; CGRect d = [dock convertRect:dock.bounds toCoordinateSpace:space]; return CGRectMake(CGRectGetMidX(d) - 34.0, CGRectGetMidY(d) - 34.0, 68.0, 68.0); }
     return CGRectNull;
 }

@@ -64,14 +64,17 @@ static inline int MSBDMSWDropOnDesk(double x, double y, double minX, double minY
 #define kMSBDMSWScrollMinRise     80.0
 #define kMSBDMSWScrollFlickSpeed  700.0  // or flicked up at this speed after at least kMSBDMSWScrollFlickRise
 #define kMSBDMSWScrollFlickRise   24.0
+#define kMSBDMSWScrollBackSpeed   200.0  // going back down faster than this at the lift: turned back, however far up it is still ...
+#define kMSBDMSWScrollBackWay     20.0   //  ... once it has come back this far from its highest place (fingers twitch as they lift)
 
-// 1: the trackpad's two-finger swipe, let go with this travel and speed over a thumbnail tileH tall, quits the app; 0: it springs back.
-static inline int MSBDMSWScrollQuits(double dx, double dy, double vy, double tileH) {
+// 1: the trackpad's two-finger swipe, let go with this travel and speed over a thumbnail tileH tall, quits the app; 0: it springs back. top: the travel
+// at its highest place (as dy: up is negative).
+static inline int MSBDMSWScrollQuits(double dx, double dy, double top, double vy, double tileH) {
     double ax = dx < 0 ? -dx : dx;
     if (!(dy < 0) || ax > -dy) return 0;   // (up, and more up than sideways)
     double need = kMSBDMSWScrollMinShare * (tileH > 0 ? tileH : 0);
     if (need < kMSBDMSWScrollMinRise) need = kMSBDMSWScrollMinRise;
-    if (-dy >= need) return 1;
+    if (-dy >= need) return !(vy > kMSBDMSWScrollBackSpeed && dy - top >= kMSBDMSWScrollBackWay);
     return vy <= -kMSBDMSWScrollFlickSpeed && -dy >= kMSBDMSWScrollFlickRise;
 }
 

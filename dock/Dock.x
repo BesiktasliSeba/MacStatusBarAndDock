@@ -541,6 +541,44 @@ static CGFloat DMDockHiddenLibrarySide(const DMDockMetrics *m) {
     CGFloat h = m->libraryIcon.size.height;
     return isfinite(h) && h >= 8.0 && h < m->userList.size.height - 1.0 ? h : 0.0;
 }
+// The App Library's icon next to Finder keeps its place in the Dock while the library is open (common/DockAppLibrary.h: why it lost it). While a Dock's
+// numbers are worked out, its view answers its own question "do I show that icon?" with yes. Every method is asked in the one shape read; anything else, and
+// everything is as iPadOS gives it. The hook goes in the first time a library is open over such a Dock.
+static __unsafe_unretained id gDMLibraryPlaceOf = nil;   // (the Dock view whose numbers are being worked out with the place; only compared)
+static BOOL (*o_DMShowsLibraryIcon)(id, SEL);
+static BOOL DMShowsLibraryIcon(id self, SEL _cmd) {
+    BOOL shows = o_DMShowsLibraryIcon(self, _cmd);
+    return shows || gDMLibraryPlaceOf == self;
+}
+static BOOL DMDockAsks(id o, SEL s, const char *types) {
+    Method m = o ? class_getInstanceMethod(object_getClass(o), s) : NULL;
+    return m && !strcmp(method_getTypeEncoding(m) ?: "", types);
+}
+static BOOL DMDockAsksYes(id o, const char *name) { SEL s = sel_registerName(name); return DMDockAsks(o, s, "B16@0:8") && ((BOOL (*)(id, SEL))objc_msgSend)(o, s); }
+static id DMDockAsksFor(id o, const char *name) { SEL s = sel_registerName(name); return DMDockAsks(o, s, "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
+static const void *kDMLibraryPlaceHeldKey = &kDMLibraryPlaceHeldKey;   // (on a Dock view: kept, until its icon is shown again)
+static BOOL DMDockLibraryPlaceKept(UIView *dockView) {
+#if DEBUG
+    if (gDMStockMetricsOnly || access("/tmp/msb-nolibplace", F_OK) == 0) return NO;   // (as in 1.9.5.3.1, for the before/after test)
+#endif
+    static BOOL looked = NO;
+    BOOL known = DMDockAsks(dockView, sel_registerName("isAccessoryIconViewVisible"), "B16@0:8"), shown = !known || DMDockAsksYes(dockView, "isAccessoryIconViewVisible");
+    BOOL held = looked && objc_getAssociatedObject(dockView, kDMLibraryPlaceHeldKey) != nil, keep = NO;
+    if (!shown && gLaunchpadLeft) {   // (nearly always the icon is shown, and nothing more is asked)
+        id controller = DMDockAsksFor(dockView, "delegate");
+        keep = MSBDDockKeepsLibraryPlace(gLaunchpadLeft, DMDockAsksFor(dockView, "accessoryIconView") != nil, DMDockAsksYes(controller, "isLibraryPodIconEnabled"), shown, DMDockAsksYes(controller, "isPresentingLibrary"), held);
+    }
+    if (keep && !looked) {
+        looked = YES;
+        Class c = objc_getClass("SBFloatingDockView"); SEL q = sel_registerName("_shouldDisplayAccessoryIconView");
+        Method m = c ? class_getInstanceMethod(c, q) : NULL;
+        if (m && !strcmp(method_getTypeEncoding(m) ?: "", "B16@0:8")) MSHookMessageEx(c, q, (IMP)DMShowsLibraryIcon, (IMP *)&o_DMShowsLibraryIcon);
+        DMLog([NSString stringWithFormat:@"[libplace] the App Library is open: its icon's place next to Finder %@", o_DMShowsLibraryIcon ? @"is kept" : @"cannot be asked for here, as iPadOS gives it"]);
+    }
+    keep = keep && o_DMShowsLibraryIcon != NULL;
+    if (keep != held) objc_setAssociatedObject(dockView, kDMLibraryPlaceHeldKey, keep ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return keep;
+}
 static BOOL gDownloadsOwnSlot;   // (the last layout gave Downloads a slot of its own -- no App Library icon in the Dock; for the diagnostics)
 // K-2 (iPad mini 4, 15.8.8: app icons outside the Dock): the platter and the lists' frames, spacing and content scale all come from one
 // -getMetrics:forBounds: answer, worked out for the icon counts the Dock's lists had at that moment; each list places its own icons for the count
@@ -1357,7 +1395,10 @@ static BOOL DMDockHitGrown(UIView *dockView, CGPoint p, UIEvent *e);   // (below
 - (void)getMetrics:(DMDockMetrics *)m forBounds:(CGRect)bounds {
     int dockSide = DMDockSideOf((UIView *)self);   // (the host has the short side as its width; the root still asks for its own, longer one: one answer for both)
     if (dockSide && bounds.size.width > gDockSideHost.bounds.size.width) bounds.size.width = gDockSideHost.bounds.size.width;
+    BOOL libraryPlace = DMDockLibraryPlaceKept((UIView *)self);   // (the App Library open, its icon next to Finder)
+    if (libraryPlace) { DM_FEATURE_MARK("dock-library-place"); gDMLibraryPlaceOf = self; }
     %orig(m, bounds);
+    gDMLibraryPlaceOf = nil;
 #if DEBUG
     if (gDMStockMetricsOnly) return;
 #endif
@@ -1501,7 +1542,9 @@ static BOOL DMDockHitGrown(UIView *dockView, CGPoint p, UIEvent *e);   // (below
         if (!gTweakOn || !(sideRefH >= 8.0 && stockIconW >= 8.0)) {
             DMDockMetrics longDock; memset(&longDock, 0, sizeof(longDock));
             CGRect longBounds = CGRectMake(0, 0, gDockSideHost.bounds.size.height, gDockSideHost.bounds.size.width);
+            if (libraryPlace) gDMLibraryPlaceOf = self;   // (the same icons in both answers)
             %orig(&longDock, longBounds);
+            gDMLibraryPlaceOf = nil;
             share = m->userList.size.height >= 8.0 ? longDock.userList.size.height / m->userList.size.height : 1.0;
             if (!(sideRefH >= 8.0)) {
                 CGFloat lh = longDock.libraryIcon.size.width >= 8.0 ? longDock.libraryIcon.size.height : DMDockHiddenLibrarySide(&longDock);

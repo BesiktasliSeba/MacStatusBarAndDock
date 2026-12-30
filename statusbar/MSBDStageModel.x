@@ -84,6 +84,7 @@
 #import "MSBDCrashReporter.h"
 #import "MSBDNativeWindowFinder.h"
 #import "MSBDGenie.h"
+#import "../common/DockPicture.h"   // (a window goes into the picture of its Dock icon, not into its touch area)
 #define MSBD_DMFINDERWINDOW_DECLARED 1
 #define MSBD_DMQUICKLOOK_DECLARED 1
 #define MSBD_DMFINDERITEM_DECLARED 1
@@ -2535,7 +2536,7 @@ static UIWindow *DMSMDockWindowForPictures(void) {
 // The window's place in the Dock of another display, in that display's points; CGRectNull: no Dock there.
 static CGRect DMSMDockPlaceOn(NSString *bundle, UIScreen *on) {
     UIView *icon = DMSMDockIconViewOn(bundle, on), *dock = icon ? nil : DMSMDockViewOn(on);
-    if (icon) return [icon convertRect:icon.bounds toCoordinateSpace:on.coordinateSpace];
+    if (icon) return [icon convertRect:MSBDDockPictureRect(icon) toCoordinateSpace:on.coordinateSpace];
     if (!dock) return CGRectNull;
     CGRect d = [dock convertRect:dock.bounds toCoordinateSpace:on.coordinateSpace];
     return CGRectMake(CGRectGetMidX(d) - 34.0, CGRectGetMidY(d) - 34.0, 68.0, 68.0);
@@ -2672,7 +2673,7 @@ static void DMSMFlyToDock(NSString *key) {
     UIScreen *on = card.window.screen ?: [UIScreen mainScreen];   // (its own display's Dock)
     UIView *icon = DMSMDockIconViewOn(bundle, on), *dock = icon ? nil : DMSMDockViewOn(on);
     CGRect target = CGRectNull;   // (Dock window coordinates are the screen's, as root's)
-    if (icon) target = [icon convertRect:icon.bounds toView:nil];
+    if (icon) target = [icon convertRect:MSBDDockPictureRect(icon) toView:nil];
     else if (dock) { CGRect d = [dock convertRect:dock.bounds toView:nil]; target = CGRectMake(CGRectGetMidX(d) - 34.0, CGRectGetMidY(d) - 34.0, 68.0, 68.0); }
     DM_FEATURE_MARK("sm-minimize-to-dock");
     DMLog([NSString stringWithFormat:@"[smengine] minimize %@: its picture shrinks into %@ %@, over the stage", DMSMKeyText(key), icon ? @"its Dock icon" : (dock ? @"the Dock" : @"place (no Dock found)"), CGRectIsNull(target) ? @"" : NSStringFromCGRect(target)]);

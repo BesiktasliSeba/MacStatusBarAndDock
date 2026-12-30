@@ -116,6 +116,7 @@ static void DMQuitInstallCmdQShortcut(void);
 static BOOL DMCSRecording(void);
 static void DMNativeLayout(DMNativeWindow *w, NSString *name);   // (WindowAPI.h: one of the Window menu's layouts for one of our windows)
 static void DMQuitPublishCmdQYours(void);
+static BOOL gQuitListens;   // (this SpringBoard quits on the apps' Command-Q: DMQuitInstallCmdQShortcut ran. It does not with the "switcher" piece left out after a crash, and then the key is the apps' own)
 static void DMScrollTurnWindowClass(Class sub);   // (our two window classes answer it for that turn: near DMScrollRoutingInit)
 static IMP gDMScrollTurnOwnOverridden = NULL, gDMScrollTurnOwnWindowOrient = NULL;   // (the windows' own answers, their base class's: DMScrollTurnWindowClass)
 static CGVector (*o_DMScrollDeltaToFixed)(id, SEL, CGVector) = NULL;   // (UIKit's turn of a scroll's delta, hooked once its shape is checked: DMScrollTurnInit)
@@ -3454,6 +3455,7 @@ static void DMWindowKeysYoursChanged(void);   // (WindowKeys.h)
 static void DMKCYoursLoad(void) {
     MSBDKCYoursFromRules(&gKCYours, gCSRules, gCSSwitch && !gCSKeyPilot, DMKCKeyPilotRules(), gCSKeyPilot);
     DMKCYoursPublish();
+    DMQuitPublishCmdQYours();   // (Command-Q has a word of its own: a shortcut on it changes nothing in the state above, so nobody was told, and with that shortcut deleted Command-Q did nothing in any app)
     // (what the window keys and the Control-arrows leave to yours: Window Tiling's rows, bits 0-14, and Control-Left / -Right / -Up, 16-18)
     static uint64_t lastSig = 0;   // (0: nothing yours, as their key commands were made: with no shortcut of yours nothing is registered again)
     uint64_t sig = 0;
@@ -3665,7 +3667,7 @@ static BOOL DMSpringBoardTakesCmdQPresses(NSSet<UIPress *> *presses) {
 static void DMQuitPublishCmdQYours(void) {
     static int tok = NOTIFY_TOKEN_INVALID;
     if (tok == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDQuitYoursState, &tok) != NOTIFY_STATUS_OK) { tok = NOTIFY_TOKEN_INVALID; return; }
-    bool barListening = !gStockBar && !DMStockBarPending() && !DMBeingSwitchedOff() && !MSBDGuidedAccessActive();   // (in a session nothing quits: its app gets the key, 701)
+    bool barListening = gQuitListens && !gStockBar && !DMStockBarPending() && !DMBeingSwitchedOff() && !MSBDGuidedAccessActive();   // (in a session nothing quits: its app gets the key, 701)
     uint64_t want = MSBDQuitStateWord(barListening, MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand));
     uint64_t cur = UINT64_MAX;
     if (notify_get_state(tok, &cur) == NOTIFY_STATUS_OK && cur == want) return;
@@ -3692,6 +3694,7 @@ static void DMQuitInstallCmdQShortcut(void) {
     notify_register_dispatch(kMSBDCSRecordingNote, &recTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); });
     notify_register_dispatch(kMSBDKCYoursState, &yoursTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); });
     notify_register_dispatch(MSBD_GATE_STATE, &offTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); if (gCSStarted) { DMCSPublishStates(); DMKCYoursPublish(); } });   // (switched off, "Later": the root helper says so. Command-Q is the apps' own again from then on, not lost until the respring, 694)
+    gQuitListens = YES;
     DMQuitPublishCmdQYours();
 }
 // ===== end Stage Manager engine helpers (Cmd-Q) =====

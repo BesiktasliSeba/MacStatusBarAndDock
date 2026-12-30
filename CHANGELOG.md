@@ -2,6 +2,14 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.3.2
+
+### Fixes
+- Windows: a window you minimize now ends exactly on its icon in the Dock and comes back out of it. Before, it ended larger than the icon and stuck out of the Dock. Thanks to @HYWmdev, who found it and made the first repair (#32).
+- Dock at the bottom, with **Next to Finder** on: the other icons stay where they are when the App Library opens and closes. Before, they slid aside. Also found by @HYWmdev.
+- **Pin Window** with Aerial: when you go back to a pinned window with a tap, the menu bar and the keyboard follow it. Before, they stayed with the other window.
+- Command-Q quits apps again after you delete your own shortcut on Command-Q.
+
 ## 1.9.5.3.1
 
 ### Fixes

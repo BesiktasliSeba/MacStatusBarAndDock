@@ -17,7 +17,8 @@ typedef unsigned long UIKeyModifierFlags; enum { UIKeyModifierShift = 1 << 17, U
 enum { UIKeyboardHIDUsageKeyboardA = 4, UIKeyboardHIDUsageKeyboardC = 6, UIKeyboardHIDUsageKeyboardM = 0x10, UIKeyboardHIDUsageKeyboardV = 0x19, UIKeyboardHIDUsageKeyboardW = 0x1A, UIKeyboardHIDUsageKeyboardX = 0x1B, UIKeyboardHIDUsageKeyboardZ = 0x1D, UIKeyboardHIDUsageKeyboardReturnOrEnter = 0x28, UIKeyboardHIDUsageKeyboardEscape = 0x29 };
 @interface UIKey : NSObject @property UIKeyModifierFlags modifierFlags; @property long keyCode; @property (copy) NSString *charactersIgnoringModifiers; @end @implementation UIKey @end
 @interface Undo : NSObject @property BOOL canUndo, canRedo; @end static NSString *gDid; @implementation Undo - (void)undo { gDid = @"undo"; } - (void)redo { gDid = @"redo"; } @end
-@interface UITextView : NSObject @property (strong) Undo *undoManager; @end @implementation UITextView - (void)copy:(id)s { gDid = @"copy"; } - (void)cut:(id)s { gDid = @"cut"; } - (void)paste:(id)s { gDid = @"paste"; } - (void)selectAll:(id)s { gDid = @"all"; } @end
+@interface UITextRange : NSObject @property (getter=isEmpty) BOOL empty; @end @implementation UITextRange @end
+@interface UITextView : NSObject @property (strong) Undo *undoManager; @property (strong) UITextRange *selectedTextRange; @end @implementation UITextView - (void)copy:(id)s { gDid = @"copy"; } - (void)cut:(id)s { gDid = @"cut"; } - (void)paste:(id)s { gDid = @"paste"; } - (void)selectAll:(id)s { gDid = @"all"; } @end
 static void DMNoteOwnPasteboardCopy(void) {}
 #define DM_FEATURE_MARK(x) (void)0
 @interface Layer : NSObject @property (strong) Layer *rootViewController; @property (strong) id presentedViewController; @end @implementation Layer @end static Layer *gNativeLayer;
@@ -28,7 +29,8 @@ static BOOL MSBDComposing(id f) { return NO; } static id DMSheetTypes(DMNativeSh
 #include "keys.inc"
 static int bad; static void E(BOOL ok, const char *w) { printf("%s  %s\n", ok ? "PASS" : "FAIL", w); if (!ok) bad = 1; }
 static UIKey *K(long place, NSString *types, UIKeyModifierFlags m) { UIKey *k = [UIKey new]; k.keyCode = place; k.charactersIgnoringModifiers = types; k.modifierFlags = m; return k; }
-static NSString *text(long place, NSString *types, UIKeyModifierFlags m) { UITextView *t = [UITextView new]; t.undoManager = [Undo new]; t.undoManager.canUndo = t.undoManager.canRedo = YES; gDid = nil; BOOL y = DMTextViewEditKey(t, K(place, types, m), YES); return y ? gDid ?: @"kept" : @"no"; }
+static BOOL gCaret;   // (only the caret in the text, nothing selected)
+static NSString *text(long place, NSString *types, UIKeyModifierFlags m) { UITextView *t = [UITextView new]; t.selectedTextRange = [UITextRange new]; t.selectedTextRange.empty = gCaret; t.undoManager = [Undo new]; t.undoManager.canUndo = t.undoManager.canRedo = YES; gDid = nil; BOOL y = DMTextViewEditKey(t, K(place, types, m), YES); return y ? gDid ?: @"kept" : @"no"; }
 static NSString *window(long place, NSString *types, UIKeyModifierFlags m) { gDid = nil; BOOL y = DMNativeWindowKeys([DMNativeWindow new], K(place, types, m)); return y ? gDid ?: @"kept" : @"no"; }
 #define CMD UIKeyModifierCommand
 int main(void) { @autoreleasepool {
@@ -45,6 +47,8 @@ int main(void) { @autoreleasepool {
     E([text(0x14, @"a", CMD) isEqual:@"all"] && [text(0x04, @"q", CMD) isEqual:@"no"], "  ... Command-A selects all, on its own key");
     E([text(0x1D, @"z", CMD) isEqual:@"undo"] && [text(0x06, @"c", CMD) isEqual:@"copy"] && [text(0x19, @"v", CMD) isEqual:@"paste"] && [text(0x1B, @"x", CMD) isEqual:@"cut"] && [text(0x04, @"a", CMD) isEqual:@"all"], "  ... a US keyboard as before");
     E([text(0x06, @"с", CMD) isEqual:@"copy"] && [text(0x19, nil, CMD) isEqual:@"paste"], "  ... a Russian one, and a key whose letter is not read: by the place, as before");
+    gCaret = YES; E([text(0x06, @"c", CMD) isEqual:@"kept"] && [text(0x1B, @"x", CMD) isEqual:@"kept"], "  ... only the caret in it: Command-C and Command-X leave the clipboard, and are still the text's");
+    E([text(0x04, @"a", CMD) isEqual:@"all"] && [text(0x19, @"v", CMD) isEqual:@"paste"] && [text(0x1D, @"z", CMD) isEqual:@"undo"], "  ... only the caret in it: Command-A, V and Z as with a selection"); gCaret = NO;
     E([text(0x1D, @"w", 0) isEqual:@"no"] && [text(0x04, @"q", 0) isEqual:@"no"], "  ... no Command: typing");
     E([window(0x1D, @"w", CMD) isEqual:@"close"] && [window(0x1A, @"z", CMD) isEqual:@"no"], "a window of ours, French: Command-W closes it, Command-Z does not");
     E([window(0x33, @"m", CMD) isEqual:@"minimize"] && [window(0x10, @",", CMD) isEqual:@"no"], "  ... Command-M minimizes, Command-comma does not");
@@ -70,10 +74,12 @@ enum { UIKeyboardHIDUsageKeyboardA = 4, UIKeyboardHIDUsageKeyboardC = 6, UIKeybo
 @interface UIKey : NSObject @property UIKeyModifierFlags modifierFlags; @property long keyCode; @property (copy) NSString *charactersIgnoringModifiers; @end @implementation UIKey @end
 @interface Undo : NSObject @property BOOL canUndo, canRedo; @end @implementation Undo - (void)undo {} - (void)redo {} @end
 static NSString *gBoard;
-@interface UITextView : NSObject @property (strong) Undo *undoManager; - (void)copy:(id)s; - (void)cut:(id)s; - (void)paste:(id)s; - (void)selectAll:(id)s; @end @implementation UITextView - (void)copy:(id)s {} - (void)cut:(id)s {} - (void)paste:(id)s {} - (void)selectAll:(id)s {} @end
-@interface UITextField : NSObject @property (strong) Undo *undoManager; @property (copy) NSString *text; @property NSRange sel; @end
-@implementation UITextField - (void)type:(NSString *)s { _text = [_text stringByReplacingCharactersInRange:_sel withString:s]; _sel = NSMakeRange(_sel.location + s.length, 0); }
-- (void)copy:(id)s { if (_sel.length) gBoard = [_text substringWithRange:_sel]; } - (void)cut:(id)s { if (_sel.length) { [self copy:nil]; [self type:@""]; } } - (void)paste:(id)s { if (gBoard) [self type:gBoard]; } - (void)selectAll:(id)s { _sel = NSMakeRange(0, _text.length); } @end
+@interface UITextRange : NSObject @property (getter=isEmpty) BOOL empty; @end @implementation UITextRange @end
+@interface UITextView : NSObject @property (strong) Undo *undoManager; @property (readonly) UITextRange *selectedTextRange; - (void)copy:(id)s; - (void)cut:(id)s; - (void)paste:(id)s; - (void)selectAll:(id)s; @end @implementation UITextView - (UITextRange *)selectedTextRange { return nil; } - (void)copy:(id)s {} - (void)cut:(id)s {} - (void)paste:(id)s {} - (void)selectAll:(id)s {} @end
+@interface UITextField : NSObject @property (strong) Undo *undoManager; @property (copy) NSString *text; @property NSRange sel; @property (readonly) UITextRange *selectedTextRange; @end
+@implementation UITextField - (UITextRange *)selectedTextRange { UITextRange *r = [UITextRange new]; r.empty = !_sel.length; return r; } - (void)type:(NSString *)s { _text = [_text stringByReplacingCharactersInRange:_sel withString:s]; _sel = NSMakeRange(_sel.location + s.length, 0); }
+// (1.9.5.3.1, seen on an iPad with 15.6.1: with only the caret copy: and cut: EMPTY the clipboard)
+- (void)copy:(id)s { gBoard = _sel.length ? [_text substringWithRange:_sel] : nil; } - (void)cut:(id)s { [self copy:nil]; if (_sel.length) [self type:@""]; } - (void)paste:(id)s { if (gBoard) [self type:gBoard]; } - (void)selectAll:(id)s { _sel = NSMakeRange(0, _text.length); } @end
 static void DMNoteOwnPasteboardCopy(void) {} static BOOL gComposing; static BOOL MSBDComposing(id f) { return gComposing; }
 #include "edit.inc"
 @interface Win : NSObject { @public UITextField *_renameField; int _ended; } @end @implementation Win - (void)dm_endRename:(BOOL)keep { _ended = keep ? 1 : 2; }
@@ -92,6 +98,8 @@ int main(void) { @autoreleasepool {
     E(took && end && w->_ended == 1 && [w->_renameField.text isEqual:@"Delta.txt"], "Command-A, then a whole new name: that name, its ending once");
     w = Editing(@"Alpha.txt"); [w press:K(0x14, @"a", CMD)]; E(w->_renameField.sel.length == 9 && [w press:K(0x04, @"q", CMD)] == NO, "  ... French: by the letter");
     w = Editing(@"Alpha.txt"); E([w press:K(0x06, @"c", CMD)] && [gBoard isEqual:@"Alpha"] && [w press:K(0x1B, @"x", CMD)] && [w->_renameField.text isEqual:@".txt"] && [w press:K(0x19, @"v", CMD)] && [w->_renameField.text isEqual:@"Alpha.txt"], "Command-C, X and V are the name's");
+    w = Editing(@"Alpha.txt"); w->_renameField.sel = NSMakeRange(5, 0); gBoard = @"before"; E([w press:K(0x06, @"c", CMD)] && [gBoard isEqual:@"before"], "only the caret in the name: Command-C leaves the clipboard, and is still the name's");
+    gBoard = @"before"; E([w press:K(0x1B, @"x", CMD)] && [gBoard isEqual:@"before"] && [w->_renameField.text isEqual:@"Alpha.txt"], "  ... Command-X too, and no letter goes");
     w = Editing(@"Alpha.txt"); E([w press:K(0x1D, @"z", CMD)] && !w->_ended, "Command-Z with nothing typed stays the field's: no file behind it is undone");
     w = Editing(@"Alpha.txt"); E([w press:K(0x29, @"\x1b", 0)] && w->_ended == 2, "Esc keeps the old name, as before");
     w = Editing(@"Alpha.txt"); E(![w press:K(0x04, @"a", 0)] && ![w press:K(0x50, nil, 0)] && ![w press:K(0x1A, @"w", CMD)] && !w->_ended, "letters, arrows and other shortcuts go on as before");
@@ -113,6 +121,13 @@ check "  ... a text of ours on an external display" "grep -qF 'long at = MSBDCom
 if [ -z "${TREE:-}" ]; then
   mut() { sed "$2" "$F" > "$W/m.m"; if cmp -s "$F" "$W/m.m"; then echo "FAIL  made to fail ($1): changed nothing"; bad=1; elif row mut "$W/m.m" > "$W/mut.out" 2>&1; then echo "FAIL  made to fail ($1): not noticed"; bad=1; elif grep -q "not built" "$W/mut.out"; then echo "FAIL  made to fail ($1): not built"; bad=1; else echo "PASS  made to fail ($1): noticed"; fi; }
   mut "the place alone, as up to 1.9.5.2" 's/MSBDCommandKeyOf(key, (long)key.keyCode, (m \& UIKeyModifierCommand) != 0)/(long)key.keyCode/'
+  G='if (text.selectedTextRange.empty) return YES; '
+  for k in C X; do   # (the clipboard with only the caret, each key alone: a text's row and a name's row both see it)
+    mut "Command-$k with only the caret empties the clipboard, a text" "/case UIKeyboardHIDUsageKeyboard$k: if (cmd/s/$G//"
+    sed "/case UIKeyboardHIDUsageKeyboard$k: if (cmd/s/$G//" "$F" > "$W/k.m"; F0=$F; F="$W/k.m"
+    if cmp -s "$F0" "$W/k.m"; then echo "FAIL  made to fail (Command-$k with only the caret, a name): changed nothing"; bad=1; elif rename_row rnk "$W/k.m" > "$W/mut.out" 2>&1; then echo "FAIL  made to fail (Command-$k with only the caret, a name): not noticed"; bad=1; elif grep -q "not built" "$W/mut.out"; then echo "FAIL  made to fail (Command-$k with only the caret, a name): not built"; bad=1; else echo "PASS  made to fail (Command-$k with only the caret empties the clipboard, a name): noticed"; fi
+    F=$F0
+  done
   for x in "$F"; do
     sed 's/return DMTextViewEditKey((UITextView \*)(id)_renameField, key, YES);/return NO;/' "$x" > "$W/m.m"
     if cmp -s "$x" "$W/m.m"; then echo "FAIL  made to fail (Command-A in a name, ${x##*/}): changed nothing"; bad=1; elif rename_row rnm "$W/m.m" > "$W/mut.out" 2>&1; then echo "FAIL  made to fail (Command-A in a name, ${x##*/}): not noticed"; bad=1; elif grep -q "not built" "$W/mut.out"; then echo "FAIL  made to fail (Command-A in a name): not built"; bad=1; else echo "PASS  made to fail (Command-A in a name as up to 1.9.5.3, ${x##*/}): noticed"; fi

@@ -10,10 +10,12 @@ cd "$(dirname "$0")"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 T=../macsettings/TweakSearch.x; S=../common/TweakSpotlight.h; F=../statusbar/MSBDSystemUtilities.m
-check "other tweaks' pages: only with Search Field in Settings and Include Tweak Settings (the rule as before)" \
-  "grep -q '^    atomic_store(&gMTSTweaksOn, MTSBool(CFSTR(\"sidebarSearch\"), kMTSSettingsDomain, YES) && MTSBool(CFSTR(\"sidebarTweaks\"), kMTSSettingsDomain, NO));' $T"
+check "other tweaks' pages: only with Search Field in Settings and Include Tweak Settings (the rule as before), and only where the Settings search can show them (1.9.5.3.2: on iPadOS 18 the switch is gone from General, its stored value stays)" \
+  "grep -q '^    atomic_store(&gMTSTweaksOn, gMTSResultsOK && MTSBool(CFSTR(\"sidebarSearch\"), kMTSSettingsDomain, YES) && MTSBool(CFSTR(\"sidebarTweaks\"), kMTSSettingsDomain, NO));' $T"
 check "  ... Include Tweak Settings (Show Tweak Settings in Search since 305) is read nowhere else (the guard switches it off and asks whether it is on again, common/IndexGuard.h; its row in Settings > General, macsettings/AppleAppRows.x, by its key)" \
   "[ \$(grep -rn 'sidebarTweaks' ../macsettings ../common ../statusbar ../dock --include=*.x --include=*.h --include=*.m --include=*.c | wc -l) = 4 ] && [ \$(grep -c 'sidebarTweaks' ../macsettings/AppleAppRows.x) = 1 ] && grep -q '@\"SEARCH_TWEAK_SETTINGS\", @\"com.besiktasliseba.macsettings\", @\"sidebarTweaks\", NO,' ../macsettings/AppleAppRows.x && awk '/^static void MTSGuardAct/,/^}/' $T | grep -q '^    CFPreferencesSetAppValue(CFSTR(\"sidebarTweaks\"), kCFBooleanFalse, kMTSSettingsDomain);' && [ \$(grep -c 'sidebarTweaks' ../common/IndexGuard.h) = 1 ]"
+check "  ... whether it can is known before the switches are read for the first time (else 15 to 17 would lose them at every start)" \
+  "awk '/^%ctor/,/^}/' $T | awk '/gMTSResultsOK = why.count == 0;/{a=NR} /MTSReadSwitches\\(\\);/{if (!b) b=NR} END{exit !(a && b && a < b)}'"
 check "our own pages and rows: always -- set at load, after the loop guard's look (and again after its late look, or when Search Field in Settings is switched on), where the search's hooks are in, unless the guard left them out" \
   "awk '/^%ctor/,/^}/' $T | awk '/MTSGuardAtStart\\(\\);/{g=1} g&&/gMTSOwnOn = MTSOwnListedAtStart\\(\\);/{print \"ok\"; exit}' | grep -q ok && awk '/^static BOOL MTSOwnListedAtStart\\(void\\) \\{/,/^}/' $T | grep -q 'return gMTSResultsOK && !off;' && ! awk '/^static BOOL MTSOwnListedAtStart\\(void\\) \\{/,/^}/' $T | grep -q 'sidebar' && [ \$(grep -c 'gMTSOwnOn = MTSOwnListedAtStart();' $T) = 3 ] && [ \$(grep -c 'gMTSOwnOn = ' $T) = 3 ]"
 check "the search hands over the matches listed by that rule (MTIListed), the rows their page leaves out taken away after (MTSShownRows), its cap after them" \

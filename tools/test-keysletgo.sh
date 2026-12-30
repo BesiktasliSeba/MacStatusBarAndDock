@@ -9,7 +9,7 @@ cat > "$W/t.m" <<'EOM'
 #define kMSBDQuitYoursState NAME ".quit"
 #define kMSBDCSWantedState NAME ".wanted"
 #define kMSBDKCYoursState NAME ".yours"
-static BOOL gGA; static BOOL MSBDGuidedAccessActive(void) { return gGA; } static BOOL gStockBar, gOff, gCustom; static BOOL DMStockBarPending(void) { return NO; } static BOOL DMBeingSwitchedOff(void) { return gOff; } static int gKCYours; enum { kMSBDQuitHIDQ = 20, kMSBDModCommand = 1 };
+static BOOL gGA; static BOOL MSBDGuidedAccessActive(void) { return gGA; } static BOOL gStockBar, gOff, gCustom, gQuitListens = YES; static BOOL DMStockBarPending(void) { return NO; } static BOOL DMBeingSwitchedOff(void) { return gOff; } static int gKCYours; enum { kMSBDQuitHIDQ = 20, kMSBDModCommand = 1 };
 static BOOL MSBDKCYoursTakes(int *y, int k, int m) { return gCustom; } static uint64_t MSBDQuitStateWord(BOOL l, BOOL c) { return l ? 2 | (c ? 1 : 0) : 0; }
 #define MSBD_KEYS_WORDS { kMSBDQuitYoursState, kMSBDCSWantedState, kMSBDKCYoursState }
 #include "KeysLetGo.h"
@@ -20,6 +20,7 @@ static uint64_t app(const char *n, int *posts) { static int tok[3]; const char *
 int main(void) { @autoreleasepool {
     int p = 0; app(kMSBDQuitYoursState, &p); DMQuitPublishCmdQYours(); ok("running: the apps hand Command-Q over", app(kMSBDQuitYoursState, NULL) == 2);
     gGA = YES; DMQuitPublishCmdQYours(); ok("a Guided Access session: Command-Q is its app's (701)", app(kMSBDQuitYoursState, NULL) == 0); gGA = NO; DMQuitPublishCmdQYours(); ok("... after it ours again", app(kMSBDQuitYoursState, NULL) == 2);
+    gQuitListens = NO; DMQuitPublishCmdQYours(); ok("nobody quits on it (that piece left out after a crash): Command-Q is the apps' own", app(kMSBDQuitYoursState, NULL) == 0); gQuitListens = YES; DMQuitPublishCmdQYours(); ok("... somebody does: ours again", app(kMSBDQuitYoursState, NULL) == 2);
     int t; notify_register_check(kMSBDCSWantedState, &t); notify_set_state(t, 1); notify_cancel(t); notify_register_check(kMSBDKCYoursState, &t); notify_set_state(t, 1ULL << 32); notify_cancel(t);
     app(kMSBDCSWantedState, &p); app(kMSBDKCYoursState, &p); ok("a respring: an app that ran on still sees the words of before", app(kMSBDCSWantedState, NULL) == 1 && app(kMSBDKCYoursState, NULL) == 1ULL << 32);
     DMKeysLetGo(); ok("started with the stock status bar: Command-Q, the shortcuts and the key tweaks' keys are the apps' own", !app(kMSBDQuitYoursState, NULL) && !app(kMSBDCSWantedState, NULL) && !app(kMSBDKCYoursState, NULL));

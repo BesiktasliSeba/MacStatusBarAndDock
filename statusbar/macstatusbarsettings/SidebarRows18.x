@@ -1022,6 +1022,7 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
     }
     NSMutableDictionary *d = [link isKindOfClass:[NSDictionary class]] ? [link mutableCopy] : [NSMutableDictionary dictionary];
     d[@"path"] = rest;
+    if (rest.length && self.coverFor == page) [self uncover:@"its link goes on"];   // (a further page over ours keeps the looks from finding ours: the old page stayed for a second. No rest: the looks see when ours has its rows)
     SRLog([NSString stringWithFormat:@"link: rest \"%@\" to %@ (try %d)", rest, NSStringFromClass([page class]), attempt]);
     if ([page respondsToSelector:@selector(handleURL:withCompletion:)]) [(PSListController *)page handleURL:d withCompletion:nil];
 }

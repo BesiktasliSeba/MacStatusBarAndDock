@@ -191,6 +191,7 @@ mtf "Defect 3 regression: SpringBoard raising medusa to 1058.2 above Spotlight o
 mtf "1089: one look decides the button's place again" 's/if \(!MSBDKeyboardPillInBar\(&gPillPlace, pillH, gPillMenuOpen, front, CACurrentMediaTime\(\)\)\) pillH = MAX\(pillH, 1\.0\);/(void)front;/'
 mtf "1089: a bar that comes flies down from the menu bar" 's/ \|\| \(!move && keyboardH >= 1\.0 && !DMTestFlag\("\/tmp\/msb-pillplace-old"\)\);/;/'
 mtf "1089: no room for one look sends the button down" 's/    if \(!DMTestFlag\("\/tmp\/msb-pillroom-old"\)\) targetX = MSBDKeyboardPillHeldX\([^\n]*\n//'
+mtf "a keyboard attached again finds the old place (1117, 7)" 's/    if \(!hardwareKeyboard\) gPillPlace\.x = 0\.0;[^\n]*\n//'
 mtf "1089: the switch turned off leaves the wait behind" 's/if \(!pill15 \|\| !hardwareKeyboard \|\| DMTestFlag\("\/tmp\/msb-pillplace-old"\)\) gPillPlace\.out = 0;/if (!pill15 || !hardwareKeyboard || DMTestFlag("\/tmp\/msb-pillplace-old")) (void)0;/'
 {   # 1089, the app's side: the menu of the button at the bottom is told to nobody (the button would go up with the menu open)
   d="$W/m$((++k))"; mkdir -p "$d/inc"

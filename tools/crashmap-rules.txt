@@ -716,7 +716,7 @@ file MacStatusBarCore ^DropCascade\.h$ nestedFolderDrop
 # Save Downloads To (F64): MSBDDownloadPlace.m, its rules and Finder's one function for it: the row back to Downloads, not Finder
 sym MacStatusBarCore ^_*(DMFinderPlaceDownload|MSBDFinderPlaceDownload|MSBDSaveTo|MSBDDownloadPlace) saveDownloadsTo
 file MacStatusBarCore ^(MSBDDownloadPlace\.m|DownloadPlace(Move)?\.h)$ saveDownloadsTo
-file MacStatusBarCore ^(MSBDGenie\.m|GenieRule\.h)$ genieMinimize
+file MacStatusBarCore ^(MSBDGenie\.m|GenieRule\.h|DockPicture\.h)$ genieMinimize
 file MacStatusBarCore ^(MSBDTilePlace\.m|TileZoneRule\.h)$ tileByEdgeDrag
 file MacStatusBarCore ^MSBDNativeWindowFinder\.[hm]$ finder
 # the text window (TextWindow.h) is Finder's; the desktop (Desktop.h, DesktopPlace.h, DesktopNames.h, DesktopCorner.h) and the Wi-Fi menu (WiFiMenu.h) have their

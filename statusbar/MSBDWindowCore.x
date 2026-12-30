@@ -2424,6 +2424,7 @@ static void DMPlaceKeyboardPill(void) {
     // (iPadOS 15: out of the menu bar at once for a bar or a keyboard, back only after a while without one: KeyboardPillRule.h, 1089. Spotlight counts as
     //  an app of its own, and so do SpringBoard's own fields (Finder, a name on the desktop): they lie over the app in front, whose wide bar says nothing
     //  about them. Debug /tmp/msb-pillplace-old: one look decides, as before)
+    if (!hardwareKeyboard) gPillPlace.x = 0.0;   // (attached again in an app whose titles leave no room, the button went up to its old place over them for half a second)
     if (!pill15 || !hardwareKeyboard || DMTestFlag("/tmp/msb-pillplace-old")) gPillPlace.out = 0;
     else {
         uint32_t front = gPillTransientFloor > 0.0 ? 1u : keyboardH >= 1.0 ? 2u : MSBDKeyboardPill16SceneHash([DMActiveApp() bundleIdentifier].UTF8String);

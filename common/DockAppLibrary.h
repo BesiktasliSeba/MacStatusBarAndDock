@@ -31,4 +31,19 @@ static const double kMSBDDockAppLibraryPassAt[kMSBDDockAppLibraryPassCount] = { 
 // own end runs them, as before). pending < 0: its list could not be read -- nothing is run.
 static inline bool MSBDDockRunParked(long pending, bool transitioning) { return pending > 0 && !transitioning; }
 
+// ---- the App Library's icon next to Finder keeps its place while the library is open (1.9.5.3.2; found by HYWmdev, GitHub #32, on 17.1.1) ----
+// Read in iPadOS 15.6.1's SpringBoardHome: as the library opens, the Dock's controller makes its icon "not visible" (-modalLibraryPresenter:
+// willPresentLibrary:, setLibraryPodIconVisible:NO), the Dock's view then answers NO to its own question -_shouldDisplayAccessoryIconView, and
+// -getMetrics:forBounds: hands the icon's place out 0 wide at the Dock's end. Our step that puts the place next to Finder needs a width, so it fell
+// away: the apps moved back by an icon, the icon's view was laid at the Dock's end, and the library closed to there, since its flight reads where the
+// icon stands on the screen as it begins. With the place kept, the Dock's numbers are the same before, during and after.
+// The place is iPadOS's own answer to the same question with the icon shown, nothing of ours is worked out. Only next to Finder: at the Dock's end
+// iPadOS's own way stays. With Show App Library in Dock off the Dock's view has no such icon view and its controller says the icon is off: no place.
+// It begins only while the controller says that the library is open, and is held until the icon is shown again: on the way back the controller says "not
+// open" a few steps before it shows the icon, and a layout in between must not move the Dock. An icon hidden for any other reason leaves no gap.
+#define MSBD_DOCK_LIBRARY_PLACE_SHIPPED 1   // (the hold switch: 0 = as in 1.9.5.3.1. Debug builds: /tmp/msb-nolibplace)
+static inline bool MSBDDockKeepsLibraryPlace(bool nextToFinder, bool iconViewThere, bool iconOn, bool iconShown, bool libraryOpen, bool held) {
+    return MSBD_DOCK_LIBRARY_PLACE_SHIPPED && nextToFinder && iconViewThere && iconOn && !iconShown && (libraryOpen || held);
+}
+
 #endif

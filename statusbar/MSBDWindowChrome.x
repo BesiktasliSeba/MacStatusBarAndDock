@@ -123,6 +123,7 @@ static void DMWindowPinOnKeyLifecycle(NSString *key, BOOL closedOrQuit, BOOL ent
 static BOOL DMWindowPinHasVisibleStageOnEngine(void);
 static void DMWindowPinApplyZetsuLevels(NSArray<UIWindow *> *ordered, CGFloat unpinnedTop);
 static UIView *DMWindowPinActiveStage(UIView *top);
+static void DMWindowPinNoteStageRaised(UIView *stage);
 static NSString *DMPinStageKeyForBundle(NSString *bundle);
 MSBD_WINDOW_CORE_SHARED BOOL DMPinKeepsAtHome(id win);
 static void DMPinSyncAerial5Stage(UIView *stage, CGRect lightsFrame, BOOL hide);
@@ -2002,6 +2003,9 @@ static void DMRaiseStageForBundle(NSString *bundle) {
     UIView *stage = DMStageForBundle(bundle);
     if (stage && !stage.hidden && !DMStageMinimized(stage) && ![objc_getAssociatedObject(stage, kStageClosingKey) boolValue]) {
         gFullScreenActivatedBundle = nil;   // a window was tapped: the status bar goes back to following windows, whatever last reclaimed it
+        // (a pinned window stays on top while another one is the active one: touched again it is the active one itself, with the menu bar and the keys.
+        //  On top already it was not raised below, and nothing took the other one's mark away)
+        if (DMTopStage() == stage && DMWindowPinActiveStage(stage) != stage) { DMWindowPinNoteStageRaised(stage); DMResignWindowedKeyboards(bundle); DMKeyboardFocusBehindWindows(); }
         if (DMTopStage() == stage) { DMKeepCoveredTouched(stage); return; }   // already in front (Keep Covered Windows in Front: a kept window touched is the active one now)
         // (Zetsu itself raises a window only for a tap on its title bar: a tap inside the app left it behind and the menu bar on the window in front,
         //  iPadOS 17.5.1, 24 Oct. So it is raised here, as Aerial's are; Aerial's own raise checked -- WindowFront.h, 1.8.4.1 item 6)
