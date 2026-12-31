@@ -282,6 +282,35 @@ static inline int MSBDZoomLeaveOut(bool active, bool recorded, bool intoSideDock
 // Whether the switcher's icon location for the zoom is a Dock's (SBIconLocationFloatingDock, SBIconLocationFloatingDockSuggestions: its recents), not the Home
 // Screen's pages, a folder or the App Library.
 static inline bool MSBDZoomLocationIsDock(const char *location) { return location && strstr(location, "Dock") != NULL; }
+// The place an app goes Home to, in a side Dock that is away (GitHub #32; dock/Dock.x DMDockSideHomePlace): did iPadOS give one at all? No answer (null, infinite,
+// empty) is none to put right.
+#define MSBD_DOCK_SIDE_HOME_PLACE_SHIPPED 1   // (the hold switch: 0 = as in 1.9.5.3.2. Debug builds: /tmp/msb-nosidehome)
+static inline bool MSBDDockSideAnswerIs(CGRect a) {
+    return isfinite(a.origin.x) && isfinite(a.origin.y) && isfinite(a.size.width) && isfinite(a.size.height) && a.size.width > 0.0 && a.size.height > 0.0;
+}
+// The picture of an icon held in a side Dock (GitHub #32; dock/Dock.x DMDockSideUprightPreview): hung in an upright view above the Dock, at the size it is drawn
+// with. (ax, ay), (bx, by): where the picture's own right and down point there. Only upright, not mirrored and evenly scaled; anything else is not ours to hang.
+#define MSBD_DOCK_SIDE_PICTURE_SHIPPED 1   // (the hold switch: 0 = as in 1.9.5.3.2. Debug builds: /tmp/msb-nosidepicture)
+static inline bool MSBDDockSideShelfFor(int side) { return MSBD_DOCK_SIDE_PICTURE_SHIPPED && (side == MSBDDockLeft || side == MSBDDockRight); }
+static inline bool MSBDDockSideUprightScale(double ax, double ay, double bx, double by, double *scale) {
+    if (!isfinite(ax) || !isfinite(ay) || !isfinite(bx) || !isfinite(by) || fabs(ay) > 0.005 || fabs(bx) > 0.005 || !(ax > 0.05) || ax > 6.0 || fabs(ax - by) > 0.005) return false;
+    *scale = (ax + by) / 2.0;
+    return true;
+}
+// The zoom of a folder in a side Dock (GitHub #32; dock/Dock.x DMDockSideZoomUpright): worked out upright, and not hung on the turned icon.
+#define MSBD_DOCK_SIDE_FOLDER_ZOOM_SHIPPED 1   // (the hold switch: 0 = as in 1.9.5.3.2. Debug builds: /tmp/msb-nosidefolder)
+static inline bool MSBDDockSideFolderZoomFor(int side) { return MSBD_DOCK_SIDE_FOLDER_ZOOM_SHIPPED && (side == MSBDDockLeft || side == MSBDDockRight); }
+// The App Library's flight to and from its icon in a side Dock (GitHub #32; dock/Dock.x DMLibraryTileFrom). tile: a tile's place as iPadOS read it off the glass, in the
+// library's space; whole: the icon's, read the same way (its middle: what the small tiles stand around, turned with the Dock); now, rest: the icon's middle on
+// the screen as it stands and with the Dock at rest. The answer: the same size, the icon's way added, the small tile's offset turned back upright.
+#define MSBD_DOCK_SIDE_LIBRARY_SHIPPED 1   // (the hold switch: 0 = as in 1.9.5.3.2. Debug builds: /tmp/msb-nosidelibrary)
+static inline bool MSBDDockSideLibraryFor(int side) { return MSBD_DOCK_SIDE_LIBRARY_SHIPPED && (side == MSBDDockLeft || side == MSBDDockRight); }
+static inline CGRect MSBDDockSideTileFrom(CGRect tile, CGRect whole, CGPoint now, CGPoint rest, int side) {
+    double mx = CGRectGetMidX(whole), my = CGRectGetMidY(whole), sum = tile.origin.x + tile.origin.y + tile.size.width + tile.size.height + mx + my + now.x + now.y + rest.x + rest.y;
+    if (!isfinite(sum) || CGRectIsEmpty(tile) || CGRectIsEmpty(whole)) return tile;
+    CGPoint d = CGPointApplyAffineTransform(CGPointMake(CGRectGetMidX(tile) - mx, CGRectGetMidY(tile) - my), MSBDDockSideIconTransform(side));
+    return CGRectMake(mx + rest.x - now.x + d.x - tile.size.width / 2.0, my + rest.y - now.y + d.y - tile.size.height / 2.0, tile.size.width, tile.size.height);
+}
 // The desktop of a screen with the Dock at a side: from `top` down to the screen's bottom edge, the strip and the gap kept out at the Dock's side.
 static inline CGRect MSBDDockSideDesktop(CGSize screen, int side, double strip, double top) {
     double keep = fmax(0.0, strip) + kMSBDDockSideGap;

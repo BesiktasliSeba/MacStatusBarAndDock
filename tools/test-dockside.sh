@@ -200,11 +200,13 @@ check "1.8.2.2 (code review 3): a Dock setting of ours or a change of its own ap
    && relay | awk '/BOOL posChanged = gDMDockPosition >= 0 && position != gDMDockPosition;/{p=NR} /if \(posChanged\) gDMDockPlaceGen\+\+;/{a=NR} /if \(gDMDockPosition >= 0\) \{ gDMDockPosition = position;/{b=NR} /if \(posChanged\) DMDockNotePositionResetForBarSync\(\);/{c=NR} END{exit !(p && a == p + 1 && b == a + 1 && c == b + 1)}' \
    && strip2 | grep -qF 'if (seenPlace != gDMDockPlaceGen || seenSide != side) { seenPlace = gDMDockPlaceGen; seenSide = side; gDMDockSideStrip = 0; st->settled = 0; st->cand = -1.0; st->placed = 0; }' \
    && ! strip2 | grep -qF 'seenGen != gDMDockGen' && [ \$(grep -c 'gDMDockPlaceGen' $S) = 3 ]"
-check "1.8.2.2 17.5 F1 / A12Z F2: an app's zoom into its side Dock icon goes to the place SpringBoard works out: no match-move to an icon of the turned side Dock (-shouldMatchMoveIconZoomingView: NO there), shape-checked, hooked with a side chosen only; SpringBoard's own icon frame untouched" \
+check "1.8.2.2 17.5 F1 / A12Z F2: an app's zoom into its side Dock icon goes to the place SpringBoard works out: no match-move to an icon of the turned side Dock (-shouldMatchMoveIconZoomingView: NO there), shape-checked, hooked with a side chosen only; SpringBoard's own icon frame untouched while the Dock stands at rest and no way is taken off, its size always (1.8.2.2 had answered with the whole view: too large; a Dock that is away: test-docksidehome)" \
   "fn '- (BOOL)shouldMatchMoveIconZoomingView:(UIView *)iconView {' $D | grep -qF 'if (!r || !gDockSideApplied || ![iconView isKindOfClass:[UIView class]] || !iconView.window || !DMIsDockIcon(iconView) || !DMDockSideInHost(iconView)) return r;' \
    && fn '- (BOOL)shouldMatchMoveIconZoomingView:(UIView *)iconView {' $D | grep -qF 'return NO;' \
    && grep -qF 'if (zm && !strcmp(method_getTypeEncoding(zm) ?: \"\", \"B24@0:8@16\")) %init(DockSideZoom);' $D \
-   && fn 'static void DMDockSideChoose(void) {' $D | grep -qF '%init(DockSideZoom);' && ! grep -q '_iconImageFrameForIconView' $D"
+   && fn 'static void DMDockSideChoose(void) {' $D | grep -qF '%init(DockSideZoom);' \
+   && [ \$(grep -c '@\"_iconImageFrameForIconView:\"' $D) = 1 ] && fn 'static CGRect DMDockSideHomePlace(' $D | grep -qF 'if (rests && !taken) return DMDockSideHomeStays(' \
+   && fn 'static CGRect DMDockSideHomePlace(' $D | grep -qF 'CGRectMake(p.x - f.size.width / 2.0, p.y - f.size.height / 2.0, f.size.width, f.size.height)'"
 notes() { fn 'static void DMNoteWindowLayouts(void) {' $S; }
 smnote() { fn 'static void DMSMTurnNote(void) {' $S; }
 check "1.8.2.2 (code review 1): a look that takes a new side Dock thickness holds the windows' layout notes in that same look, before the follow is sent; a note pass asks the hold again after its own measurement of the desktop (that measurement may be the look), on Aerial, Zetsu and MilkyWay4 and on Stage Manager's notes" \

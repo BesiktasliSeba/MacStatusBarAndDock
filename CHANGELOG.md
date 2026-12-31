@@ -2,6 +2,11 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.3.4
+
+### Fixes
+- Dock at the left or right: a full-screen app goes back into its icon when you go Home, and so does the App Library. Found by HYWmdev.
+
 ## 1.9.5.3.3
 
 ### New

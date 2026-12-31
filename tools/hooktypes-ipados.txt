@@ -47,6 +47,9 @@
 # Not read on 15.6.1: both are in the public headers since long before it, with these parameters.
 # 24 Dec 2026 (1.9.6, the actions on a Mac banner, statusbar/MSBDControlCenterToday.x MacBanners): three of NCNotificationShortLookViewController's methods
 # and -[SBBannerWindow _canBecomeKeyWindow], read from the four IPSWs the same way (the method list entry found by the method's address): the same on all four.
+# 31 Dec 2026 (1.9.5.3.4, an app Home into a side Dock, dock/Dock.x DMDockSideHookHomePlace): the switcher's two methods further in, -iconImageFrameForAppLayout: and
+# -_iconImageFrameForIconView:, read from 15.6.1's shared cache on an iPad (the method list; nothing run). Not read from Apple's files, so without a line here: 16.7.7 and
+# 17.5.1 (never seen), 18.5 (the inner one had this very type on a running iPadOS 18.5: 6 Nov, commit 707cdbe3 hooked it only with this type, and the hook answered).
 15.6.1	+[CADisplayLink displayLinkWithTarget:selector:]	@32@0:8@16:24
 15.6.1	+[SBIconView activateShortcut:withBundleIdentifier:forIconView:]	v40@0:8@16@24@32
 15.6.1	+[_UIStatusBarVisualProvider_Pad baselineOffset]	d16@0:8
@@ -242,6 +245,8 @@
 15.6.1	-[SBFluidSwitcherViewController _keyboardWillShow:]	v24@0:8@16
 15.6.1	-[SBFluidSwitcherViewController _performModifierMatchMoveToIconViewResponse:]	v24@0:8@16
 15.6.1	-[SBFluidSwitcherViewController homeScreenIconFrameForAppLayout:]	{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16
+15.6.1	-[SBFluidSwitcherViewController iconImageFrameForAppLayout:]	{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16
+15.6.1	-[SBFluidSwitcherViewController _iconImageFrameForIconView:]	{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16
 15.6.1	-[SBFluidSwitcherViewController homeScreenIconLocationForAppLayout:]	@24@0:8@16
 15.6.1	-[SBFluidSwitcherViewController killContainer:forReason:]	v32@0:8@16q24
 15.6.1	-[SBGrabberTongue _pullGestureBegan:]	v24@0:8@16

@@ -84,6 +84,7 @@ static CGFloat gIconSize = 0.85, gBottomGap = 6.0; static CGRect gFinderSlot, gD
 static int DMDockSideOf(UIView *v) { return gSide; }
 static BOOL MSBDDiagEnabled(void) { return NO; }
 static void MSBDDiagWrite(NSString *a, NSString *b) { }
+static NSString *gDMDiagDock; static void DMDiagDockWrite(void) { }   // (1.9.5.3.4: the record goes out through this one)
 static BOOL DMDockIconCounts(UIView *v, NSUInteger *u, NSUInteger *r) { *u = ((SBFloatingDockView *)v).users; *r = ((SBFloatingDockView *)v).recents; return YES; }
 static CGFloat DMDockRefIconHeight(UIView *v) { return 62; }
 static BOOL DMDockShowsTrash(UIView *v) { return gShowTrash; }

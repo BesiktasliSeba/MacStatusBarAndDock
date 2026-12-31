@@ -651,6 +651,20 @@ static inline int DMDockSideOf(UIView *dockView) {
 // (a view in the Dock that stands at a side, the host: never in a TV's Dock, which has a platter of its own and stays at its bottom -- code review 1.8.2, 4)
 static inline BOOL DMDockSideInHost(UIView *v) { UIView *host = gDockSideHost; return host && [v isDescendantOfView:host]; }
 int DMDockStylePlatterSide(UIView *platter) { return gDockSideApplied && platter && DMDockSideInHost(platter) ? gDockSideApplied : 0; }   // (DockStyle.m: Glass Shelf's side look)
+// The Dock's diagnostics record (common/Diag.h: iPadOS 17 and newer only): what the last layout wrote, and before it, once the hook on an icon's place is in
+// (DMDockSideHookHomePlace), whether the switcher asks that hook at all with the Dock at a side. A hook that is in and never asked does nothing, silently.
+static NSString *gDMDiagDock, *gDMSideHomeHook;
+static BOOL gDMSideHomeAsked, gDMSideHomePut;
+static void DMDiagDockWrite(void) {
+    if (!gDMDiagDock) return;
+    MSBDDiagWrite(@"Dock", gDMSideHomeHook ? [NSString stringWithFormat:@"an app Home into a side Dock: hook %@, asked %@, put right %@\n%@", gDMSideHomeHook, gDMSideHomeAsked ? @"yes" : @"no", gDMSideHomePut ? @"yes" : @"no", gDMDiagDock] : gDMDiagDock);
+}
+static void DMDockSideHomeNote(BOOL put) {   // (the first question with a side Dock, the first place put right: written then, not at every one)
+    if (gDMSideHomeAsked && (gDMSideHomePut || !put)) return;
+    gDMSideHomeAsked = YES; if (put) gDMSideHomePut = YES;
+    DMLog([NSString stringWithFormat:@"[sidehome] the hook %@ is asked with the Dock at a side%@", gDMSideHomeHook, put ? @", and put a place right" : @""]);
+    DMDiagDockWrite();
+}
 static double gDockSideLaidLayoutBar = -2.0, gDockSideLaidRevealBar = -2.0;
 static BOOL gDockSideBarPending = NO;
 static BOOL DMDockSwitcherOrCCUp(void);
@@ -845,7 +859,40 @@ static void DMDockSideFoldersUpright(UIView *host, int side) {
         DMLog([NSString stringWithFormat:@"[dockside] a folder's container in the Dock's view: bounds %@, transform %@", NSStringFromCGRect(v.bounds), NSStringFromCGAffineTransform(v.transform)]);
     }
 }
+// Such a folder opens out of its icon and closes back into it (GitHub #32, found by HYWmdev in a fork of 1.9.2: it did so about a wrong point). iPadOS's zoom
+// (SBFolderIconZoomAnimator, read in 15.6.1's own code; 17.0.3's and 18.2's public headers have the same methods) lays a copy of the icon in a view of its own, adds
+// that to the Dock controller's view -- the turned one here, so the copy lay on its side -- and scales it about the point that brings the icon's middle to the
+// folder's: the folder's in the screen's numbers, taken as the turned view's. Then it hangs its view on the icon while the Dock moves, by the height alone.
+// So for a folder of a side Dock that zoom asks for its views and is given the upright view the Dock stands in, for both, and is not hung on the icon: it
+// goes to the place the icon ends at (as an app's does: MSBDZoomLeaveOut). Its springs, its fades and the folder itself stay iPadOS's. All three or none.
+static id (*o_DMFolderZoomIn)(id, SEL), (*o_DMFolderZoomFrom)(id, SEL);
+static BOOL (*o_DMFolderZoomHangs)(id, SEL);
+static UIView *DMDockSideZoomUpright(id zoom) {   // (nil: not a folder of the side Dock)
+    UIView *host = MSBDDockSideFolderZoomFor(gDockSideApplied) ? gDockSideHost : nil;
+    if (!host.window || !host.superview || ![zoom isKindOfClass:objc_getClass("SBFolderIconZoomAnimator")]) return nil;
+#if DEBUG
+    if (access("/tmp/msb-nosidefolder", F_OK) == 0) return nil;   // (as in 1.9.5.3.2, for the before/after test)
+#endif
+    UIViewController *dock = DMDockAsksFor(zoom, "animationContainer");
+    return [dock isKindOfClass:[UIViewController class]] && dock.isViewLoaded && dock.view == host ? host.superview : nil;
+}
+static id DMFolderZoomIn(id self, SEL _cmd) { id own = o_DMFolderZoomIn(self, _cmd); return own && own == gDockSideHost ? DMDockSideZoomUpright(self) ?: own : own; }
+static id DMFolderZoomFrom(id self, SEL _cmd) { id own = o_DMFolderZoomFrom(self, _cmd); return own && own == gDockSideHost ? DMDockSideZoomUpright(self) ?: own : own; }
+static BOOL DMFolderZoomHangs(id self, SEL _cmd) { return o_DMFolderZoomHangs(self, _cmd) && !DMDockSideZoomUpright(self); }
+static void DMDockSideHookFolderZoom(void) {   // (with Left or Right chosen only)
+    Class c = MSBD_DOCK_SIDE_FOLDER_ZOOM_SHIPPED ? objc_getClass("SBFolderIconZoomAnimator") : Nil;
+    SEL in = NSSelectorFromString(@"targetIconContainerView"), from = NSSelectorFromString(@"referenceView"), hangs = NSSelectorFromString(@"shouldMatchMoveWithDock");
+    Method a = c ? class_getInstanceMethod(c, in) : NULL, b = c ? class_getInstanceMethod(c, from) : NULL, h = c ? class_getInstanceMethod(c, hangs) : NULL, d = c ? class_getInstanceMethod(c, NSSelectorFromString(@"animationContainer")) : NULL;
+    if (!a || !b || !h || !d || strcmp(method_getTypeEncoding(a) ?: "", "@16@0:8") || strcmp(method_getTypeEncoding(b) ?: "", "@16@0:8") || strcmp(method_getTypeEncoding(d) ?: "", "@16@0:8") || strcmp(method_getTypeEncoding(h) ?: "", "B16@0:8")) {
+        DMLog(@"[dockside] a folder's zoom is not as read here: a folder of a side Dock opens and closes as iPadOS has it");
+        return;
+    }
+    MSHookMessageEx(c, in, (IMP)DMFolderZoomIn, (IMP *)&o_DMFolderZoomIn);
+    MSHookMessageEx(c, from, (IMP)DMFolderZoomFrom, (IMP *)&o_DMFolderZoomFrom);
+    MSHookMessageEx(c, hangs, (IMP)DMFolderZoomHangs, (IMP *)&o_DMFolderZoomHangs);
+}
 static void DMDockSideHomeRelayout(NSString *why);   // (the Home Screen's pages, below)
+static void DMDockSideShelfAway(void);   // (the held icon's picture, below)
 // The Dock's own view in the host (SBFloatingDockView): the host's child, or deeper in views of the host's own kind.
 static UIView *DMDockSideDockViewIn(UIView *host) {
     NSMutableArray<UIView *> *look = host ? [NSMutableArray arrayWithObject:host] : [NSMutableArray array];
@@ -893,6 +940,7 @@ static void DMDockSideApplyToRoot(UIViewController *root) {
     DMDockSideFoldersUpright(host, side);
     if (changed) {
         DM_FEATURE_MARK("dock-side");
+        if (!side) DMDockSideShelfAway();
 #if DEBUG
         UIView *dv = DMDockSideDockViewIn(host), *platter = nil; @try { platter = [dv valueForKey:@"mainPlatterView"]; } @catch (id e) {}
         CGRect pr = [platter isKindOfClass:[UIView class]] ? [platter convertRect:platter.bounds toView:host] : CGRectNull;   // (the host's x runs along the Dock; the screen may still have the old turn here)
@@ -1313,6 +1361,113 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     UIPreviewTarget *target = [[UIPreviewTarget alloc] initWithContainer:over center:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r))];
     return [[UITargetedPreview alloc] initWithView:copy parameters:parameters ?: [UIPreviewParameters new] target:target];
 }
+// An icon held in a side Dock, and the picture that goes back as its menu closes (GitHub #32, found by HYWmdev in a fork of 1.9.2; every icon of iPadOS's: apps,
+// folders, web apps, a Handoff tile, the App Library). iPadOS hangs the picture in the icon's own view (15.6.1 -[SBIconView _contextMenuInteraction:
+// previewForIconWithConfigurationOptions:highlighted:]: the target's container is its content view, its transform that view's), and that view stands in the turned
+// Dock: the picture came out lying on its side at Left, mirrored or as a thin line at Right. So the target becomes one empty, upright view right above the Dock,
+// at the place and in the size the picture is drawn with. Right above, not at the end: what the menu itself lays into the Dock's window comes after it, as it comes
+// after the Dock at the bottom, so the picture stays under it to the last frame. The picture, its clipping and its shadow stay iPadOS's. Not upright and even
+// in the end, or anything not as read: iPadOS's own preview.
+static __weak UIView *gDockSideShelf = nil;
+static UIView *DMDockSideShelf(void) {
+    UIView *host = gDockSideHost, *over = host.superview, *shelf = gDockSideShelf;
+    if (!over || !host.window) return nil;
+    if (!shelf || shelf.superview != over) {
+        [shelf removeFromSuperview];
+        shelf = [[UIView alloc] initWithFrame:over.bounds];
+        shelf.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        shelf.userInteractionEnabled = NO;   // (every touch goes on to the Dock below)
+        gDockSideShelf = shelf;
+    }
+    NSArray<UIView *> *row = over.subviews;
+    NSUInteger h = [row indexOfObjectIdenticalTo:host];
+    if (h + 1 >= row.count || row[h + 1] != shelf) [over insertSubview:shelf aboveSubview:host];
+    return shelf;
+}
+static void DMDockSideShelfAway(void) { UIView *shelf = gDockSideShelf; if (!shelf.subviews.count) [shelf removeFromSuperview]; }   // (the Dock at the bottom again)
+static UITargetedPreview *DMDockSideUprightPreview(UIView *icon, UITargetedPreview *own) {
+    UIView *pic = [own isKindOfClass:[UITargetedPreview class]] ? own.view : nil;
+    if (!MSBDDockSideShelfFor(gDockSideApplied) || !pic || !icon.window || !DMDockSideInHost(icon) || !DMIsDockIcon(icon) || ![pic isDescendantOfView:icon]) return own;
+#if DEBUG
+    if (access("/tmp/msb-nosidepicture", F_OK) == 0) return own;   // (as in 1.9.5.3.2, for the before/after test)
+#endif
+    UIView *shelf = DMDockSideShelf();
+    if (!shelf) return own;
+    CGRect b = pic.bounds;
+    CGPoint c = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b)), o = [pic convertPoint:c toView:shelf];
+    CGPoint x = [pic convertPoint:CGPointMake(c.x + 100.0, c.y) toView:shelf], y = [pic convertPoint:CGPointMake(c.x, c.y + 100.0) toView:shelf];
+    double k = 0.0;
+    if (!MSBDDockSideUprightScale((x.x - o.x) / 100.0, (x.y - o.y) / 100.0, (y.x - o.x) / 100.0, (y.y - o.y) / 100.0, &k) || !isfinite(o.x) || !isfinite(o.y)) return own;
+    UIPreviewTarget *target = [[UIPreviewTarget alloc] initWithContainer:shelf center:o transform:CGAffineTransformMakeScale(k, k)];
+    UITargetedPreview *p = [own retargetedPreviewWithTarget:target];
+    SEL get = NSSelectorFromString(@"_springboardPlatterStyle"), set = NSSelectorFromString(@"set_springboardPlatterStyle:");   // (15.6.1's retargeting forgets it)
+    if (DMDockAsks(own, get, "B16@0:8") && DMDockAsks(p, set, "v20@0:8B16")) ((void (*)(id, SEL, BOOL))objc_msgSend)(p, set, ((BOOL (*)(id, SEL))objc_msgSend)(own, get));
+    if (p) DM_FEATURE_MARK("dock-side-picture");
+    return p ?: own;
+}
+static UITargetedPreview *(*o_DMIconPreview)(id, SEL, id, unsigned long long, BOOL);
+static UITargetedPreview *DMIconPreview(id self, SEL _cmd, id interaction, unsigned long long options, BOOL highlighted) {
+    return DMDockSideUprightPreview((UIView *)self, o_DMIconPreview(self, _cmd, interaction, options, highlighted));
+}
+static void DMDockSideHookPreview(void) {   // (with Left or Right chosen only)
+    Class c = MSBD_DOCK_SIDE_PICTURE_SHIPPED ? objc_getClass("SBIconView") : Nil;
+    SEL s = NSSelectorFromString(@"_contextMenuInteraction:previewForIconWithConfigurationOptions:highlighted:");
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    if (m && !strcmp(method_getTypeEncoding(m) ?: "", "@36@0:8@16Q24B32")) MSHookMessageEx(c, s, (IMP)DMIconPreview, (IMP *)&o_DMIconPreview);
+    else DMLog(@"[dockside] a held icon's picture is not made as read here: it stays iPadOS's in a side Dock");
+}
+// The App Library flies out of its icon in a side Dock and back into it (GitHub #32, found by HYWmdev in a fork of 1.9.2: it landed beside it). Read in 15.6.1's own
+// code (SBHLibraryZoomAnimator; 17.0.3's and 18.2's public headers have the same methods): a tile's place in the Dock is the icon's on the glass, asked while the
+// Dock is still away, and from there each tile's view hangs on the icon by a match-move, so that it comes up with the Dock. At a side the Dock comes in sideways and
+// its views are turned: the small tiles' places around the icon's middle were turned with it, and the match-move turned the way to the tile, half a screen long.
+// Here: a tile's place is the icon's with the Dock at rest, the small ones around it upright, and no tile hangs on an icon of the turned Dock (as no app and no
+// folder does). Sizes, springs, fades and the wave stay iPadOS's.
+static UIView *DMDockSideLibraryIcon(id context) {   // (nil: not in the side Dock)
+    if (!MSBDDockSideLibraryFor(gDockSideApplied) || !gDockSideHost.window) return nil;
+#if DEBUG
+    if (access("/tmp/msb-nosidelibrary", F_OK) == 0) return nil;   // (as in 1.9.5.3.2, for the before/after test)
+#endif
+    UIView *icon = DMDockAsksFor(context, "libraryPodIconView");
+    return [icon isKindOfClass:[UIView class]] && icon.window && DMDockSideInHost(icon) && DMIsDockIcon(icon) ? icon : nil;
+}
+static CGRect (*o_DMLibraryTileFrom)(id, SEL, unsigned long long, id, id, BOOL);
+static void (*o_DMLibraryTileHangs)(id, SEL, id, id, CGRect, CGRect);
+static CGRect DMLibraryTileFrom(id self, SEL _cmd, unsigned long long i, id space, id context, BOOL unscaled) {
+    CGRect f = o_DMLibraryTileFrom(self, _cmd, i, space, context, unscaled);
+    UIView *icon = [space isKindOfClass:[UIView class]] ? DMDockSideLibraryIcon(context) : nil, *host = gDockSideHost, *over = host.superview, *dock = icon ? DMDockSideDockViewIn(host) : nil;
+    if (!dock || !over) return f;
+    CGPoint o = [over convertPoint:CGPointZero toView:space], x = [over convertPoint:CGPointMake(100, 0) toView:space], y = [over convertPoint:CGPointMake(0, 100) toView:space];
+    if (fabs(x.x - o.x - 100.0) > 0.1 || fabs(x.y - o.y) > 0.1 || fabs(y.y - o.y - 100.0) > 0.1 || fabs(y.x - o.x) > 0.1) return f;   // (the library's own space: upright and unscaled, else iPadOS's answer)
+    CGRect whole = i ? o_DMLibraryTileFrom(self, _cmd, 0, space, context, unscaled) : f;   // (the icon's own)
+    CGFloat away = CGRectGetMaxY([dock convertRect:dock.bounds toView:host]) - CGRectGetMaxY(host.bounds);
+    CALayer *seen = icon.layer.presentationLayer ?: icon.layer;   // (where the icon stands on the glass, as iPadOS asks it)
+    CGPoint c = CGPointMake(CGRectGetMidX(seen.bounds), CGRectGetMidY(seen.bounds)), now = [icon.window.layer convertPoint:[seen convertPoint:c toLayer:icon.window.layer] toLayer:over.layer];
+    CGPoint rest = [icon convertPoint:CGPointMake(CGRectGetMidX(icon.bounds), CGRectGetMidY(icon.bounds)) toView:host];
+    rest.y -= away;
+    rest = [over convertPoint:rest fromView:host];
+    CGRect r = MSBDDockSideTileFrom(f, whole, now, rest, gDockSideApplied);
+    if (!CGRectEqualToRect(r, f)) DM_FEATURE_MARK("dock-side-library");
+    return r;
+}
+static void DMLibraryTileHangs(id self, SEL _cmd, id tile, id source, CGRect from, CGRect to) {
+    if (MSBDDockSideLibraryFor(gDockSideApplied) && [source isKindOfClass:[UIView class]] && DMDockSideInHost(source) && DMIsDockIcon(source)
+#if DEBUG
+        && access("/tmp/msb-nosidelibrary", F_OK) != 0
+#endif
+        ) return;
+    o_DMLibraryTileHangs(self, _cmd, tile, source, from, to);
+}
+static void DMDockSideHookLibrary(void) {   // (with Left or Right chosen only; both or none)
+    Class c = MSBD_DOCK_SIDE_LIBRARY_SHIPPED ? objc_getClass("SBHLibraryZoomAnimator") : Nil;
+    SEL from = NSSelectorFromString(@"_sourceFrameForPodViewAtIndex:inCoordinateSpace:withContext:forUnscaledPositioning:"), hangs = NSSelectorFromString(@"_matchMoveTargetView:withSourceView:usingSourceFrame:targetFrame:");
+    Method a = c ? class_getInstanceMethod(c, from) : NULL, b = c ? class_getInstanceMethod(c, hangs) : NULL;
+    if (!a || !b || strcmp(method_getTypeEncoding(a) ?: "", "{CGRect={CGPoint=dd}{CGSize=dd}}44@0:8Q16@24@32B40") || strcmp(method_getTypeEncoding(b) ?: "", "v96@0:8@16@24{CGRect={CGPoint=dd}{CGSize=dd}}32{CGRect={CGPoint=dd}{CGSize=dd}}64")) {
+        DMLog(@"[dockside] the App Library's flight is not as read here: it goes to and from a side Dock as iPadOS has it");
+        return;
+    }
+    MSHookMessageEx(c, from, (IMP)DMLibraryTileFrom, (IMP *)&o_DMLibraryTileFrom);
+    MSHookMessageEx(c, hangs, (IMP)DMLibraryTileHangs, (IMP *)&o_DMLibraryTileHangs);
+}
 // The home bar under the Dock (Settings > Mac Settings > Home Bar, 1.9.3: DockHomeBar.m, common/DockHomeBarRule.h). The gap the Dock is laid out with is Gap to
 // Screen Edge, or the room the bar needs when that is more; with the switch off it is the setting, untouched.
 extern CGFloat DMDockHomeBarGap(CGFloat gap, int side, BOOL otherDisplay);
@@ -1418,9 +1573,10 @@ static BOOL DMDockHitGrown(UIView *dockView, CGPoint p, UIEvent *e);   // (below
             NSMutableArray *k = [NSMutableArray array];
             for (NSString *c in kinds) [k addObject:[NSString stringWithFormat:@"%@ x%lu", c, (unsigned long)[kinds countForObject:c]]];
             #define R(r) NSStringFromCGRect(CGRectIntegral(r))
-            MSBDDiagWrite(@"Dock", [NSString stringWithFormat:@"bounds %@\nuserList %@ recents %@ library %@ divider %@ platter %@ spacing %.1f\nshowDownloads %d showTrash %d magnify %d iconSize %.2f\nicons: %@\ndownloads %@ own %d, trash %@, finder %@",
+            gDMDiagDock = [NSString stringWithFormat:@"bounds %@\nuserList %@ recents %@ library %@ divider %@ platter %@ spacing %.1f\nshowDownloads %d showTrash %d magnify %d iconSize %.2f\nicons: %@\ndownloads %@ own %d, trash %@, finder %@",
                 R(bounds), R(m->userList), R(m->recentsList), R(m->libraryIcon), R(m->divider), R(m->platter), m->spacing, gShowDownloads, gShowTrash, gEnabled, gIconSize, [k componentsJoinedByString:@", "],
-                R(gDownloadsSlot), gDownloadsOwnSlot, R(gTrashSlot), R(gFinderSlot)]);   // (our slots from the last layout)
+                R(gDownloadsSlot), gDownloadsOwnSlot, R(gTrashSlot), R(gFinderSlot)];   // (our slots from the last layout)
+            DMDiagDockWrite();
             #undef R
         }
     }
@@ -4227,6 +4383,109 @@ static NSString *DMK2Verdict(void) {
 //  only; any other icon as SpringBoard decides.)
 @interface SBFluidSwitcherViewController : UIViewController
 @end
+// A full-screen app goes Home into a side Dock that is away (GitHub #32, found by HYWmdev in a fork of 1.9.2: the window flew off the screen). The switcher works
+// out the icon's place as it is now and takes the way the Dock still has to come off its height (read in 15.6.1's own code; measured on 17.1.1 by HYWmdev): right
+// for a Dock that went down. A side Dock went away sideways, so its answer stayed beyond the screen's edge and stood too high by the same way. Here: the same
+// icon, the Dock at rest, as iPadOS has it at the bottom, however far the Dock still is (a slow swipe Home brings it in under the finger: the question comes with
+// it half way). How far the Dock is away is read in one place only, the Dock's own view, where its icons hang (its bottom is the host's at rest:
+// DMDockSideRestingRoom): so the icon's place at rest comes out right whatever way iPadOS took off. The two can differ: iPadOS changes its figure
+// (dockOffscreenProgress) first and moves the view at the next layout (15.6.1; seen on the iPad: 61.5 and 65). With the Dock at rest an answer that is there
+// already stays iPadOS's own, bit for bit, and so does one that is off in any other way than by a way taken off its height.
+// Which method is hooked matters: the switcher's modifiers ask for -homeScreenIconFrameForAppLayout: and keep the function they found for it (15.6.1,
+// SBChainableModifierMethodCache: the view controller and its IMP, dropped only when a modifier with an answer of its own comes or goes). Our hooks go in when Left
+// or Right is chosen, long after the first question, so a hook there was passed by until the next start of SpringBoard. The place itself is worked out further in,
+// by -_iconImageFrameForIconView:, which that method asks by name every time and which already has the icon: hooked there (15.6.1, 16.6; 17.0.3's public header).
+#if defined(__x86_64__)
+#define DM_MSG_RECT objc_msgSend_stret   // (the Mac tests on an Intel Mac: a CGRect comes back another way there)
+#else
+#define DM_MSG_RECT objc_msgSend
+#endif
+static UIView *DMDockSideHomeIcon(UIViewController *switcher, id layout, UIView *dock, CGPoint seen, CGFloat tall, CGFloat away) {
+    SEL q = NSSelectorFromString(@"iconViewForAppLayout:");
+    Class ic = objc_getClass("SBIconView");
+    Method m = class_getInstanceMethod(object_getClass(switcher), q);
+    if (m && !strcmp(method_getTypeEncoding(m) ?: "", "@24@0:8@16")) {
+        id v = ((id (*)(id, SEL, id))objc_msgSend)(switcher, q, layout);
+        return ic && [v isKindOfClass:ic] ? v : nil;
+    }
+    // (no such question here: the one icon of the Dock whose place is the one the switcher gave. The way iPadOS took off can differ from the view's by some points;
+    //  a neighbour is more than an icon's height away. With the view at rest a way of its own could be a neighbour's place: not looked for)
+    if (!(away > 0.5)) return nil;
+    CGFloat near = fmax(1.5, tall / 4.0);
+    UIView *found = nil;
+    NSMutableArray<UIView *> *look = [NSMutableArray arrayWithObject:dock];
+    while (look.count) {
+        UIView *v = look.lastObject; [look removeLastObject];
+        if (!ic || ![v isKindOfClass:ic]) { [look addObjectsFromArray:v.subviews]; continue; }
+        CGPoint p = [switcher.view convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) fromView:v];
+        if (fabs(p.x - seen.x) > 1.5 || fabs(p.y - away - seen.y) > near) continue;
+        if (found) return nil;
+        found = v;
+    }
+    return found;
+}
+#if DEBUG
+static CGRect DMDockSideHomeStays(NSString *why, UIViewController *switcher, UIView *icon, UIView *dock, CGFloat away, CGRect f) {   // (debug: why iPadOS's answer stays, with the numbers)
+    UIView *host = gDockSideHost, *view = [switcher isKindOfClass:[UIViewController class]] && switcher.isViewLoaded ? switcher.view : nil;
+    CALayer *seen = dock.layer.presentationLayer;
+    DMLog([NSString stringWithFormat:@"[sidehome] %.3f iPadOS's answer stays: %@. Answer %@, side %d, switcher's view %@ in %@; icon %@ %p in %@, a Dock icon %d, in the side Dock %d; the Dock's view %@ (on the glass %@) in %@, away by %.1f",
+        CACurrentMediaTime(), why, NSStringFromCGRect(f), gDockSideApplied, NSStringFromCGSize(view.bounds.size), NSStringFromClass([view.window class]), NSStringFromClass([icon class]), icon, NSStringFromClass([icon.window class]),
+        icon ? DMIsDockIcon(icon) : 0, icon ? DMDockSideInHost(icon) : 0, NSStringFromCGRect(dock.frame), NSStringFromCGRect(seen ? seen.frame : CGRectNull), NSStringFromCGSize(host.bounds.size), away]);
+    return f;
+}
+#else
+#define DMDockSideHomeStays(why, switcher, icon, dock, away, f) (f)
+#endif
+// icon: the one asked for; nil where the hooked method only has the app's layout: looked for then.
+static CGRect DMDockSideHomePlace(UIViewController *switcher, UIView *icon, id layout, CGRect f) {
+    if (icon && ![icon isKindOfClass:[UIView class]]) return DMDockSideHomeStays(@"what is asked for is no view", switcher, nil, nil, 0.0, f);   // (18 speaks of "icon zooming views")
+    UIView *host = gDockSideHost, *view = gDockSideApplied && host.window && [switcher isKindOfClass:[UIViewController class]] && switcher.isViewLoaded ? switcher.view : nil;
+    if (!view) return DMDockSideHomeStays(@"no side Dock, or no switcher's view", switcher, icon, nil, 0.0, f);
+    if (view.window && view.window.screen != host.window.screen) return DMDockSideHomeStays(@"another display's switcher", switcher, icon, nil, 0.0, f);
+    DMDockSideHomeNote(NO);
+    UIView *dock = DMDockSideDockViewIn(host);
+    CGFloat away = dock ? CGRectGetMaxY([dock convertRect:dock.bounds toView:host]) - CGRectGetMaxY(host.bounds) : 0.0;
+    if (!MSBDDockSideAnswerIs(f)) return DMDockSideHomeStays(@"there is none", switcher, icon, dock, away, f);
+#if DEBUG
+    if (access("/tmp/msb-nosidehome", F_OK) == 0) return DMDockSideHomeStays(@"switched off by its file", switcher, icon, dock, away, f);   // (as in 1.9.5.3.2, for the before/after test)
+#endif
+    if (!dock || !isfinite(away)) return DMDockSideHomeStays(@"no Dock's view to read", switcher, icon, dock, away, f);
+    if (!icon) icon = DMDockSideHomeIcon(switcher, layout, dock, CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)), f.size.height, away);
+    if (!icon || !DMIsDockIcon(icon) || !DMDockSideInHost(icon)) return DMDockSideHomeStays(@"no icon of the side Dock", switcher, icon, dock, away, f);   // (a Home Screen icon, or a TV's Dock: iPadOS's own)
+    SEL pic = NSSelectorFromString(@"iconImageFrame");
+    CGRect in = DMDockAsks(icon, pic, "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8") ? ((CGRect (*)(id, SEL))DM_MSG_RECT)(icon, pic) : icon.bounds;
+    CGPoint p = [icon convertPoint:CGPointMake(CGRectGetMidX(in), CGRectGetMidY(in)) toView:host];
+    p.y -= away;
+    p = [view convertPoint:p fromView:host];
+    BOOL rests = !(away > 0.5), taken = p.y - CGRectGetMidY(f) > 1.5 && fabs(p.x - CGRectGetMidX(f)) < 1.5;   // (taken: iPadOS still, or already, takes a way off)
+    if (rests && !taken) return DMDockSideHomeStays(@"the Dock's view stands at rest, and the answer with it", switcher, icon, dock, away, f);
+    CGRect r = CGRectMake(p.x - f.size.width / 2.0, p.y - f.size.height / 2.0, f.size.width, f.size.height);
+    if (!CGRectContainsPoint(view.bounds, p)) return DMDockSideHomeStays(([NSString stringWithFormat:@"the place at rest %@ is not on the screen", NSStringFromCGRect(r)]), switcher, icon, dock, away, f);
+    DM_FEATURE_MARK("dock-side-home-place");
+    DMDockSideHomeNote(YES);
+    DMLog([NSString stringWithFormat:@"[sidehome] %.3f an app goes Home into a side Dock that is away by %.1f: %@ instead of %@", CACurrentMediaTime(), away, NSStringFromCGRect(r), NSStringFromCGRect(f)]);
+    return r;
+}
+static CGRect (*o_DMIconPlace)(id, SEL, id), (*o_DMLayoutPlace)(id, SEL, id);
+static CGRect DMIconPlace(id self, SEL _cmd, id icon) { return DMDockSideHomePlace(self, icon, nil, o_DMIconPlace(self, _cmd, icon)); }
+static CGRect DMLayoutPlace(id self, SEL _cmd, id layout) { return DMDockSideHomePlace(self, nil, layout, o_DMLayoutPlace(self, _cmd, layout)); }
+static BOOL DMDockSideHookPlace(NSString *name, IMP with, IMP *was) {
+    Class c = MSBD_DOCK_SIDE_HOME_PLACE_SHIPPED ? objc_getClass("SBFluidSwitcherViewController") : Nil;
+    Method m = c ? class_getInstanceMethod(c, NSSelectorFromString(name)) : NULL;
+    if (!m || strcmp(method_getTypeEncoding(m) ?: "", "{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16")) return NO;
+    MSHookMessageEx(c, NSSelectorFromString(name), with, was);
+    gDMSideHomeHook = name;
+    DMLog([NSString stringWithFormat:@"[sidehome] hooked: %@", name]);
+    DMDiagDockWrite();
+    return YES;
+}
+static void DMDockSideHookHomePlace(void) {   // (with Left or Right chosen only; one of the three, the innermost there is)
+    if (DMDockSideHookPlace(@"_iconImageFrameForIconView:", (IMP)DMIconPlace, (IMP *)&o_DMIconPlace)) return;
+    if (DMDockSideHookPlace(@"iconImageFrameForAppLayout:", (IMP)DMLayoutPlace, (IMP *)&o_DMLayoutPlace)) return;
+    if (DMDockSideHookPlace(@"homeScreenIconFrameForAppLayout:", (IMP)DMLayoutPlace, (IMP *)&o_DMLayoutPlace)) return;   // (the one the modifiers remember: right from the next start on)
+    gDMSideHomeHook = @"none"; DMDiagDockWrite();
+    DMLog(@"[dockside] the switcher's icon place is not as read here: an app going Home into a side Dock that is away goes where iPadOS says");
+}
 %group DockSideZoom
 %hook SBFluidSwitcherViewController
 - (BOOL)shouldMatchMoveIconZoomingView:(UIView *)iconView {
@@ -4483,6 +4742,10 @@ static void DMDockSideChoose(void) {
             installed = YES;
             DM_FEATURE_MARK("dock-side-hooks");
             DMDockSideHookFadeIn();
+            DMDockSideHookPreview();
+            DMDockSideHookHomePlace();
+            DMDockSideHookFolderZoom();
+            DMDockSideHookLibrary();
             if (objc_getClass("SBFloatingDockRootViewController")) %init(DockSideRoot);
             if ([objc_getClass("SBFloatingDockController") instancesRespondToSelector:@selector(gestureRecognizerShouldBegin:)]) %init(DockSidePointer);
             %init(DockSideTouches);
