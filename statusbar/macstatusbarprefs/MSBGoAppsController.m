@@ -109,11 +109,11 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 	_installed = [NSSet setWithArray:visible.allKeys];
 	_names = [visible mutableCopy];
 	if (!_names[kGAReynard]) _names[kGAReynard] = @"Reynard";
-	_names[kGATerminal] = @"Terminal";
+	_names[kGATerminal] = TX(@"Terminal");
 	_terminal = nil;
 	for (NSString *t in kGATerminalApps) if ([_installed containsObject:t]) { _terminal = t; break; }
 	// (a built-in choice, when not installed, by its name instead of its bundle ID)
-	NSDictionary *known = @{ @"com.apple.mobilecal": @"Calendar" };
+	NSDictionary *known = @{ @"com.apple.mobilecal": TX(@"Calendar") };
 	for (NSString *b in known) if (!_names[b]) _names[b] = known[b];
 	_chosen = [GAStoredOrder(visible) mutableCopy];
 	NSMutableDictionary *kept = [NSMutableDictionary dictionary];
@@ -137,7 +137,7 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 }
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = @"Apps";
+	self.title = TX(@"Apps");
 	_icons = [NSMutableDictionary dictionary];
 	_visibleApps = nil;
 	[self reloadLists];
@@ -163,8 +163,8 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return section == 0 ? _chosen.count : _others.count; }
-- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section { return section == 0 ? @"Include" : @"More Apps"; }
-- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)section { return section == 0 ? @"Drag to change the order of the apps in the Go menu." : nil; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section { return section == 0 ? TX(@"Include") : TX(@"More Apps"); }
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)section { return section == 0 ? TX(@"Drag to change the order of the apps in the Go menu.") : nil; }
 - (NSString *)bundleAt:(NSIndexPath *)ip { return ip.section == 0 ? _chosen[ip.row] : _others[ip.row]; }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -177,7 +177,7 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 		if (_terminal && ![_names[_terminal] isEqual:_names[kGATerminal]]) detail = _names[_terminal];
 	}
 	BOOL missing = ![_installed containsObject:b];
-	cell.detailTextLabel.text = missing ? @"Not Installed" : detail;
+	cell.detailTextLabel.text = missing ? TX(@"Not Installed") : detail;
 	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 	UIImage *icon = _icons[b];
 	if (!icon && !missing && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
@@ -204,7 +204,7 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tv editingStyleForRowAtIndexPath:(NSIndexPath *)ip {
 	return ip.section == 0 ? UITableViewCellEditingStyleDelete : UITableViewCellEditingStyleInsert;
 }
-- (NSString *)tableView:(UITableView *)tv titleForDeleteConfirmationButtonForRowAtIndexPath:(NSIndexPath *)ip { return @"Remove"; }
+- (NSString *)tableView:(UITableView *)tv titleForDeleteConfirmationButtonForRowAtIndexPath:(NSIndexPath *)ip { return TX(@"Remove"); }
 - (BOOL)tableView:(UITableView *)tv canMoveRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 0; }
 - (NSIndexPath *)tableView:(UITableView *)tv targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)from toProposedIndexPath:(NSIndexPath *)to {
 	if (to.section == 0) return to;

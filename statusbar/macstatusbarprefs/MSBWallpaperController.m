@@ -159,14 +159,14 @@ static NSArray<NSDictionary *> *WPMac(void) {
 	return out;
 }
 - (void)msb_reload {
-	NSMutableArray *first = [NSMutableArray arrayWithObject:@{@"id": @"none", @"name": @"None", @"kind": @"none"}];
+	NSMutableArray *first = [NSMutableArray arrayWithObject:@{@"id": @"none", @"name": TX(@"None"), @"kind": @"none"}];
 	NSString *photo = WPPhotoNow();
-	if (photo) [first addObject:@{@"id": @"photo", @"name": @"Your Photo", @"path": photo}];
-	[first addObject:@{@"id": @"pick", @"name": @"Choose from Photos", @"kind": @"pick"}];
+	if (photo) [first addObject:@{@"id": @"photo", @"name": TX(@"Your Photo"), @"path": photo}];
+	[first addObject:@{@"id": @"pick", @"name": TX(@"Choose from Photos"), @"kind": @"pick"}];
 	NSMutableArray *sections = [NSMutableArray arrayWithObject:first], *titles = [NSMutableArray arrayWithObject:@""];
 	NSMutableArray *mac = [WPMac() mutableCopy];
-	[mac addObject:@{@"id": @"add", @"name": @"Add from Files", @"kind": @"add"}];
-	[sections addObject:mac]; [titles addObject:@"Mac Wallpapers"];
+	[mac addObject:@{@"id": @"add", @"name": TX(@"Add from Files"), @"kind": @"add"}];
+	[sections addObject:mac]; [titles addObject:TX(@"Mac Wallpapers")];
 	NSArray *ios = _stills;   // (nil until the scan is in: msb_reload runs again then)
 	if (ios.count) { [sections addObject:ios]; [titles addObject:@"iPadOS"]; }
 	_sections = sections; _titles = titles;
@@ -237,7 +237,7 @@ static UIImage *WPThumb(NSString *src) {
 }
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = @"Desktop Picture";
+	self.title = TX(@"Desktop Picture");
 	_thumbs = [NSCache new];
 	_thumbsInFlight = [NSMutableSet set];
 	__weak MSBWallpaperController *ws = self;   // (iPadOS's folders walked once, off the main thread; the page shows the rest at once -- L6)
@@ -272,8 +272,8 @@ static UIImage *WPThumb(NSString *src) {
 		t.frame = CGRectMake(22, 10, v.bounds.size.width - 44, 20);
 	} else {
 		t.font = [UIFont systemFontOfSize:13]; t.textColor = [UIColor secondaryLabelColor];
-		t.text = ip.section == 0 ? @"The picture shows behind the first page of the Home Screen, where the desktop is. The other pages keep your iPadOS wallpaper."
-		                         : @"Pictures in On My iPad > MacStatusBar&Dock > Wallpapers. Add your Mac's wallpapers there with the Files app, AirDrop or Add from Files.";
+		t.text = ip.section == 0 ? TX(@"The picture shows behind the first page of the Home Screen, where the desktop is. The other pages keep your iPadOS wallpaper.")
+		                         : TX(@"Pictures in On My iPad > MacStatusBar&Dock > Wallpapers. Add your Mac's wallpapers there with the Files app, AirDrop or Add from Files.");
 		t.frame = CGRectMake(22, 0, v.bounds.size.width - 44, 48);
 	}
 	return v;
@@ -285,7 +285,7 @@ static UIImage *WPThumb(NSString *src) {
 	c.name.text = it[@"name"];
 	c.accessibilityLabel = it[@"name"];
 	[c msb_setChosen:[it[@"id"] isEqualToString:_chosenID]];
-	if ([it[@"kind"] isEqualToString:@"none"]) { c.glyph.text = @"None"; c.name.text = @""; }
+	if ([it[@"kind"] isEqualToString:@"none"]) { c.glyph.text = TX(@"None"); c.name.text = @""; }
 	else if ([it[@"kind"] isEqualToString:@"pick"] || [it[@"kind"] isEqualToString:@"add"]) {   // (Choose from Photos, Add from Files: buttons, never ticked)
 		c.glyph.text = nil;
 		c.picture.image = [UIImage systemImageNamed:[it[@"kind"] isEqualToString:@"pick"] ? @"photo.on.rectangle.angled" : @"folder.badge.plus" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:30]];
@@ -427,7 +427,7 @@ static NSString *WPCopyPhoto(NSURL *url) {
 		dispatch_async(dispatch_get_main_queue(), ^{
 			if (!path) return;
 			MSBWallpaperController *s = ws;
-			if (s) { [s msb_reload]; [s msb_choose:@{@"id": @"photo", @"name": @"Your Photo", @"path": path}]; }
+			if (s) { [s msb_reload]; [s msb_choose:@{@"id": @"photo", @"name": TX(@"Your Photo"), @"path": path}]; }
 			else WPWriteChoice(@"photo", path, nil);   // (the page went meanwhile: the pick still counts -- L4)
 			WPRemoveOldPhotos(path);
 		});

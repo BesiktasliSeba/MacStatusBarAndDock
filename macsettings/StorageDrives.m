@@ -114,11 +114,11 @@ static BOOL SDCanEjectNow(void) {
 }
 
 static NSString *SDFormatBytes(uint64_t bytes) {
-    if (bytes == 0) return @"0 KB";
+    if (bytes == 0) return TX(@"0 KB");
     NSString *s = [NSByteCountFormatter stringFromByteCount:(long long)(bytes > (uint64_t)LLONG_MAX ? (uint64_t)LLONG_MAX : bytes)
                                                  countStyle:NSByteCountFormatterCountStyleFile];
-    if ([s isEqualToString:@"Zero KB"]) return @"0 KB";
-    return s ?: @"0 KB";
+    if ([s isEqualToString:@"Zero KB"]) return TX(@"0 KB");
+    return s ?: TX(@"0 KB");
 }
 
 static UIColor *SDColorForKind(int kind) {
@@ -313,7 +313,7 @@ static NSArray<NSDictionary *> *SDCurrentDrives(BOOL *needsScanOut) {
         }
         NSString *volLbl = cachedLbl.length ? cachedLbl : nil;
         NSString *name = MSBDDriveName(mount, source, volLbl);
-        if (!name.length) name = mount.lastPathComponent ?: @"Drive";
+        if (!name.length) name = mount.lastPathComponent ?: TX(@"Drive");
 
         if (!matched) anyUnscanned = YES;
         [models addObject:@{
@@ -536,7 +536,7 @@ static void SDRequestScanNow(void) {
 
     BOOL ready = [info[@"ready"] boolValue];
     if (!ready) {
-        return [[NSAttributedString alloc] initWithString:@"Calculating…" attributes:attrs];
+        return [[NSAttributedString alloc] initWithString:TX(@"Calculating…") attributes:attrs];
     }
 
     NSArray<NSNumber *> *kinds = [info[@"kinds"] isKindOfClass:NSArray.class] ? info[@"kinds"] : @[];
@@ -553,14 +553,14 @@ static void SDRequestScanNow(void) {
             att.image = SDDotImage(SDColorForKind(i), self.traitCollection);
             att.bounds = CGRectMake(0, -0.5, 8.0, 8.0);
             [out appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
-            NSString *label = [NSString stringWithFormat:@"\u00A0%s", MSBDDSKindName(i)];
+            NSString *label = [NSString stringWithFormat:@"\u00A0%@", TX(@(MSBDDSKindName(i)))];
             [out appendAttributedString:[[NSAttributedString alloc] initWithString:label attributes:attrs]];
             shown++;
         }
     }
     if (shown == 0) {
         uint64_t total = [info[@"total"] unsignedLongLongValue];
-        NSString *emptyStr = total > 0 ? [NSString stringWithFormat:@"Empty · %@ Capacity", SDFormatBytes(total)] : @"Empty";
+        NSString *emptyStr = total > 0 ? [NSString stringWithFormat:TX(@"Empty · %@ Capacity"), SDFormatBytes(total)] : TXC(@"Empty", @"nothing");
         return [[NSAttributedString alloc] initWithString:emptyStr attributes:attrs];
     }
     return out;
@@ -575,11 +575,11 @@ static void SDRequestScanNow(void) {
     if (![info isKindOfClass:NSDictionary.class]) return;
     _lastModel = info;
     _chevronView.hidden = !showChevron;
-    _nameLabel.text = [info[@"name"] isKindOfClass:NSString.class] ? info[@"name"] : @"Drive";
+    _nameLabel.text = [info[@"name"] isKindOfClass:NSString.class] ? info[@"name"] : TX(@"Drive");
 
     uint64_t used = [info[@"used"] unsignedLongLongValue];
     uint64_t freeB = [info[@"free"] unsignedLongLongValue];
-    _sizeLabel.text = [NSString stringWithFormat:@"%@ Used · %@ Free", SDFormatBytes(used), SDFormatBytes(freeB)];
+    _sizeLabel.text = [NSString stringWithFormat:TX(@"%@ Used · %@ Free"), SDFormatBytes(used), SDFormatBytes(freeB)];
 
     BOOL ready = [info[@"ready"] boolValue];
     NSArray<NSNumber *> *kinds = [info[@"kinds"] isKindOfClass:NSArray.class] ? info[@"kinds"] : @[];
@@ -768,7 +768,7 @@ static dispatch_queue_t gSDEjectQueue;
     if (_ejecting || !SDCanEjectNow()) return;
     NSDictionary *m = [self sdCurrentModel];
     NSString *mount = m[@"mount"] ?: _mountPath;
-    NSString *driveName = m[@"name"] ?: self.title ?: @"Drive";
+    NSString *driveName = m[@"name"] ?: self.title ?: TX(@"Drive");
     if (!mount.length) return;
 
     _ejecting = YES;
@@ -792,11 +792,13 @@ static dispatch_queue_t gSDEjectQueue;
             }
             [strongSelf reloadSpecifiers];
             NSString *alertTitle = nil, *alertMsg = nil;
-            if (MSBDEjectMessage(line, driveName, &alertTitle, &alertMsg) && strongSelf.view.window) {
+            // (DriveEject.h is Finder's and the helper's too, so its sentences come in English and are looked up here, with the drive's name in them)
+            if (MSBDEjectMessage(line, driveName.length ? driveName : TX(@"Untitled"), &alertTitle, &alertMsg) && strongSelf.view.window) {
+                alertTitle = TXFILLED(alertTitle); if (alertMsg) alertMsg = TXFILLED(alertMsg);
                 UIAlertController *ac = [UIAlertController alertControllerWithTitle:alertTitle
                                                                             message:alertMsg
                                                                      preferredStyle:UIAlertControllerStyleAlert];
-                [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [ac addAction:[UIAlertAction actionWithTitle:TX(@"OK") style:UIAlertActionStyleDefault handler:nil]];
                 [strongSelf presentViewController:ac animated:YES completion:nil];
             }
         });
@@ -812,7 +814,7 @@ static dispatch_queue_t gSDEjectQueue;
         return _specifiers;
     }
     _lastShownModel = m;
-    NSString *driveName = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"Drive";
+    NSString *driveName = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : TX(@"Drive");
     self.title = driveName;
 
     NSMutableArray *s = [NSMutableArray array];
@@ -823,10 +825,10 @@ static dispatch_queue_t gSDEjectQueue;
     uint64_t usedB = [m[@"used"] unsignedLongLongValue];
     uint64_t freeB = [m[@"free"] unsignedLongLongValue];
     uint64_t unread = [m[@"unreadable"] unsignedLongLongValue];
-    NSMutableString *topFooter = [NSMutableString stringWithFormat:@"%@ Capacity · %@ Used · %@ Available",
+    NSMutableString *topFooter = [NSMutableString stringWithFormat:TX(@"%@ Capacity · %@ Used · %@ Available"),
                                   SDFormatBytes(totalB), SDFormatBytes(usedB), SDFormatBytes(freeB)];
     if ([m[@"ready"] boolValue] && unread > 0) {
-        [topFooter appendFormat:@" (%llu unreadable %@ skipped)", (unsigned long long)unread, unread == 1 ? @"item" : @"items"];
+        [topFooter appendFormat:TX(@" (%llu unreadable %@ skipped)"), (unsigned long long)unread, unread == 1 ? TX(@"item") : TX(@"items")];
     }
     [topGroup setProperty:topFooter forKey:@"footerText"];
     [s addObject:topGroup];
@@ -842,7 +844,7 @@ static dispatch_queue_t gSDEjectQueue;
         PSSpecifier *ejectGroup = [PSSpecifier groupSpecifierWithName:nil];
         [s addObject:ejectGroup];
 
-        NSString *btnTitle = _ejecting ? @"Ejecting…" : [NSString stringWithFormat:@"Eject “%@”", driveName];
+        NSString *btnTitle = _ejecting ? TX(@"Ejecting…") : [NSString stringWithFormat:TX(@"Eject “%@”"), driveName];
         PSSpecifier *ejectBtn = [PSSpecifier preferenceSpecifierNamed:btnTitle target:self set:NULL get:NULL detail:Nil cell:kSDCellButton edit:Nil];
         [ejectBtn setButtonAction:@selector(sdEjectTapped:)];
         [ejectBtn setProperty:@(!_ejecting) forKey:@"enabled"];
@@ -853,18 +855,19 @@ static dispatch_queue_t gSDEjectQueue;
     BOOL ready = [m[@"ready"] boolValue];
 
     // 3. By Kind breakdown (6 kinds matching the segmented bar)
-    PSSpecifier *kindGroup = [PSSpecifier groupSpecifierWithName:@"By Kind"];
+    PSSpecifier *kindGroup = [PSSpecifier groupSpecifierWithName:TX(@"By Kind")]; TXKEEPID(kindGroup, @"By Kind");
     [s addObject:kindGroup];
     if (!ready) {
-        PSSpecifier *calc = [PSSpecifier preferenceSpecifierNamed:@"Calculating…" target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil];
+        PSSpecifier *calc = [PSSpecifier preferenceSpecifierNamed:TX(@"Calculating…") target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil]; TXKEEPID(calc, @"Calculating…");
         [calc setProperty:@"" forKey:kSDDetailRowValKey];
         [s addObject:calc];
     } else {
         NSArray<NSNumber *> *kinds = [m[@"kinds"] isKindOfClass:NSArray.class] ? m[@"kinds"] : @[];
         for (int i = 0; i < kMSBDDSKindCount; i++) {
             uint64_t kb = i < (int)kinds.count ? [kinds[(NSUInteger)i] unsignedLongLongValue] : 0;
-            NSString *kName = [NSString stringWithUTF8String:MSBDDSKindName(i)] ?: @"Other";
+            NSString *kName = TX(@(MSBDDSKindName(i)));
             PSSpecifier *kr = [PSSpecifier preferenceSpecifierNamed:kName target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil];
+            TXKEEPID(kr, @(MSBDDSKindName(i)));
             [kr setProperty:SDFormatBytes(kb) forKey:kSDDetailRowValKey];
             UIImage *tile = SDTileIcon(SDSymbolForKind(i), SDColorForKind(i));
             if (tile) [kr setProperty:tile forKey:@"iconImage"];
@@ -873,22 +876,22 @@ static dispatch_queue_t gSDEjectQueue;
     }
 
     // 4. By Top Folder (largest first, names and byte totals only, never drillable, zero contents)
-    PSSpecifier *topFolderGroup = [PSSpecifier groupSpecifierWithName:@"By Top Folder"];
+    PSSpecifier *topFolderGroup = [PSSpecifier groupSpecifierWithName:TX(@"By Top Folder")]; TXKEEPID(topFolderGroup, @"By Top Folder");
     if (ready) {
         NSArray<NSDictionary *> *tops = [m[@"top"] isKindOfClass:NSArray.class] ? m[@"top"] : @[];
         uint64_t topSum = 0;
         for (NSDictionary *t in tops) topSum += [t[@"bytes"] unsignedLongLongValue];
         uint64_t scanned = [m[@"bytes"] unsignedLongLongValue];
-        NSString *folderFoot = @"Top-level folders on this drive, sorted largest first.";
+        NSString *folderFoot = TX(@"Top-level folders on this drive, sorted largest first.");
         if (scanned > topSum) {
-            folderFoot = [NSString stringWithFormat:@"Top-level folders on this drive, sorted largest first. Files at the drive's top level: %@.",
+            folderFoot = [NSString stringWithFormat:TX(@"Top-level folders on this drive, sorted largest first. Files at the drive's top level: %@."),
                           SDFormatBytes(scanned - topSum)];
         }
         [topFolderGroup setProperty:folderFoot forKey:@"footerText"];
         [s addObject:topFolderGroup];
 
         if (tops.count == 0) {
-            PSSpecifier *none = [PSSpecifier preferenceSpecifierNamed:@"No Folders" target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil];
+            PSSpecifier *none = [PSSpecifier preferenceSpecifierNamed:TX(@"No Folders") target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil]; TXKEEPID(none, @"No Folders");
             [none setProperty:@"" forKey:kSDDetailRowValKey];
             [s addObject:none];
         } else {
@@ -904,7 +907,7 @@ static dispatch_queue_t gSDEjectQueue;
         }
     } else {
         [s addObject:topFolderGroup];
-        PSSpecifier *calc2 = [PSSpecifier preferenceSpecifierNamed:@"Calculating…" target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil];
+        PSSpecifier *calc2 = [PSSpecifier preferenceSpecifierNamed:TX(@"Calculating…") target:self set:NULL get:@selector(sdRowValue:) detail:Nil cell:kSDCellTitleValue edit:Nil]; TXKEEPID(calc2, @"Calculating…");
         [calc2 setProperty:@"" forKey:kSDDetailRowValKey];
         [s addObject:calc2];
     }
@@ -1038,7 +1041,7 @@ static NSArray *SDInjectClassicDriveRows(PSListController *vc, NSArray *stock) {
 
         for (NSUInteger i = 0; i < drives.count; i++) {
             NSDictionary *d = drives[i];
-            NSString *dName = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : @"Drive";
+            NSString *dName = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : TX(@"Drive");
             PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:dName
                                                              target:vc
                                                                 set:NULL
@@ -1142,7 +1145,7 @@ static void h_SDClassicDidDisappear(id self, SEL _cmd, BOOL animated) {
     UIViewController *owner = self.ownerController;
     if (!owner) return;
     NSDictionary *d = _drives[idx];
-    NSString *dName = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : @"Drive";
+    NSString *dName = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : TX(@"Drive");
     PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:dName
                                                      target:owner
                                                         set:NULL

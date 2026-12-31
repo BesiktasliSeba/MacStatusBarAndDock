@@ -27,6 +27,10 @@
 //  - Nothing at rest: SpringBoard starts listening only once a web app has been in front; no repeating timer (one dispatch_after to the next
 //    app due); the memory warning comes through MemoryPressure.h's one lazy source.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #include <stdint.h>
 #include <math.h>
@@ -179,7 +183,7 @@ static inline NSArray<NSString *> *MSBDWebAppPressureOrder(NSArray<NSDictionary 
 
 // Settings' text: "10 minutes" / "20 minutes" / "30 minutes".
 static inline NSString *MSBDWebAppUnloadAfterText(unsigned long long physicalBytes) {
-    return [NSString stringWithFormat:@"%d minutes", (int)(MSBDWebAppUnloadAfter(physicalBytes) / 60.0)];
+    return [NSString stringWithFormat:TX(@"%d minutes"), (int)(MSBDWebAppUnloadAfter(physicalBytes) / 60.0)];
 }
 
 // SpringBoard's side (statusbar/MSBDWebAppUnload.m): the front app changed to `bundleID` (MSBDCoreInit.x's tick). A web app in front starts the

@@ -6,6 +6,10 @@
 #ifndef MSBD_STRIP_PAUSE_H
 #define MSBD_STRIP_PAUSE_H
 #import <Foundation/Foundation.h>
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 
 #define MSBD_STRIP_SLOW_KEY   CFSTR("smStripEndSlowBuild")   // (the iPadOS build it was seen on; cleared by the switch turned on again)
 #define MSBD_STRIP_SWITCH_KEY CFSTR("smStripSwipe")          // (a boolean only, as MSBDCoreInit.x reads it)
@@ -23,7 +27,7 @@ static inline BOOL MSBDStripPaused(CFStringRef domain, NSString *build) {
 }
 // The group's footer with that line first.
 static inline NSString *MSBDStripPauseFooter(NSString *footer) {
-    return [footer isKindOfClass:[NSString class]] && footer.length ? [@MSBD_STRIP_PAUSE_TEXT "\n\n" stringByAppendingString:footer] : @MSBD_STRIP_PAUSE_TEXT;
+    return [footer isKindOfClass:[NSString class]] && footer.length ? [TX(@MSBD_STRIP_PAUSE_TEXT) stringByAppendingFormat:@"\n\n%@", footer] : TX(@MSBD_STRIP_PAUSE_TEXT);
 }
 
 #endif

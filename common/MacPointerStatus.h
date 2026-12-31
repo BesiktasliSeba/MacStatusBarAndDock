@@ -16,6 +16,10 @@
 // Plain C for the words and the reader (our loader in pointeruid is C); the texts in Objective-C (Foundation only). Included by MacPointer.x,
 // StatusBar.x, PointerSettings.x, CrashExplain.h and loader/Loader.c; the Mac test: tools/test-pointeraside.sh.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -165,12 +169,12 @@ static inline uint64_t MSBDMPReadState(const char *name) {
 // Performance page (305, 1.9.0.1; until then on the Status Bar page): inGeneral says whether our rows are in General (iPadOS 18, while they are not in
 // Settings' sidebar: common/SidebarRows18.h).
 static inline NSString *MSBDMPNoteText(int note, NSString *osVersion, BOOL inGeneral) {
-    NSString *report = inGeneral ? @"Settings > General > Optimize Performance" : @"Settings > Optimize Performance";
+    NSString *report = inGeneral ? TX(@"Settings > General > Optimize Performance") : TX(@"Settings > Optimize Performance");
     switch (note) {
-        case MSBD_MP_NOTE_ASIDE: return @"The Mac pointer is standing aside: another tweak draws its own pointer, and two pointers would show at once. To use the Mac pointer, turn the other pointer off in its settings, and the Mac pointer comes back by itself. To keep the other pointer, set Pointer Style to iPadOS.";
-        case MSBD_MP_NOTE_NOT_RUNNING: return [NSString stringWithFormat:@"The Mac pointer is not running in iPadOS's pointer process (pointeruid), so the round pointer shows. If tweaks are turned off for pointeruid, turn them back on, then tap Restart Pointer. If it still shows round, tap Report a Problem in %@.", report];
-        case MSBD_MP_NOTE_LOAD_FAILED: return [NSString stringWithFormat:@"The Mac pointer could not start in iPadOS's pointer process, so the round pointer shows. Please tap Report a Problem in %@.", report];
-        case MSBD_MP_NOTE_CANNOT_DRAW: return [NSString stringWithFormat:@"The Mac pointer does not fit the pointer of iPadOS %@ yet, so the round pointer shows. Please tap Report a Problem in %@.", osVersion.length ? osVersion : @"on this iPad", report];
+        case MSBD_MP_NOTE_ASIDE: return TX(@"The Mac pointer is standing aside: another tweak draws its own pointer, and two pointers would show at once. To use the Mac pointer, turn the other pointer off in its settings, and the Mac pointer comes back by itself. To keep the other pointer, set Pointer Style to iPadOS.");
+        case MSBD_MP_NOTE_NOT_RUNNING: return [NSString stringWithFormat:TX(@"The Mac pointer is not running in iPadOS's pointer process (pointeruid), so the round pointer shows. If tweaks are turned off for pointeruid, turn them back on, then tap Restart Pointer. If it still shows round, tap Report a Problem in %@."), report];
+        case MSBD_MP_NOTE_LOAD_FAILED: return [NSString stringWithFormat:TX(@"The Mac pointer could not start in iPadOS's pointer process, so the round pointer shows. Please tap Report a Problem in %@."), report];
+        case MSBD_MP_NOTE_CANNOT_DRAW: return [NSString stringWithFormat:TX(@"The Mac pointer does not fit the pointer of iPadOS %@ yet, so the round pointer shows. Please tap Report a Problem in %@."), osVersion.length ? osVersion : TX(@"on this iPad"), report];
         default: return nil;
     }
 }

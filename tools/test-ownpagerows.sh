@@ -64,7 +64,7 @@ check "with no working engine Double-Tap a Title Bar to stays, as Finder's and T
    && grep -q 'BOOL windowsGroup = sp.cellType == PSGroupCell && \\[sp.identifier isEqualToString:kMSBDWindowsGroupID\\];' $P \
    && grep -q 'if (!hiding || windowsGroup || MSBDNoEngineKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier))) \\[kept addObject:sp\\];' $P \
    && [ \$(grep -c 'Finder and TextEdit windows still use this setting.' $P) = 1 ] \
-   && grep -q 'if (windowsGroup) \\[sp setProperty:@\"Finder and TextEdit windows still use this setting.\" forKey:@\"footerText\"\\];' $P \
+   && grep -q 'if (windowsGroup) \\[sp setProperty:TX(@\"Finder and TextEdit windows still use this setting.\") forKey:@\"footerText\"\\];' $P \
    && grep -q 'DMTitleTapAttach(_titleBar, kDMTitleNative);' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'CGRect fill = DMLayoutFrameInArea(@\"fill\", DMNativeDesktop(), \\[UIScreen mainScreen\\].bounds.size);' $W/m07view.x"
 check "with no working engine New Windows Open at Fill and Snap Windows to Edges (1.8.6) go too, on the page (their rows; Window Behavior stays) and in the search: every window they size or snap is an engine's (audit 1.8.3 M4)" \
   "grep -q '#define kMSBDNewWindowsFillRowID @\"NEW_WINDOWS_FILL\"' $R && grep -qF 'if (([ident isEqualToString:kMSBDNewWindowsFillRowID] || [ident isEqualToString:kMSBDSnapRowID]) && !s.engineWorks) return YES;' $R \

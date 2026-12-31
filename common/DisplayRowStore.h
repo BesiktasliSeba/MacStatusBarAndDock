@@ -11,6 +11,10 @@
 //    guard's RecentlyOn list by its flat key (a switch's reset or off takes its line out); the displays domain's prefsChanged posted.
 //  - Use iPad Settings: every override of that display deleted. Forget This Display: every key of it (its info and its overrides).
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #include <notify.h>
 #include <time.h>
@@ -72,7 +76,7 @@ static inline BOOL MSBDDispStoreAirPlay(NSDictionary *info) {
 static inline NSString *MSBDDispStoreOwnName(NSDictionary *info) {
     NSString *n = [info[@"name"] isKindOfClass:[NSString class]] ? info[@"name"] : nil;
     if (n.length && !MSBDDispInnerName(n.UTF8String) && !MSBDDispWirelessName(n.UTF8String)) return n;
-    return MSBDDispStoreAirPlay(info) ? @"AirPlay Display" : @"TV or Monitor";
+    return MSBDDispStoreAirPlay(info) ? TX(@"AirPlay Display") : TX(@"TV or Monitor");
 }
 static inline NSString *MSBDDispStoreMode(NSDictionary *info) {
     NSString *px = [info[@"px"] isKindOfClass:[NSString class]] ? info[@"px"] : nil;
@@ -102,7 +106,7 @@ static inline NSString *MSBDDispStoreGivenName(NSDictionary *all, NSString *disp
 static inline NSString *MSBDDispStoreSize(NSString *display) {   // ("65-inch"; nil: not known)
     MSBDDispEdid e;
     int inches = MSBDDispEdidOf(display.UTF8String, &e) ? MSBDDispInches(e.wcm, e.hcm) : 0;
-    return inches ? [NSString stringWithFormat:@"%d-inch", inches] : nil;
+    return inches ? [NSString stringWithFormat:TX(@"%d-inch"), inches] : nil;
 }
 // What a remembered display is called and the line under it ("65-inch, 3840 x 2160"; nil: nothing is known). Two with the same name and the same line get
 // what differs added to it, the year and then AirPlay or cable; those that still read the same are numbered as macOS does, SAMSUNG (1), SAMSUNG (2),
@@ -119,7 +123,7 @@ static inline NSString *MSBDDispStoreTold(NSDictionary *all, NSString *display, 
             NSDictionary *i = MSBDDispStoreInfo(all, d);
             MSBDDispEdid e;
             if (!by) return MSBDDispEdidOf(d.UTF8String, &e) && e.year ? [NSString stringWithFormat:@"%d", e.year] : @"";
-            return ![i[@"route"] isKindOfClass:[NSString class]] ? @"" : MSBDDispStoreAirPlay(i) ? @"AirPlay" : @"Cable";
+            return ![i[@"route"] isKindOfClass:[NSString class]] ? @"" : MSBDDispStoreAirPlay(i) ? @"AirPlay" : TX(@"Cable");
         };
         NSString *own = says(display);
         NSMutableArray<NSString *> *left = [NSMutableArray array];
@@ -212,11 +216,11 @@ static inline id MSBDDispRowShownValue(NSDictionary *all, NSString *display, con
 static inline NSString *MSBDDispRowValueText(const MSBDDispRow *r, id v) {
     if (!r || !v) return @"";
     switch (r->kind) {
-        case kMSBDRowSwitch: return [v boolValue] ? @"On" : @"Off";
+        case kMSBDRowSwitch: return [v boolValue] ? TX(@"On") : TX(@"Off");
         case kMSBDRowSlider: return [NSString stringWithFormat:@"%.2f", [v doubleValue]];
         case kMSBDRowChoice: {
             int i = r->choiceValues[0] ? MSBDDispChoiceIndexText(r, [v isKindOfClass:[NSString class]] ? [v UTF8String] : "") : MSBDDispChoiceIndexNum(r, [v doubleValue]);
-            return i >= 0 ? @(r->choiceTitles[i]) : @"";
+            return i >= 0 ? TX(@(r->choiceTitles[i])) : @"";
         }
         default: return @"";
     }
@@ -240,7 +244,7 @@ static inline NSArray<NSArray *> *MSBDDispStoreScaleChoices(NSDictionary *all, N
         id a = names[[NSString stringWithFormat:@"%d", listed[k]]];
         NSString *apple = [a isKindOfClass:[NSString class]] ? a : nil;
         const char *t = MSBDDispScaleTitle(apple.UTF8String);
-        [out addObject:@[@(listed[k]), t ? @(t) : (apple ?: [NSString stringWithFormat:@"Scale %d", listed[k]])]];
+        [out addObject:@[@(listed[k]), t ? TX(@(t)) : (apple ?: [NSString stringWithFormat:TX(@"Scale %d"), listed[k]])]];
     }
     return out;
 }

@@ -8,6 +8,10 @@
 //   MSAMEntryOK(i) -- that entry's page is there on this iPadOS build with every row it must have (made once to look, never shown).
 // Includers import common/LineSwitch.h first (MSBDGateWanted, MSBDLineEnabled).
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <dlfcn.h>
 #import "NativeEmbed.h"
 #import "General18Group.h"   // (MSBDG18Types: a method's types as expected)
@@ -35,7 +39,7 @@ static inline NSArray *MSAMEntryRows(int i, UIViewController *host, NSMutableArr
     const MSAMSource *s = &kMSAMSources[i];
     NSMutableArray *k = keep ?: [NSMutableArray array];
     NSUInteger before = k.count;
-    NSArray *specs = MSNESpecifiers(host, @(s->page), s->bundle ? @[@(s->bundle)] : @[], s->title ? @(s->title) : nil, k, s->only ? MSAMList(s->only) : nil);
+    NSArray *specs = MSNESpecifiers(host, @(s->page), s->bundle ? @[@(s->bundle)] : @[], s->title ? TX(@(s->title)) : nil, k, s->only ? MSAMList(s->only) : nil);
     if (k.count > before) objc_setAssociatedObject(k.lastObject, MSAMEmbeddedKey(), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!specs.count) return nil;
     NSMutableSet *ids = [NSMutableSet set];
@@ -45,7 +49,7 @@ static inline NSArray *MSAMEntryRows(int i, UIViewController *host, NSMutableArr
     id first = specs.firstObject;
     if (host && s->title && [first respondsToSelector:cellType] && ((long long (*)(id, SEL))objc_msgSend)(first, cellType) == 0 && [first respondsToSelector:setName]) {
         NSString *name = [first respondsToSelector:@selector(name)] ? [first name] : nil;   // (only where Apple's group has no header of its own)
-        if (!name.length) ((void (*)(id, SEL, id))objc_msgSend)(first, setName, @(s->title));
+        if (!name.length) ((void (*)(id, SEL, id))objc_msgSend)(first, setName, TX(@(s->title)));
     }
     return specs;
 }
@@ -126,7 +130,7 @@ static inline id MSAMLinkRowSpecifier(int i, id target) {
     Class specClass = objc_getClass("PSSpecifier");
     SEL make = NSSelectorFromString(@"preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
     if (!specClass || ![specClass respondsToSelector:make]) return nil;
-    NSString *title = s->title ? @(s->title) : nil;
+    NSString *title = s->title ? TX(@(s->title)) : nil;
     UIImage *icon = nil;
     NSMutableDictionary *lazyIcon = [NSMutableDictionary dictionary];
     NSString *appleRow = s->kind == MSAMPage && s->from && !strcmp(s->from, "PSUIPrefsListController") ? MSAMList(s->fromRows).firstObject : nil;

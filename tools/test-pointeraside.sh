@@ -161,7 +161,7 @@ check('S14 the loader: in pointeruid, MacPointer held back (rows only) or not op
 own2 = own[own.find('if (note) {'):]
 check('S15 Settings > Pointer: Restart Pointer in the note\'s group, only for the notes that offer it (MSBDMPNoteHasRestart), its own target posting the request',
       before(own2, '[s addObject:gn];', 'if (MSBDMPNoteHasRestart(noteKind)) {') and before(own2, 'if (MSBDMPNoteHasRestart(noteKind)) {', '[rb setButtonAction:@selector(msRestartPointer:)];')
-      and 'PSSpecifier *rb = [PSSpecifier preferenceSpecifierNamed:@"Restart Pointer" target:gMSPointerRestart set:NULL get:NULL detail:Nil cell:kCellButton edit:Nil];' in own2
+      and 'PSSpecifier *rb = [PSSpecifier preferenceSpecifierNamed:TX(@"Restart Pointer") target:gMSPointerRestart set:NULL get:NULL detail:Nil cell:kCellButton edit:Nil];' in own2
       and '- (void)msRestartPointer:(id)specifier { notify_post(MSBD_MP_RESTART); }' in P and own.count('Restart Pointer') == 1 and 'kCellButton = 13' in P)
 pr = fn(H, 'static void PointerRestartRequest(void) {')
 check('S16 the root helper: listens for the request and stops only the system pointeruid with SIGKILL, at most once every 5 s, logged',

@@ -60,7 +60,7 @@ int main(void) {
 }
 OBJC
   } > "$d/f.m"
-  clang -fobjc-arc -Wall -Werror -Wno-unused-function -framework Foundation -o "$d/f" "$d/f.m" 2>"$d/cc" || { cat "$d/cc" | head -5; return 1; }
+  clang -fobjc-arc -Wall -Werror -Wno-unused-function -include ../common/Texts.h -framework Foundation -o "$d/f" "$d/f.m" 2>"$d/cc" || { cat "$d/cc" | head -5; return 1; }
   "$d/f"
 }
 footer "$PM" || fails=1
@@ -155,7 +155,7 @@ mutft() {
 }
 mutft "the line always last" 's/\[paras insertObject:kMSBHomeAdaptedLine atIndex:at == NSNotFound \? paras\.count : at \+ 1\];/[paras addObject:kMSBHomeAdaptedLine];/'
 mutft "the line never taken out" 's/\t\[paras removeObject:kMSBHomeAdaptedLine\];\n//'
-mutft "the line with a dash" 's/(#define kMSBHomeAdaptedLine \@"Home Minimizes Windows is off while a trackpad or mouse is connected), because/$1 -- because/'
+mutft "the line with a dash" 's/(#define kMSBHomeAdaptedLine TX\(\@"Home Minimizes Windows is off while a trackpad or mouse is connected), because/$1 -- because/'
 
 mutl() {
   local d="$W/ml$((++mk))"; mkdir -p "$d/common" "$d/statusbar" "$d/tools"; cp ../common/InputDevices.h "$d/common/"; cp "$HA" "$d/statusbar/"; cp test-homeshownlive.m "$d/tools/"

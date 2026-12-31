@@ -68,7 +68,7 @@ check "the Resolution row only with a choice (the window, the page and the menu 
    && grep -q 'c.scales = (int)MSBDDispStoreScaleChoices(all, MSBDDispStoreInfo(all, display), NULL).count;' $D && grep -q 'c.scales = (int)MSBDDispStoreScaleChoices(all, info, NULL).count;' $M \
    && grep -q 'NSArray<NSArray \*> \*scales = extended ? MSBDDispStoreScaleChoices(MSBDDispStoreAll(), info, &scaleNow) : @\[\];' $D"
 check "the overscan tip where iPadOS reads .None, in the window and on the page" \
-  "grep -q 'if (ctx.extended && MSBDDispStoreOverscanTip(info)) {' $D && grep -qF 'ctx.extended ? (MSBDDispStoreOverscanTip(info) ? @MSBD_DISP_TEXT_OVERSCAN : nil)' $M && grep -q 'MSBDDispOverscanTip(\[o UTF8String\])' $ST"
+  "grep -q 'if (ctx.extended && MSBDDispStoreOverscanTip(info)) {' $D && grep -qF 'ctx.extended ? (MSBDDispStoreOverscanTip(info) ? TX(@MSBD_DISP_TEXT_OVERSCAN) : nil)' $M && grep -q 'MSBDDispOverscanTip(\[o UTF8String\])' $ST"
 check "crash map: More Space's file and functions are its own switch's (displayScale)" \
   "grep -q '^sym MacStatusBarCore ^_\*DMMoreSpace\[A-Z\] displayScale' crashmap-rules.txt && grep -q '^file MacStatusBarCore ^(MoreSpace|DisplayScale)\\\\.h\$ displayScale' crashmap-rules.txt \
    && ! grep -E '^(static|__attribute__).*\b(DM[A-Za-z]+)\(' $MS | grep -v 'DMMoreSpace[A-Z]' | grep -q ."

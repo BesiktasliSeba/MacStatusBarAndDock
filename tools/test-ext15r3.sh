@@ -242,7 +242,7 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
   grep -qxF 'target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extended Display|the external display desktop' crashmap-rules.txt \
     && grep -qxF 'file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h|Carry\.h)$ extendDisplay15' crashmap-rules.txt && ok "the crash guard: a crash in the TV desktop turns its own switch off" || no "the crash guard has no rule for Ext15Desktop.m"
   B=$(cat ../statusbar/macstatusbarprefs/MSBDisplaysController.m)
-  has 'needs = MSBDExt15SwitchDisabled(st);' && has 'if (MSBDispNeedsEngine()) [s setProperty:@NO forKey:@"enabled"];' && has 'engine ? @MSBD_PAGE_TEXT_ENGINE' && grep -qF 'Extended Display needs the Aerial or Zetsu window engine.' ../common/DisplaysPage.h \
+  has 'needs = MSBDExt15SwitchDisabled(st);' && has 'if (MSBDispNeedsEngine()) [s setProperty:@NO forKey:@"enabled"];' && has 'engine ? TX(@MSBD_PAGE_TEXT_ENGINE)' && grep -qF 'Extended Display needs the Aerial or Zetsu window engine.' ../common/DisplaysPage.h \
     && ok "Settings: without Aerial or Zetsu the switches are disabled and one footer line says why" || no "Settings does not say which engines the switch needs"
   has 'MSBDispSetValue(@MSBD_TV_SIDE_KEY, @(side));' && has 'BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsEngine();' && has 'BOOL drag = extended15 && connected.count == 1;' \
     && grep -qF 'CFPreferencesCopyValue(CFSTR(MSBD_TV_SIDE_KEY), CFSTR("com.besiktasliseba.macstatusbar")' ../statusbar/Ext15Carry.h && grep -qF 'tv.height / k, gCarrySide, 0.5, corner' ../statusbar/Ext15Carry.h \
@@ -250,7 +250,7 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
   B=$(cat "$DS")
   [ "$(grep -c '    DMDispExt15Offer(items, os);' "$DS")" = 1 ] && has '{ NSMutableArray *more = [items mutableCopy]; DMDispExt15Offer(more, os); items = more; }' && has 'initWithTitle:@"Extend to External Display" enabled:(st == 1)' && has 'if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial or Zetsu Window Engine" enabled:NO handler:nil]];' \
     && ok "the Display menu (the switch off or not counting): Extend to External Display, greyed with its reason without Aerial or Zetsu, in both forms of the menu" || no "the Display menu does not offer the switch or its reason"
-  has 'initWithTitle:@"Full-Screen Apps Fill the Display" enabled:YES' && grep -qF 'title:@"Full-Screen Apps Fill the Display" key:@"extendFullScreen15" on:YES' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
+  has 'initWithTitle:@"Full-Screen Apps Fill the Display" enabled:YES' && grep -qF 'title:TX(@"Full-Screen Apps Fill the Display") key:@"extendFullScreen15" on:YES' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
     && grep -qF 'initWithTitle:@"Move to Display" enabled:activeBundle.length > 0' "$X" && ! grep -qF '"Move to TV"' "$X" && ok "the menus' labels are Settings' words (Fill the Display; Move to Display / Move to iPad)" || no "a menu label differs from Settings' words"
   # -- the build switch: on unless a build turns it off, in every Makefile with code of the desktop
   local T="$W/sw$RANDOM"; mkdir -p "$T/common" "$T/sub"; cp ../common/ext15.mk "$T/common/"

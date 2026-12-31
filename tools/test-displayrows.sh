@@ -49,7 +49,7 @@ check "  ... it follows the displays domain and the iPad's own settings live (Se
    && grep -q '\[weakSelf dm_reload\];' \$W/fn"
 check "  ... the window and Settings' page agree: Use iPad Settings offered by the same test (the rows' changes only), the same words on top (a display gone: not the mirror's), the same \"has our Dock\"" \
   "fn '- (void)dm_reload {' $D && grep -q 'BOOL anyOwn = MSBDDispStoreHasOwn(all, _display);' \$W/fn && grep -q 'NSString \*top = @(MSBDDispTopText(layerOn, connected, ctx.extended));' \$W/fn \
-   && grep -q 'BOOL own = MSBDDispStoreHasOwn(all, display);' ../statusbar/macstatusbarprefs/MSBDisplaysController.m && grep -q 'NSString \*note = ctx.extended ? (MSBDDispStoreOverscanTip(info) ? @MSBD_DISP_TEXT_OVERSCAN : nil) : @MSBD_DISP_TEXT_MIRROR;' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
+   && grep -q 'BOOL own = MSBDDispStoreHasOwn(all, display);' ../statusbar/macstatusbarprefs/MSBDisplaysController.m && grep -q 'NSString \*note = ctx.extended ? (MSBDDispStoreOverscanTip(info) ? TX(@MSBD_DISP_TEXT_OVERSCAN) : nil) : TX(@MSBD_DISP_TEXT_MIRROR);' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
    && ! grep -q 'anyOwn = YES' $D && ! grep -q 'MSBD_DISP_TEXT_MIRROR : !connected' $D \
    && fn 'static MSBDDispCtx DMDispCtxFor(NSString *display) {' $D && grep -q 'c.ourDock = MSBDDispStoreOurDock(dockLoaded);' \$W/fn && grep -q 'c.ourDock = MSBDDispStoreOurDock(own.dockLine);' ../statusbar/macstatusbarprefs/MSBDisplaysController.m"
 # (review: every control's action holds the view weakly -- the cycle view -> stack -> row -> control -> action -> block -> view kept every closed

@@ -208,7 +208,7 @@ static UIImage *MSBWAIcon(NSDictionary *entry, CGFloat side) {
 }
 static void MSBWAAlert(UIViewController *vc, NSString *title, NSString *message) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"OK") style:UIAlertActionStyleDefault handler:nil]];
     [vc presentViewController:a animated:YES completion:nil];
 }
 static NSString *MSBWAErrorText(NSString *line) { return MSBDShownHelperText([line hasPrefix:@"error: "] ? [line substringFromIndex:7] : line); }
@@ -263,56 +263,56 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
         self.title = e[@"name"];
         PSSpecifier *g = [PSSpecifier groupSpecifierWithName:nil];
         [g setProperty:@"WA_APP_GROUP" forKey:@"id"];
-        [g setProperty:@"Links to other websites open in your web browser. Its website data (sign-ins, cookies, storage) is its own: Safari and Reynard don't share it." forKey:@"footerText"];
+        [g setProperty:TX(@"Links to other websites open in your web browser. Its website data (sign-ins, cookies, storage) is its own: Safari and Reynard don't share it.") forKey:@"footerText"];
         [out addObject:g];
-        [out addObject:[self msb_value:@"Name" text:e[@"name"] ident:@"WA_NAME"]];
-        [out addObject:[self msb_value:@"Address" text:e[@"startURL"] ident:@"WA_ADDRESS"]];
-        [out addObject:[self msb_value:@"Web Engine" text:[e[@"engineSource"] isEqual:@"reynard"] ? @"Copied from Reynard" : @"Downloaded" ident:@"WA_ENGINE"]];
+        [out addObject:[self msb_value:TX(@"Name") text:e[@"name"] ident:@"WA_NAME"]];
+        [out addObject:[self msb_value:TX(@"Address") text:e[@"startURL"] ident:@"WA_ADDRESS"]];
+        [out addObject:[self msb_value:TX(@"Web Engine") text:[e[@"engineSource"] isEqual:@"reynard"] ? TX(@"Copied from Reynard") : TX(@"Downloaded") ident:@"WA_ENGINE"]];
         // (WA4: Keep Running in Background (the record's keepRunning, MSBDWebAppUnload.h) and Block Trackers (blockTrackers: Gecko's own tracking
         //  protection, Standard by default); each change is the tool's `set`, which writes the app's Info.plist; the app reads it at its start)
         PSSpecifier *gb = [PSSpecifier groupSpecifierWithName:nil];
         [gb setProperty:@"WA_BACKGROUND" forKey:@"id"];
-        [gb setProperty:[NSString stringWithFormat:@"A web app you haven't used for %@ is closed to free memory and opens again where you left it. "
+        [gb setProperty:[NSString stringWithFormat:TX(@"A web app you haven't used for %@ is closed to free memory and opens again where you left it. "
                          "Keep Running in Background keeps it open, so it is there at once when you come back. Block Trackers stops known trackers on its pages: "
-                         "Strict blocks more but can break parts of some websites. A change counts from the next time the web app opens.",
+                         "Strict blocks more but can break parts of some websites. A change counts from the next time the web app opens."),
                          MSBDWebAppUnloadAfterText([NSProcessInfo processInfo].physicalMemory)] forKey:@"footerText"];
         [out addObject:gb];
-        PSSpecifier *keep = [PSSpecifier preferenceSpecifierNamed:@"Keep Running in Background" target:self set:@selector(msb_setKeep:specifier:) get:@selector(msb_keep:) detail:Nil cell:PSSwitchCell edit:Nil];
+        PSSpecifier *keep = [PSSpecifier preferenceSpecifierNamed:TX(@"Keep Running in Background") target:self set:@selector(msb_setKeep:specifier:) get:@selector(msb_keep:) detail:Nil cell:PSSwitchCell edit:Nil];
         [keep setProperty:@"WA_KEEP" forKey:@"id"];
         [out addObject:keep];
-        PSSpecifier *bt = [PSSpecifier preferenceSpecifierNamed:@"Block Trackers" target:self set:@selector(msb_setTrackers:specifier:) get:@selector(msb_trackers:) detail:objc_getClass("PSListItemsController") cell:PSLinkListCell edit:Nil];
+        PSSpecifier *bt = [PSSpecifier preferenceSpecifierNamed:TX(@"Block Trackers") target:self set:@selector(msb_setTrackers:specifier:) get:@selector(msb_trackers:) detail:objc_getClass("PSListItemsController") cell:PSLinkListCell edit:Nil];
         [bt setProperty:@"WA_TRACKERS" forKey:@"id"];
         SEL setValues = NSSelectorFromString(@"setValues:titles:");   // (PSSpecifier's, not in the SDK header)
-        if ([bt respondsToSelector:setValues]) ((void (*)(id, SEL, id, id))objc_msgSend)(bt, setValues, @[@"standard", @"strict", @"off"], @[@"Standard", @"Strict", @"Off"]);
+        if ([bt respondsToSelector:setValues]) ((void (*)(id, SEL, id, id))objc_msgSend)(bt, setValues, @[@"standard", @"strict", @"off"], @[TX(@"Standard"), TX(@"Strict"), TX(@"Off")]);
         [out addObject:bt];
         // (570: the page's notifications and the number on the icon; the bundle's own switch, off by default, read by the app at its start. The
         //  footer says what can't be: iPadOS pauses a hidden web app within seconds, and there is no push service behind it.)
         PSSpecifier *gn = [PSSpecifier groupSpecifierWithName:nil];
         [gn setProperty:@"WA_NOTIFY_GROUP" forKey:@"id"];
-        [gn setProperty:@"The website can send you notifications and put a number on this web app's icon. iPadOS asks you once before the first one. "
+        [gn setProperty:TX(@"The website can send you notifications and put a number on this web app's icon. iPadOS asks you once before the first one. "
                          "They come while the web app is on the screen. Soon after you leave it, iPadOS pauses it, and a paused or closed web app "
-                         "sends nothing until you open it again. A change counts from the next time the web app opens." forKey:@"footerText"];
+                         "sends nothing until you open it again. A change counts from the next time the web app opens.") forKey:@"footerText"];
         [out addObject:gn];
-        PSSpecifier *nt = [PSSpecifier preferenceSpecifierNamed:@"Notifications and Badges" target:self set:@selector(msb_setNotify:specifier:) get:@selector(msb_notify:) detail:Nil cell:PSSwitchCell edit:Nil];
+        PSSpecifier *nt = [PSSpecifier preferenceSpecifierNamed:TX(@"Notifications and Badges") target:self set:@selector(msb_setNotify:specifier:) get:@selector(msb_notify:) detail:Nil cell:PSSwitchCell edit:Nil];
         [nt setProperty:@"WA_NOTIFY" forKey:@"id"];
         [out addObject:nt];
         PSSpecifier *g2 = [PSSpecifier groupSpecifierWithName:nil];
         [g2 setProperty:@"WA_ACTIONS" forKey:@"id"];
         [out addObject:g2];
-        PSSpecifier *open = [PSSpecifier preferenceSpecifierNamed:@"Open" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+        PSSpecifier *open = [PSSpecifier preferenceSpecifierNamed:TX(@"Open") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
         [open setProperty:@"WA_OPEN" forKey:@"id"];
         open.buttonAction = @selector(msb_open);
         [out addObject:open];
         // (WA6: the icon -- a picture of the user's, or the website's own, which the web app fetches itself the first time it shows its site)
-        PSSpecifier *icon = [PSSpecifier preferenceSpecifierNamed:@"Change Icon…" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+        PSSpecifier *icon = [PSSpecifier preferenceSpecifierNamed:TX(@"Change Icon…") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
         [icon setProperty:@"WA_ICON" forKey:@"id"];
         icon.buttonAction = @selector(msb_changeIcon);
         [out addObject:icon];
-        PSSpecifier *siteIcon = [PSSpecifier preferenceSpecifierNamed:@"Use the Website’s Icon" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+        PSSpecifier *siteIcon = [PSSpecifier preferenceSpecifierNamed:TX(@"Use the Website’s Icon") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
         [siteIcon setProperty:@"WA_SITE_ICON" forKey:@"id"];
         siteIcon.buttonAction = @selector(msb_siteIcon);
         [out addObject:siteIcon];
-        PSSpecifier *del = [PSSpecifier preferenceSpecifierNamed:@"Delete Web App" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+        PSSpecifier *del = [PSSpecifier preferenceSpecifierNamed:TX(@"Delete Web App") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
         [del setProperty:@"WA_DELETE" forKey:@"id"];
         [del setProperty:@YES forKey:@"isDestructive"];
         del.buttonAction = @selector(msb_delete);
@@ -339,15 +339,15 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
     if (_deleting) return;
     NSDictionary *e = [self msb_entry];
     if (!MSBDWebAppIsID(e[@"id"])) return;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Rename Web App" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:TX(@"Rename Web App") message:nil preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.placeholder = @"Name"; f.text = e[@"name"]; f.autocapitalizationType = UITextAutocapitalizationTypeWords;
+        f.placeholder = TX(@"Name"); f.text = e[@"name"]; f.autocapitalizationType = UITextAutocapitalizationTypeWords;
         f.clearButtonMode = UITextFieldViewModeWhileEditing; f.accessibilityIdentifier = @"WA_RENAME_NAME";
     }];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     __weak MSBWebAppDetailController *ws = self;
     __weak UIAlertController *wa = a;
-    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"Rename" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:TX(@"Rename") style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         [ws msb_renameTo:[wa.textFields[0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
     }];
     [a addAction:ok];
@@ -359,7 +359,7 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
     NSDictionary *e = [self msb_entry];
     NSString *appID = e[@"id"], *shown = e[@"name"];
     NSString *problem = MSBDWebAppNameProblem(name);
-    if (problem) { MSBWAAlert(self, @"The web app can't be renamed", problem); return; }
+    if (problem) { MSBWAAlert(self, TX(@"The web app can't be renamed"), problem); return; }
     if ([name isEqualToString:shown]) return;
     PSSpecifier *row = [self specifierForID:@"WA_NAME"];
     [row setProperty:name forKey:@"msbdValue"]; [self reloadSpecifier:row]; self.title = name;   // (the new name at once; the record's after the answer)
@@ -401,7 +401,7 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
         NSDictionary *fresh = MSBDWebAppEntryForID(MSBWARecord(), appID);
         if (fresh) { me->_entry = fresh; [me.specifier setProperty:fresh forKey:@"msbdWebApp"]; }
         [me reloadSpecifier:s];
-        if (![line isEqualToString:@"ok"]) MSBWAAlert(me, @"The setting can't be changed", MSBWAErrorText(line));
+        if (![line isEqualToString:@"ok"]) MSBWAAlert(me, TX(@"The setting can't be changed"), MSBWAErrorText(line));
     }];
 }
 // 291e (NF-2b): Open judged by the real outcome -- the web app in front (SpringBoard's kMSBDWebAppFrontName, its state the app's id), within
@@ -423,7 +423,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
     Class wsc = objc_getClass("LSApplicationWorkspace");
     id w = wsc ? ((id (*)(id, SEL))objc_msgSend)(wsc, sel_registerName("defaultWorkspace")) : nil;
     SEL open = sel_registerName("openApplicationWithBundleID:");
-    if (!want || !w || ![w respondsToSelector:open]) { MSBWAAlert(self, @"The web app can't be opened", @"Open it from the Home Screen or the App Library."); return; }
+    if (!want || !w || ![w respondsToSelector:open]) { MSBWAAlert(self, TX(@"The web app can't be opened"), TX(@"Open it from the Home Screen or the App Library.")); return; }
     __block int tok = NOTIFY_TOKEN_INVALID, since = NOTIFY_TOKEN_INVALID;
     __block int blkTok = NOTIFY_TOKEN_INVALID, blkSince = NOTIFY_TOKEN_INVALID;
     __block BOOL settled = NO;
@@ -438,7 +438,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
         if (blkSince != NOTIFY_TOKEN_INVALID) { notify_cancel(blkSince); blkSince = NOTIFY_TOKEN_INVALID; }
         MSBWAOpenLog([NSString stringWithFormat:@"Open %@: %@ (%.1f s)%@", appID, how, CFAbsoluteTimeGetCurrent() - t0, opened ? @"" : @": said it can't be opened"]);
         MSBWebAppDetailController *me = weakSelf;
-        if (!opened && me) MSBWAAlert(me, @"The web app can't be opened", @"Open it from the Home Screen or the App Library.");
+        if (!opened && me) MSBWAAlert(me, TX(@"The web app can't be opened"), TX(@"Open it from the Home Screen or the App Library."));
     };
     // (listening from before the request: the app can be in front before the request answers)
     notify_register_dispatch(kMSBDWebAppFrontName, &tok, dispatch_get_main_queue(), ^(int t) {
@@ -475,7 +475,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
     });
 }
 - (void)msb_changeIcon {
-    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) { MSBWAAlert(self, @"The icon can't be changed", @"No photo library is available."); return; }
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) { MSBWAAlert(self, TX(@"The icon can't be changed"), TX(@"No photo library is available.")); return; }
     UIImagePickerController *p = [UIImagePickerController new];
     p.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
     p.delegate = self;
@@ -493,7 +493,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
     UIImage *img = info[UIImagePickerControllerOriginalImage];
     [picker dismissViewControllerAnimated:YES completion:nil];
     NSString *png = MSBWAWriteIconPictures(img);
-    if (!png) { MSBWAAlert(self, @"The icon can't be changed", @"That picture can't be used as an icon."); return; }
+    if (!png) { MSBWAAlert(self, TX(@"The icon can't be changed"), TX(@"That picture can't be used as an icon.")); return; }
     [self msb_iconRequest:@{ @"app": [self msb_entry][@"id"], @"png": png }];
 }
 - (void)msb_siteIcon { [self msb_iconRequest:@{ @"app": [self msb_entry][@"id"], @"from": @"site" }]; }
@@ -505,18 +505,18 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
         MSBWebAppDetailController *me = ws;
         if (!me) return;
         me->_req = nil;
-        if (![line hasPrefix:@"ok"]) MSBWAAlert(me, @"The icon can't be changed", MSBWAErrorText(line));
+        if (![line hasPrefix:@"ok"]) MSBWAAlert(me, TX(@"The icon can't be changed"), MSBWAErrorText(line));
         // (291d: the web app is running: its new icon is in place and shows once the app has closed, so that the change never ends it)
-        else if ([line hasPrefix:@"ok later"]) MSBWAAlert(me, @"The new icon is saved", [NSString stringWithFormat:@"“%@” is open. Its new icon shows once it has closed.", [me msb_entry][@"name"] ?: @"The web app"]);
+        else if ([line hasPrefix:@"ok later"]) MSBWAAlert(me, TX(@"The new icon is saved"), [NSString stringWithFormat:TX(@"“%@” is open. Its new icon shows once it has closed."), [me msb_entry][@"name"] ?: TX(@"The web app")]);
     }];
 }
 - (void)msb_delete {
     NSDictionary *e = [self msb_entry];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Delete “%@”?", e[@"name"]]
-        message:@"The web app and its website data are deleted from this iPad." preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:TX(@"Delete “%@”?"), e[@"name"]]
+        message:TX(@"The web app and its website data are deleted from this iPad.") preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     __weak MSBWebAppDetailController *ws = self;
-    [a addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [ws msb_deleteNow]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [ws msb_deleteNow]; }]];
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)msb_deleteNow {
@@ -524,7 +524,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
     [_req cancel];
     _deleting = YES;
     PSSpecifier *del = [self specifierForID:@"WA_DELETE"];
-    [del setProperty:@NO forKey:@"enabled"]; [del setName:@"Deleting…"]; [self reloadSpecifier:del];
+    [del setProperty:@NO forKey:@"enabled"]; [del setName:TX(@"Deleting…")]; [self reloadSpecifier:del];
     __weak MSBWebAppDetailController *ws = self;
     _req = [MSBWARequest send:@"remove" args:@{ @"app": [self msb_entry][@"id"] } done:^(NSString *line) {
         MSBWebAppDetailController *s = ws;
@@ -532,8 +532,8 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
         s->_req = nil;
         if ([line isEqualToString:@"ok"]) { [s.navigationController popViewControllerAnimated:YES]; return; }
         s->_deleting = NO;
-        [del setProperty:@YES forKey:@"enabled"]; [del setName:@"Delete Web App"]; [s reloadSpecifier:del];
-        MSBWAAlert(s, @"The web app can't be deleted", MSBWAErrorText(line));
+        [del setProperty:@YES forKey:@"enabled"]; [del setName:TX(@"Delete Web App")]; [s reloadSpecifier:del];
+        MSBWAAlert(s, TX(@"The web app can't be deleted"), MSBWAErrorText(line));
     }];
 }
 @end
@@ -577,7 +577,7 @@ static NSString *MSBRLAppName(NSString *bid) {
 static void MSBRLOpenChooser(UIViewController *vc) {
     NSString *const __unsafe_unretained *sym = (NSString *const __unsafe_unretained *)dlsym(RTLD_DEFAULT, "UIApplicationOpenDefaultApplicationsSettingsURLString");
     NSURL *u = sym && [*sym isKindOfClass:[NSString class]] ? [NSURL URLWithString:*sym] : nil;
-    void (^say)(void) = ^{ MSBWAAlert(vc, kMSBDRLChooserTitle, @"Open Settings > Apps > Default Apps > Browser App."); };
+    void (^say)(void) = ^{ MSBWAAlert(vc, kMSBDRLChooserTitle, TX(@"Open Settings > Apps > Default Apps > Browser App.")); };
     if (!u) { say(); return; }
     [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) { if (!ok) say(); }];
 }
@@ -634,10 +634,10 @@ static void MSBRLOpenChooser(UIViewController *vc) {
     if (!_specifiers) {
         NSMutableArray *out = [NSMutableArray array];
         NSMutableString *shape = [NSMutableString string];
-        self.title = @"Web Apps";
+        self.title = TX(@"Web Apps");
         NSDictionary *rec = MSBWARecord();
         [out addObject:[self msb_group:@"WA_LIST_GROUP" name:nil
-            footer:@"A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock, as on a Mac. Its website data stays apart from your web browser's."]];
+            footer:TX(@"A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock, as on a Mac. Its website data stays apart from your web browser's.")]];
         for (NSDictionary *e in rec[@"apps"]) {
             PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:e[@"name"] target:self set:NULL get:NULL detail:[MSBWebAppDetailController class] cell:PSLinkCell edit:Nil];
             s.identifier = e[@"id"];
@@ -648,7 +648,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
             [shape appendFormat:@"%@;", e[@"id"]];
         }
         if (![rec[@"apps"] count] && !_adding) {
-            PSSpecifier *none = [PSSpecifier preferenceSpecifierNamed:@"No Web Apps" target:self set:NULL get:NULL detail:Nil cell:PSStaticTextCell edit:Nil];
+            PSSpecifier *none = [PSSpecifier preferenceSpecifierNamed:TX(@"No Web Apps") target:self set:NULL get:NULL detail:Nil cell:PSStaticTextCell edit:Nil];
             none.identifier = @"WA_NONE";
             [none setProperty:@NO forKey:@"enabled"];
             [out addObject:none];
@@ -660,7 +660,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
             [out addObject:s];
             [shape appendString:@"adding;"];
         } else {
-            PSSpecifier *add = [PSSpecifier preferenceSpecifierNamed:@"Add Web App…" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+            PSSpecifier *add = [PSSpecifier preferenceSpecifierNamed:TX(@"Add Web App…") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
             add.identifier = @"WA_ADD";
             add.buttonAction = @selector(msb_addTapped);
             [out addObject:add];
@@ -669,13 +669,13 @@ static void MSBRLOpenChooser(UIViewController *vc) {
         NSString *line = [self msb_engineLine:&changed];
         NSDictionary *st = MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]);
         _engineWhy = MSBDWebEngineFailure(st) ?: @"";
-        [out addObject:[self msb_group:@"WA_ENGINE_GROUP" name:@"Web Engine" footer:MSBDWebEngineFooter(st, [rec[@"apps"] count])]];   // (370: one size per state)
-        PSSpecifier *eng = [PSSpecifier preferenceSpecifierNamed:@"Web Engine" target:self set:NULL get:@selector(msb_get:) detail:Nil cell:PSTitleValueCell edit:Nil];
+        [out addObject:[self msb_group:@"WA_ENGINE_GROUP" name:TX(@"Web Engine") footer:MSBDWebEngineFooter(st, [rec[@"apps"] count])]];   // (370: one size per state)
+        PSSpecifier *eng = [PSSpecifier preferenceSpecifierNamed:TX(@"Web Engine") target:self set:NULL get:@selector(msb_get:) detail:Nil cell:PSTitleValueCell edit:Nil];
         eng.identifier = @"WA_ENGINE_STATE";
         [eng setProperty:line forKey:@"msbdValue"];
         [out addObject:eng];
         if (changed && [rec[@"apps"] count] && !_adding) {
-            PSSpecifier *again = [PSSpecifier preferenceSpecifierNamed:@"Download Again" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+            PSSpecifier *again = [PSSpecifier preferenceSpecifierNamed:TX(@"Download Again") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
             again.identifier = @"WA_DOWNLOAD_AGAIN";
             again.buttonAction = @selector(msb_downloadAgain);
             [out addObject:again];
@@ -711,11 +711,11 @@ static void MSBRLOpenChooser(UIViewController *vc) {
     NSString *now = !on && MSBRLMajor() >= 18 ? MSBRLOpensLinks() ?: kMSBRLReynard : nil;
     if (![now isEqualToString:kMSBRLReynard]) { [self msb_sendLinks:on]; return; }
     // (18: the person's choice in Apple's list stays when the claims go: links would go on opening in Reynard with this switch off)
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Choose Safari First" message:@"iPadOS keeps opening links in Reynard until you choose Safari as the default browser app." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:TX(@"Choose Safari First") message:TX(@"iPadOS keeps opening links in Reynard until you choose Safari as the default browser app.") preferredStyle:UIAlertControllerStyleAlert];
     __weak MSBWebAppsController *ws = self;
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [ws msb_rebuild]; }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Turn Off Anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [ws msb_sendLinks:NO]; }]];
-    UIAlertAction *go = [UIAlertAction actionWithTitle:@"Choose Safari…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { MSBWebAppsController *me = ws; [me msb_rebuild]; if (me) MSBRLOpenChooser(me); }];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [ws msb_rebuild]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Turn Off Anyway") style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [ws msb_sendLinks:NO]; }]];
+    UIAlertAction *go = [UIAlertAction actionWithTitle:TX(@"Choose Safari…") style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { MSBWebAppsController *me = ws; [me msb_rebuild]; if (me) MSBRLOpenChooser(me); }];
     [a addAction:go];
     a.preferredAction = go;
     [self presentViewController:a animated:YES completion:nil];
@@ -731,7 +731,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
         if (!me) return;
         me->_linksReq = nil; me->_linksWant = nil;
         [me msb_rebuild];
-        if (![line hasPrefix:@"ok"] && me.view.window) MSBWAAlert(me, on ? @"Links can't open in Reynard" : @"This can't be turned off", MSBWAErrorText(line));
+        if (![line hasPrefix:@"ok"] && me.view.window) MSBWAAlert(me, on ? TX(@"Links can't open in Reynard") : TX(@"This can't be turned off"), MSBWAErrorText(line));
     }];
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -784,7 +784,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 // 514b (544 E2): the look (and Download Again) rebuilds a web app an update could not; one that still can't be is said, with the reason. YES: said.
 - (BOOL)msb_sayNotUpdated:(NSString *)line {
     if (![line hasPrefix:@kMSBDWebAppNotUpdated]) return NO;
-    if (self.view.window && !self.presentedViewController) MSBWAAlert(self, @"Web Apps", MSBWAErrorText(line));
+    if (self.view.window && !self.presentedViewController) MSBWAAlert(self, TX(@"Web Apps"), MSBWAErrorText(line));
     return YES;
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -878,22 +878,22 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 - (void)msb_addTapped { [self msb_showAddSheetName:@"" address:@"" dock:NO]; }
 - (void)msb_showAddSheetName:(NSString *)name address:(NSString *)address dock:(BOOL)dock {
     if (_adding) return;
-    NSString *text = dock ? @"The website opens in its own window, with its own icon in the Dock." : @"Give the website a name and its address.", *note = nil;
+    NSString *text = dock ? TX(@"The website opens in its own window, with its own icon in the Dock.") : TX(@"Give the website a name and its address."), *note = nil;
     if (![self msb_engineReady]) text = [NSString stringWithFormat:@"%@\n\n%@", text, MSBDWebEngineWhyLine()];   // (375: why the engine is set up when not ready yet)
     if (address.length) {   // (314 S6: a link filled it in: the address as the web app opens it, its host named)
         address = MSBDWebAppLinkSheetAddress(address, &note);
         if (note) text = [text stringByAppendingFormat:@"\n\n%@", note];
     }
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:dock ? @"Add to Dock" : @"Add Web App" message:text preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = @"Name"; f.text = name; f.autocapitalizationType = UITextAutocapitalizationTypeWords; f.accessibilityIdentifier = @"WA_ADD_NAME"; }];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:dock ? TX(@"Add to Dock") : TX(@"Add Web App") message:text preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = TX(@"Name"); f.text = name; f.autocapitalizationType = UITextAutocapitalizationTypeWords; f.accessibilityIdentifier = @"WA_ADD_NAME"; }];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.placeholder = @"Address (example.com)"; f.text = address; f.keyboardType = UIKeyboardTypeURL;
+        f.placeholder = TX(@"Address (example.com)"); f.text = address; f.keyboardType = UIKeyboardTypeURL;
         f.autocapitalizationType = UITextAutocapitalizationTypeNone; f.autocorrectionType = UITextAutocorrectionTypeNo; f.accessibilityIdentifier = @"WA_ADD_ADDRESS";
     }];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { MSBWALinkEnd(@"the sheet's Cancel"); }]];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { MSBWALinkEnd(@"the sheet's Cancel"); }]];
     __weak MSBWebAppsController *ws = self;
     __weak UIAlertController *wa = a;
-    UIAlertAction *add = [UIAlertAction actionWithTitle:@"Add" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    UIAlertAction *add = [UIAlertAction actionWithTitle:TX(@"Add") style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         MSBWALinkEnd(@"the sheet's Add");
         [ws msb_addName:[wa.textFields[0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
                 address:[wa.textFields[1].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] dock:dock];
@@ -904,9 +904,9 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 }
 - (void)msb_addName:(NSString *)name address:(NSString *)address dock:(BOOL)dock {
     NSString *why = nil;
-    if (!MSBDWebAppNameValid(name)) { MSBWAAlert(self, @"The web app can't be added", @"Type a name for the web app."); return; }
-    if (!MSBDWebAppStartURL(address, NULL, &why)) { MSBWAAlert(self, @"The web app can't be added", why); return; }
-    _adding = [NSString stringWithFormat:@"Adding “%@”…", name];
+    if (!MSBDWebAppNameValid(name)) { MSBWAAlert(self, TX(@"The web app can't be added"), TX(@"Type a name for the web app.")); return; }
+    if (!MSBDWebAppStartURL(address, NULL, &why)) { MSBWAAlert(self, TX(@"The web app can't be added"), TX(why)); return; }
+    _adding = [NSString stringWithFormat:TX(@"Adding “%@”…"), name];
     [self msb_rebuild];
     __weak MSBWebAppsController *ws = self;
     [_stateTick invalidate];   // (334: the page's look at the record may have one going)
@@ -923,13 +923,13 @@ static void MSBRLOpenChooser(UIViewController *vc) {
         if (![line hasPrefix:@"ok "] && s.view.window) {
             NSString *t = MSBWAErrorText(line);
             if (![s msb_engineReady]) t = [t stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()];   // (375: explain why the engine is needed when setup fails)
-            MSBWAAlert(s, @"The web app can't be added", t);
+            MSBWAAlert(s, TX(@"The web app can't be added"), t);
         }
     }];
 }
 - (void)msb_downloadAgain {
     if (_req) return;
-    _adding = @"Getting the web engine…";
+    _adding = TX(@"Getting the web engine…");
     [self msb_rebuild];
     __weak MSBWebAppsController *ws = self;
     _stateTick = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { MSBWebAppsController *s = ws; if (!s) { [t invalidate]; return; } [s msb_refreshEngineRow]; }];
@@ -940,7 +940,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
         [s->_stateTick invalidate]; s->_stateTick = nil;
         [s msb_rebuild];
         if (![s msb_sayNotUpdated:line] && ![line hasPrefix:@"ok"] && s.view.window)
-            MSBWAAlert(s, @"The web engine can't be downloaded", [MSBWAErrorText(line) stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()]);
+            MSBWAAlert(s, TX(@"The web engine can't be downloaded"), [MSBWAErrorText(line) stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()]);
     }];
 }
 - (void)dealloc { [_req cancel]; [_linksReq cancel]; [_stateTick invalidate]; }

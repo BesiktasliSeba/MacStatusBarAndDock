@@ -12,7 +12,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi;
 check "the check is the kernel's kern.hv_support == 1" \
   "grep -q 'sysctlbyname(\"kern.hv_support\", &hv, &len, NULL, 0) == 0 && hv == 1;' ../common/Hypervisor.h"
 check "Settings adds Hide in Virtual Mac (and its footer group) only when MSBDHypervisorCapable()" \
-  "awk '/if \\(MSBDHypervisorCapable\\(\\)\\) \\{/{f=1} f && /Virtual Mac draws its own pointer/{g=1} f && g && /Hide in Virtual Mac/{print \"ok\"; exit}' $P | grep -q ok && [ \$(grep -c 'Hide in Virtual Mac\" target' $P) = 1 ]"
+  "awk '/if \\(MSBDHypervisorCapable\\(\\)\\) \\{/{f=1} f && /Virtual Mac draws its own pointer/{g=1} f && g && /Hide in Virtual Mac/{print \"ok\"; exit}' $P | grep -q ok && [ \$(grep -c 'Hide in Virtual Mac\") target' $P) = 1 ]"
 check "  ... its stored switch is still read by SpringBoard as before (no change to the pointer's behaviour)" \
   "grep -q 'CFPreferencesCopyValue(CFSTR(\"macPointerHideInVirtualMac\")' ../statusbar/MSBDInputRouter.x"
 check "About This iPad asks the same check (after its debug override)" \

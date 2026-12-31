@@ -22,7 +22,7 @@ mut() {   # $1 what, $2 header, $3 sed, $4 how it must end: 0 pass, 1 fail; $5 a
 n=0; par() { n=$((n + 1)); ( mut "$@" ) > "$W/par$n" 2>&1 & [ $((n % 3)) != 0 ] || wait; }
 all() { wait; for ((i = 1; i <= n; i++)); do cat "$W/par$i"; done; fails=$((fails + $(cat "$W"/par[0-9]* | grep -c '^FAIL'))); }
 par "shown words changed: files and report stay English, the pages change" ShownWords.h \
-  's/what, NSString \*stored) { (void)ident; (void)what; return stored; }/what, NSString *stored) { return [ident hasSuffix:@" macBanners"] \&\& [what isEqualToString:@"title"] ? @"横幅" : stored; }/; s/(NSString \*english) { return english; }/(NSString *english) { return [english isEqualToString:@"No room."] ? @"没有空间。" : english; }/' 0 -DSHOWN_CHANGED 1
+  's/what, NSString \*stored) { (void)ident; (void)what; return stored; }/what, NSString *stored) { return [ident hasSuffix:@" macBanners"] \&\& [what isEqualToString:@"title"] ? @"横幅" : stored; }/; s/(NSString \*english) { return TXFILLED(english); }/(NSString *english) { return [english isEqualToString:@"No room."] ? @"没有空间。" : english; }/' 0 -DSHOWN_CHANGED 1
 par "made to fail: the off alert's sentence written in another language" ShownWords.h 's/#define kMSBDOffAlertFormat @"MacStatusBar is switched off in %@\./#define kMSBDOffAlertFormat @"MacStatusBar ist aus in %@./' 1 "" 2
 par "made to fail: the reload reasons as stored" MemoryMonitorModel.h 's/return now ?: (/return (/' 1 "" 3
 par "made to fail: the library's mark translated" CauseMark.h 's/(that class is in /(diese Klasse ist in /' 1 "" 6

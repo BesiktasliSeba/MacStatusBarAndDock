@@ -29,9 +29,9 @@ check "the page: no display connected says how to connect one, and the remembere
   "fn '- (NSArray *)msb_rows {' $M && grep -q '@MSBD_PAGE_TEXT_CONNECT' \$W/fn && grep -q 'for (NSString \*d in remembered) {' \$W/fn \
    && grep -q 'detail:there ? Nil : \[MSBDisplayRememberedController class\] cell:there ? PSTitleValueCell : PSLinkListCell' \$W/fn && grep -q '@MSBD_DISP_TEXT_NOT_CONNECTED' \$W/fn && grep -q 'MSBDDispStoreTold(all, d, &told)' \$W/fn"
 check "the displays domain's switches on the page (the crash guard's targets: a step that set one off is switched back on here): Display Settings, More Space while off or with a display listing two scales" \
-  "fn '- (NSArray *)msb_rows {' $M && grep -q 'MSBDispRow(self, @\"DISPLAY_SETTINGS\", @MSBD_DISP_TEXT_SWITCH, PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:))' \$W/fn \
+  "fn '- (NSArray *)msb_rows {' $M && grep -q 'MSBDispRow(self, @\"DISPLAY_SETTINGS\", TX(@MSBD_DISP_TEXT_SWITCH), PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:))' \$W/fn \
    && grep -q 'if (!os15 || !layerOn) {' \$W/fn && grep -q 'if (MSBDDispStoreScaleSwitchShown(all)) {' \$W/fn && grep -q 'setProperty:@MSBD_DISP_SCALE_SWITCH_KEY forKey:@\"msbdSwitch\"' \$W/fn \
-   && fn '- (void)msb_setDisplaySwitch:(id)value specifier:(PSSpecifier *)spec {' $M && grep -q 'if (!MSBDDispStoreSetSwitch(key.UTF8String, on)) return;' \$W/fn && grep -q 'MSBDNoteSwitch(@MSBD_DISP_DOMAIN, key, spec.name, was, on);' \$W/fn \
+   && fn '- (void)msb_setDisplaySwitch:(id)value specifier:(PSSpecifier *)spec {' $M && grep -q 'if (!MSBDDispStoreSetSwitch(key.UTF8String, on)) return;' \$W/fn && grep -q 'MSBDNoteSwitch(@MSBD_DISP_DOMAIN, key, TXENGLISH(spec, spec.name), was, on);' \$W/fn \
    && grep -q '#define MSBD_DISP_TEXT_SWITCH     \"Display Settings\"' ../common/DisplayRows.h && grep -q '#define MSBD_DISP_TEXT_SCALE_SWITCH \"More Space\"' ../common/DisplayRows.h \
    && grep -q '^target displaySettings pref com.besiktasliseba.macstatusbar.displays displaySettings 0 1 Display Settings|' crashmap-rules.txt && grep -q '^target displayScale pref com.besiktasliseba.macstatusbar.displays displayScale 0 1 More Space|' crashmap-rules.txt"
 check "  ... Forget asks first, then the store forgets (never a connected display)" \
@@ -48,7 +48,7 @@ check "the window and Settings write the same keys: Settings only through the st
    && grep -q 'MSBDDispStoreUseIPad(display);' $M && grep -q 'BOOL ok = DMDispWrite(_display, r->part, r->key, stored, was, @(r->title));' $D \
    && grep -q 'NSString \*fk = MSBDDispStoreWrite(display, part, key, value, wasOn, title);' ../statusbar/DisplayPrefs.h"
 check "  ... a row with a setting of its own goes back by a swipe; Use iPad Settings asks first" \
-  "grep -q 'from != kMSBDDispFromOverride' $M && fn '- (void)msb_useIPad:(PSSpecifier *)spec {' $M && grep -q 'alertControllerWithTitle:@MSBD_DISP_TEXT_USE_IPAD message:@MSBD_DISP_TEXT_USE_IPAD_ASK' \$W/fn"
+  "grep -q 'from != kMSBDDispFromOverride' $M && fn '- (void)msb_useIPad:(PSSpecifier *)spec {' $M && grep -q 'alertControllerWithTitle:TX(@MSBD_DISP_TEXT_USE_IPAD) message:TX(@MSBD_DISP_TEXT_USE_IPAD_ASK)' \$W/fn"
 check "  ... the page follows the window, the iPad's settings and the engine live, and leaves when its display goes" \
   "fn '- (void)viewDidLoad {' <(awk '/^@implementation MSBDisplaysController/{f=1} f' $M) && grep -q 'MSBD_DISP_NOTIFY, \"com.besiktasliseba.macstatusbar/prefsChanged\", \"com.besiktasliseba.dockmagnification/prefsChanged\", MSBD_DISPLAY_CHANGED, MSBD_EXT15_ENGINE_WORD' \$W/fn \
    && fn '- (void)msb_follow {' <(awk '/^@implementation MSBDisplaysController/{f=1} f' $M) && grep -q 'popToViewController:' \$W/fn"

@@ -35,11 +35,11 @@ MSX=../macsettings/MacSettings.x
 TSP=../common/TweakSpotlight.h
 
 check "StatusBarSettingsRow.x: inserts Lock Screen (MAC_LOCK_SCREEN) via MSBDMLLockScreenAnchor on 15-17 and General18 on 18, exports MSBDLockScreenRowListed" \
-    "grep -q 'preferenceSpecifierNamed:@\"Lock Screen\"' $SBR && grep -q 'MSBDMLLockScreenAnchor' $SBR && grep -q 'InsertLockScreenRow18' $SBR && grep -q 'MSBDLockScreenRowListed' $SBR"
+    "grep -q 'preferenceSpecifierNamed:TX(@\"Lock Screen\")' $SBR && grep -q 'MSBDMLLockScreenAnchor' $SBR && grep -q 'InsertLockScreenRow18' $SBR && grep -q 'MSBDLockScreenRowListed' $SBR"
 check "MSBMacLockScreenController.m: overrides -bundle, keeps Hide Status Bar & Skip Lock usable when Mac Lock Screen is off, carries Lynx footer note and line/gate notes" \
     "grep -q -- '- (NSBundle \\*)bundle' $MLC && grep -q 'mlsSubRow' $MLC && grep -q 'kMSBDDupLockStatusBar' $MLC && grep -q 'MSBDLineEnabled(@\"MacStatusBar\")' $MLC && grep -q 'MSBDGateWanted()' $MLC"
 check "MSBRootListController.m: shows fallback Lock Screen (MAC_LOCK_SCREEN) link only when !MSBLockScreenRowListed()" \
-    "grep -q '!MSBLockScreenRowListed()' $RLC && grep -q 'LOCK_LINK_GROUP' $RLC && grep -q 'preferenceSpecifierNamed:@\"Lock Screen\"' $RLC"
+    "grep -q '!MSBLockScreenRowListed()' $RLC && grep -q 'LOCK_LINK_GROUP' $RLC && grep -q 'preferenceSpecifierNamed:TX(@\"Lock Screen\")' $RLC"
 check "MacSettings.x & TweakSpotlight.h: General18 after-list and Spotlight own-pages config include MAC_LOCK_SCREEN titled Lock Screen" \
     "grep -q 'MAC_LOCK_SCREEN' $MSX && grep -q '@\"id\": @\"MAC_LOCK_SCREEN\", @\"title\": @\"Lock Screen\"' $TSP && grep -q '@\"icon\": @\"lockscreen\"' $TSP"
 

@@ -37,9 +37,9 @@ static NSString *MSBFmtBytesObj(uint64_t bytes) {
 
 static NSString *MSBRelativeAgo(double epoch) {
 	double diff = [[NSDate date] timeIntervalSince1970] - epoch;
-	if (diff < 60.0) return @"Just now";
-	if (diff < 3600.0) return [NSString stringWithFormat:@"%dm ago", (int)(diff / 60.0)];
-	return [NSString stringWithFormat:@"%dh ago", (int)(diff / 3600.0)];
+	if (diff < 60.0) return TX(@"Just now");
+	if (diff < 3600.0) return [NSString stringWithFormat:TX(@"%dm ago"), (int)(diff / 60.0)];
+	return [NSString stringWithFormat:TX(@"%dh ago"), (int)(diff / 3600.0)];
 }
 
 static void MSBSetMemLease(BOOL active, BOOL postNow) {
@@ -214,13 +214,13 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 
 	_pillView.backgroundColor = [accent colorWithAlphaComponent:0.18];
 	_pillLabel.textColor = d.pressure == kMSBDMemPressureWarn ? [UIColor systemOrangeColor] : accent;
-	_pillLabel.text = [NSString stringWithUTF8String:MSBDMemPressureLabel(d.pressure)];
-	_headlineLabel.text = [NSString stringWithFormat:@"%@ Available of %@", MSBFmtBytesObj(d.available), MSBFmtBytesObj(d.total)];
+	_pillLabel.text = TX(@(MSBDMemPressureLabel(d.pressure)));
+	_headlineLabel.text = [NSString stringWithFormat:TX(@"%@ Available of %@"), MSBFmtBytesObj(d.available), MSBFmtBytesObj(d.total)];
 
-	_colLabels[0].text = [NSString stringWithFormat:@"App\n%@", MSBFmtBytesObj(d.appBytes)];
-	_colLabels[1].text = [NSString stringWithFormat:@"Wired\n%@", MSBFmtBytesObj(d.wired)];
-	_colLabels[2].text = [NSString stringWithFormat:@"Compressed\n%@", MSBFmtBytesObj(d.compressed)];
-	_colLabels[3].text = [NSString stringWithFormat:@"Used\n%@", MSBFmtBytesObj(d.used)];
+	_colLabels[0].text = [NSString stringWithFormat:TX(@"App\n%@"), MSBFmtBytesObj(d.appBytes)];
+	_colLabels[1].text = [NSString stringWithFormat:TX(@"Wired\n%@"), MSBFmtBytesObj(d.wired)];
+	_colLabels[2].text = [NSString stringWithFormat:TX(@"Compressed\n%@"), MSBFmtBytesObj(d.compressed)];
+	_colLabels[3].text = [NSString stringWithFormat:TX(@"Used\n%@"), MSBFmtBytesObj(d.used)];
 	[self setNeedsLayout];
 }
 
@@ -283,7 +283,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		[cv addSubview:_memLbl];
 
 		_quitBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-		[_quitBtn setTitle:@"Quit" forState:UIControlStateNormal];
+		[_quitBtn setTitle:TX(@"Quit") forState:UIControlStateNormal];
 		_quitBtn.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
 		_quitBtn.backgroundColor = [UIColor tertiarySystemFillColor];
 		_quitBtn.layer.cornerRadius = 11.0;
@@ -291,7 +291,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		[cv addSubview:_quitBtn];
 
 		_relaunchBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-		[_relaunchBtn setTitle:@"Relaunch" forState:UIControlStateNormal];
+		[_relaunchBtn setTitle:TX(@"Relaunch") forState:UIControlStateNormal];
 		_relaunchBtn.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
 		_relaunchBtn.backgroundColor = [UIColor tertiarySystemFillColor];
 		_relaunchBtn.layer.cornerRadius = 11.0;
@@ -318,11 +318,11 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		self.accessibilityLabel = nil;
 		return;
 	}
-	_titleLbl.text = info[@"displayName"] ?: info[@"bundleID"] ?: @"App";
+	_titleLbl.text = info[@"displayName"] ?: info[@"bundleID"] ?: TX(@"App");
 	NSUInteger procs = [info[@"procCount"] unsignedIntegerValue];
 	BOOL climbing = [info[@"isClimbing"] boolValue];
 	uint64_t climbBytes = [info[@"climbBytes"] unsignedLongLongValue];
-	NSString *procPart = procs > 1 ? [NSString stringWithFormat:@"%lu processes", (unsigned long)procs] : @"1 process";
+	NSString *procPart = procs > 1 ? [NSString stringWithFormat:TX(@"%lu processes"), (unsigned long)procs] : TX(@"1 process");
 	if (climbing && climbBytes > 0) {
 		_subLbl.text = [NSString stringWithFormat:@"%@  +%@", procPart, MSBFmtBytesObj(climbBytes)];
 		_subLbl.textColor = [UIColor systemOrangeColor];
@@ -392,7 +392,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 
 - (NSArray *)specifiers {
 	if (_specifiers) return _specifiers;
-	NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"OptimizePerformance" target:self] mutableCopy];
+	NSMutableArray *specs = [TXPAGE(self, [self loadSpecifiersFromPlistName:@"OptimizePerformance" target:self]) mutableCopy];
 
 	// Read SpringBoard's latest snapshot & Jetsam history from cache.
 	NSDictionary *snap = [NSDictionary dictionaryWithContentsOfFile:@MSBD_MEM_SNAP_PATH];
@@ -428,7 +428,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		if ([ident isEqualToString:@"OP_KEEP_TAILSPIN_OFF"] && !showTailspin) continue;
 		if (([ident isEqualToString:@"OP_ADVDIAG_GROUP"] || [ident isEqualToString:@"OP_ADVANCED_DIAGNOSTICS"]) && !MSBD_ADVDIAG_SHIPPED) continue;   // (held: no row)
 		if (([ident isEqualToString:@"OP_BG_REFRESH_LINK"] || [ident isEqualToString:@"OP_SIRI_LINK"]) && !linksOK) continue;
-		if ([ident isEqualToString:@"OP_SIRI_LINK"]) sp.name = siri18 ? @"Siri…" : @"Siri & Search…";   // (Apple's page, by its name on this iPadOS)
+		if ([ident isEqualToString:@"OP_SIRI_LINK"]) sp.name = siri18 ? TX(@"Siri…") : TX(@"Siri & Search…");   // (Apple's page, by its name on this iPadOS)
 		if ([ident isEqualToString:@"OP_MENUBAR_STYLE"] && !menuBarOn) [sp setProperty:@NO forKey:@"enabled"];
 		if ([ident isEqualToString:@"OP_AUTO_QUIT_APPS"] && !autoQuitOn) [sp setProperty:@NO forKey:@"enabled"];
 		if ([ident isEqualToString:@"OP_CLEAR_JETSAM"] && jetsam.count == 0) [sp setProperty:@NO forKey:@"enabled"];
@@ -439,7 +439,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		if ([ident isEqualToString:@"OP_APPS_GROUP"]) {
 			NSUInteger limit = MIN((NSUInteger)6, apps.count);
 			if (limit == 0) {
-				PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"Waiting for SpringBoard memory snapshot..." target:self set:NULL get:NULL detail:Nil cell:PSTitleValueCell edit:Nil];
+				PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:TX(@"Waiting for SpringBoard memory snapshot...") target:self set:NULL get:NULL detail:Nil cell:PSTitleValueCell edit:Nil]; TXKEEPID(empty, @"Waiting for SpringBoard memory snapshot...");
 				[empty setProperty:@NO forKey:@"enabled"];
 				[out addObject:empty];
 			} else {
@@ -459,14 +459,14 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		} else if ([ident isEqualToString:@"OP_JETSAM_GROUP"]) {
 			NSUInteger limit = MIN((NSUInteger)5, jetsam.count);
 			if (limit == 0) {
-				PSSpecifier *none = [PSSpecifier preferenceSpecifierNamed:@"No apps closed for low memory in the last 24 hours" target:self set:NULL get:NULL detail:Nil cell:PSTitleValueCell edit:Nil];
+				PSSpecifier *none = [PSSpecifier preferenceSpecifierNamed:TX(@"No apps closed for low memory in the last 24 hours") target:self set:NULL get:NULL detail:Nil cell:PSTitleValueCell edit:Nil]; TXKEEPID(none, @"No apps closed for low memory in the last 24 hours");
 				[none setProperty:@NO forKey:@"enabled"];
 				[out addObject:none];
 			} else {
 				for (NSUInteger i = 0; i < limit; i++) {
 					NSDictionary *j = jetsam[i];
 					if (![j isKindOfClass:[NSDictionary class]]) continue;
-					NSString *app = j[@"appName"] ?: j[@"bundleID"] ?: @"App";
+					NSString *app = j[@"appName"] ?: j[@"bundleID"] ?: TX(@"App");
 					NSString *ago = MSBRelativeAgo([j[@"timestamp"] doubleValue]);
 					NSString *label = [NSString stringWithFormat:@"%@ (%@)", app, ago];
 					PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:label target:self set:NULL get:@selector(msb_jetsamRowReason:) detail:Nil cell:PSTitleValueCell edit:Nil];
@@ -524,7 +524,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		PSSpecifier *sp = [self specifierForID:[NSString stringWithFormat:@"OP_JETSAM_ROW_%lu", (unsigned long)i]];
 		if (sp) {
 			NSDictionary *j = validJetsam[i];
-			NSString *app = j[@"appName"] ?: j[@"bundleID"] ?: @"App";
+			NSString *app = j[@"appName"] ?: j[@"bundleID"] ?: TX(@"App");
 			NSString *ago = MSBRelativeAgo([j[@"timestamp"] doubleValue]);
 			sp.name = [NSString stringWithFormat:@"%@ (%@)", app, ago];
 			[sp setProperty:MSBDJetsamShownReason(j) forKey:@"msbdJetsamReason"];
@@ -641,7 +641,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
 	if (spec.cellType == PSSwitchCell && [spec propertyForKey:@"defaults"]) {
 		MSBDNoteSwitch([spec propertyForKey:@"defaults"], [spec propertyForKey:@"key"],
-		               [@"Optimize Performance: " stringByAppendingString:spec.name ?: @""],
+		               [@"Optimize Performance: " stringByAppendingString:TXENGLISH(spec, spec.name) ?: @""],
 		               [[self readPreferenceValue:spec] boolValue], [value boolValue]);
 	}
 	[super setPreferenceValue:value specifier:spec];

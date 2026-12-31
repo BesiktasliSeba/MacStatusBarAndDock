@@ -674,7 +674,7 @@ static NSString *SRTaken(MSBDSR18Slot *o) { return [NSString stringWithFormat:@"
 // Our rows whose titles have the search text, after Apple's results.
 - (void)refreshResults {
     NSMutableArray *found = [NSMutableArray array];
-    if (self.search.length) for (PSSpecifier *sp in self.rows) if (MSBDSR18Shows(sp.name, self.search)) [found addObject:sp];
+    if (self.search.length) for (PSSpecifier *sp in self.rows) if (MSBDSR18Shows(sp.name, self.search) || MSBDSR18Shows(TXENGLISH(sp, sp.name), self.search)) [found addObject:sp];   // (its English name finds it in every language)
     self.found = found;
     self.resultsHeight = found.count * self.resultRowHeight;
     [self.resultsFooter.list reloadData];
@@ -954,8 +954,8 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
         page.navigationItem.hidesBackButton = [self twoColumns];   // (15-17: a sidebar row's page is the column's first page: no Back to Apple's below it)
         return page;
     }
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:row.name message:@"This page can't be opened right now. Close Settings and try again." preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:row.name message:TX(@"This page can't be opened right now. Close Settings and try again.") preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"OK") style:UIAlertActionStyleCancel handler:nil]];
     [nav presentViewController:a animated:YES completion:nil];
     return nil;
 }
@@ -985,7 +985,7 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
         if (two) { if (item.backAction) item.backAction = nil; return; }
         if (item.backAction) return;
         __weak UIViewController *weakEntry = entry;
-        item.backAction = [UIAction actionWithTitle:v.nav.viewControllers.firstObject.navigationItem.title ?: @"Settings" image:nil identifier:nil handler:^(UIAction *a) {
+        item.backAction = [UIAction actionWithTitle:v.nav.viewControllers.firstObject.navigationItem.title ?: TX(@"Settings") image:nil identifier:nil handler:^(UIAction *a) {
             (void)a;
             [weakEntry.navigationController popToRootViewControllerAnimated:YES];
         }];

@@ -39,11 +39,11 @@ static NSString *MSBAckLicense(NSString *name) {
 		[kp setProperty:@"KeyPilot" forKey:@"label"];
 		[kp setName:@"KeyPilot"];
 		NSString *lic = MSBAckLicense(@"KeyPilot");
-		NSString *text = @"Custom Shortcuts in Settings > Keyboard is based on KeyPilot by wanghuangjie, used under the MIT License.";
+		NSString *text = TX(@"Custom Shortcuts in Settings > Keyboard is based on KeyPilot by wanghuangjie, used under the MIT License.");
 		if (lic) text = [text stringByAppendingFormat:@"\n\n%@", lic];
 		[kp setProperty:text forKey:@"footerText"];
 		[s addObject:kp];
-		PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"KeyPilot on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"KeyPilot on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		link.identifier = @"ACK_KEYPILOT_LINK";
 		link.buttonAction = @selector(msb_openKeyPilot:);
 		[s addObject:link];
@@ -51,9 +51,9 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *mm = [PSSpecifier groupSpecifierWithID:@"ACK_MACMEMORYMONITOR"];
 		[mm setProperty:@"MacMemoryMonitor" forKey:@"label"];
 		[mm setName:@"MacMemoryMonitor"];
-		[mm setProperty:@"Memory Monitor in Optimize Performance was inspired by MacMemoryMonitor by ryan-helou (MIT License). No source code from MacMemoryMonitor is included." forKey:@"footerText"];
+		[mm setProperty:TX(@"Memory Monitor in Optimize Performance was inspired by MacMemoryMonitor by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.") forKey:@"footerText"];
 		[s addObject:mm];
-		PSSpecifier *mmlink = [PSSpecifier preferenceSpecifierNamed:@"MacMemoryMonitor on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *mmlink = [PSSpecifier preferenceSpecifierNamed:TX(@"MacMemoryMonitor on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		mmlink.identifier = @"ACK_MACMEMORYMONITOR_LINK";
 		mmlink.buttonAction = @selector(msb_openMacMemoryMonitor:);
 		[s addObject:mmlink];
@@ -61,9 +61,9 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *jk = [PSSpecifier groupSpecifierWithID:@"ACK_JIKAN"];
 		[jk setProperty:@"Jikan" forKey:@"label"];
 		[jk setName:@"Jikan"];
-		[jk setProperty:@"The battery menu estimates the time until iPad is charged with code derived from Jikan by waruhachi, used under the GNU General Public License version 3 (GPLv3)." forKey:@"footerText"];
+		[jk setProperty:TX(@"The battery menu estimates the time until iPad is charged with code derived from Jikan by waruhachi, used under the GNU General Public License version 3 (GPLv3).") forKey:@"footerText"];
 		[s addObject:jk];
-		PSSpecifier *jklink = [PSSpecifier preferenceSpecifierNamed:@"Jikan on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *jklink = [PSSpecifier preferenceSpecifierNamed:TX(@"Jikan on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		jklink.identifier = @"ACK_JIKAN_LINK";
 		jklink.buttonAction = @selector(msb_openJikan:);
 		[s addObject:jklink];
@@ -71,9 +71,9 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *pk = [PSSpecifier groupSpecifierWithID:@"ACK_POYRIK"];
 		[pk setProperty:@"Poyrik" forKey:@"label"];
 		[pk setName:@"Poyrik"];
-		[pk setProperty:@"The time until full in the battery menu was contributed by Poyrik in pull request #25." forKey:@"footerText"];
+		[pk setProperty:TX(@"The time until full in the battery menu was contributed by Poyrik in pull request #25.") forKey:@"footerText"];
 		[s addObject:pk];
-		PSSpecifier *pklink = [PSSpecifier preferenceSpecifierNamed:@"Pull Request #25 on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *pklink = [PSSpecifier preferenceSpecifierNamed:TX(@"Pull Request #25 on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		pklink.identifier = @"ACK_POYRIK_LINK";
 		pklink.buttonAction = @selector(msb_openPullRequest25:);
 		[s addObject:pklink];
@@ -81,9 +81,9 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *pl = [PSSpecifier groupSpecifierWithID:@"ACK_PREFERENCELOADER"];
 		[pl setProperty:@"PreferenceLoader for iOS 27" forKey:@"label"];
 		[pl setName:@"PreferenceLoader for iOS 27"];
-		[pl setProperty:@"On iPadOS 18, the MacStatusBar&Dock rows in the Settings sidebar are built on ideas from yyyywaiwai's fork of PreferenceLoader, which is available under the GNU Lesser General Public License version 3 (LGPLv3)." forKey:@"footerText"];
+		[pl setProperty:TX(@"On iPadOS 18, the MacStatusBar&Dock rows in the Settings sidebar are built on ideas from yyyywaiwai's fork of PreferenceLoader, which is available under the GNU Lesser General Public License version 3 (LGPLv3).") forKey:@"footerText"];
 		[s addObject:pl];
-		PSSpecifier *pllink = [PSSpecifier preferenceSpecifierNamed:@"PreferenceLoader for iOS 27 on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *pllink = [PSSpecifier preferenceSpecifierNamed:TX(@"PreferenceLoader for iOS 27 on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		pllink.identifier = @"ACK_PREFERENCELOADER_LINK";
 		pllink.buttonAction = @selector(msb_openPreferenceLoader:);
 		[s addObject:pllink];
@@ -92,23 +92,23 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *rn = [PSSpecifier groupSpecifierWithID:@"ACK_REYNARD"];
 		[rn setProperty:@"Reynard" forKey:@"label"];
 		[rn setName:@"Reynard"];
-		[rn setProperty:@"Web Apps run on Reynard by Minh Ton, a web browser for iOS built on Gecko, the engine of Firefox. Each web app is made from MacStatusBarAndDock-WebApps, a fork of Reynard, used under the GNU General Public License version 3 (GPLv3). The Gecko engine itself comes from Reynard's own releases. The source code of both is on GitHub." forKey:@"footerText"];
+		[rn setProperty:TX(@"Web Apps run on Reynard by Minh Ton, a web browser for iOS built on Gecko, the engine of Firefox. Each web app is made from MacStatusBarAndDock-WebApps, a fork of Reynard, used under the GNU General Public License version 3 (GPLv3). The Gecko engine itself comes from Reynard's own releases. The source code of both is on GitHub.") forKey:@"footerText"];
 		[s addObject:rn];
-		PSSpecifier *rnlink = [PSSpecifier preferenceSpecifierNamed:@"Reynard on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *rnlink = [PSSpecifier preferenceSpecifierNamed:TX(@"Reynard on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		rnlink.identifier = @"ACK_REYNARD_LINK";
 		rnlink.buttonAction = @selector(msb_openReynard:);
 		[s addObject:rnlink];
-		PSSpecifier *rnsrc = [PSSpecifier preferenceSpecifierNamed:@"Web Apps Source Code on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *rnsrc = [PSSpecifier preferenceSpecifierNamed:TX(@"Web Apps Source Code on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		rnsrc.identifier = @"ACK_REYNARD_FORK_LINK";
 		rnsrc.buttonAction = @selector(msb_openWebAppsSource:);
 		[s addObject:rnsrc];
 
 		PSSpecifier *cr = [PSSpecifier groupSpecifierWithID:@"ACK_COOKIE_RULES"];
-		[cr setProperty:@"Cookie Banner Rules" forKey:@"label"];
-		[cr setName:@"Cookie Banner Rules"];
-		[cr setProperty:@"Web Apps answer cookie banners with \"reject\" using the rules of Mozilla's cookie-banner-rules-list, used under the Mozilla Public License 2.0 (MPL 2.0)." forKey:@"footerText"];
+		[cr setProperty:TX(@"Cookie Banner Rules") forKey:@"label"];
+		[cr setName:TX(@"Cookie Banner Rules")];
+		[cr setProperty:TX(@"Web Apps answer cookie banners with \"reject\" using the rules of Mozilla's cookie-banner-rules-list, used under the Mozilla Public License 2.0 (MPL 2.0).") forKey:@"footerText"];
 		[s addObject:cr];
-		PSSpecifier *crlink = [PSSpecifier preferenceSpecifierNamed:@"cookie-banner-rules-list on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		PSSpecifier *crlink = [PSSpecifier preferenceSpecifierNamed:TX(@"cookie-banner-rules-list on GitHub") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		crlink.identifier = @"ACK_COOKIE_RULES_LINK";
 		crlink.buttonAction = @selector(msb_openCookieRules:);
 		[s addObject:crlink];
@@ -145,6 +145,6 @@ static NSString *MSBAckLicense(NSString *name) {
 #endif
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = @"Acknowledgements";
+	self.title = TX(@"Acknowledgements");
 }
 @end

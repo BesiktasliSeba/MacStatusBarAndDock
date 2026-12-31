@@ -138,7 +138,7 @@ ok = (i > 0 and it[i - 1].get('id') == 'HOME_MINIMIZES_WINDOWS' and r.get('key')
       and g.get('id') == 'WINDOW_BEHAVIOR_GROUP' and g.get('stockHides') is True and HOME in paras and SENT in paras and paras.index(SENT) == paras.index(HOME) + 1
       and not any(d in g.get('footerText', '') for d in ('\u2014', '\u2013')))
 code = open(PM).read()
-ok = ok and ('\t\t@"homeMinimizesAdapt": @"%s",\n' % SENT) in code and ('\t\t@"homeMinimizesWindows": @"%s",\n' % HOME) in code
+ok = ok and ('\t\t@"homeMinimizesAdapt": TX(@"%s"),\n' % SENT) in code and ('\t\t@"homeMinimizesWindows": TX(@"%s"),\n' % HOME) in code
 sys.exit(0 if ok else 1)
 PY
 cat > "$W/f28sites.py" <<'PY'

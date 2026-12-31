@@ -96,7 +96,7 @@ check('if (ok) { finish(YES, @"the request answered YES"); return; }' in op and 
 check("notify_check(since, &posted); notify_get_state(since, &v);" in op and "finish(posted && v == want," in op,
       "Settings' Open: the end of the wait does not count a note held while Settings was in the background")
 fin = body(op, "void (^finish)(BOOL, NSString *) = ^(BOOL opened, NSString *how) {", "};")
-check("if (settled) return;" in fin and 'if (!opened && me) MSBWAAlert(me, @"The web app can\'t be opened"' in fin, "Settings' Open: the alert not only for an app that did not open, once")
+check("if (settled) return;" in fin and 'if (!opened && me) MSBWAAlert(me, TX(@"The web app can\'t be opened")' in fin, "Settings' Open: the alert not only for an app that did not open, once")
 check(op.count("The web app can't be opened") == 2, "Settings' Open: the alert said somewhere else (%d)" % op.count("The web app can't be opened"))
 
 # ---- the names and the wait ----

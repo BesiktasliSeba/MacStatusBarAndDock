@@ -73,7 +73,7 @@ static NSBundle *PrefsBundle(void) {
 @interface DMDockRowValue : NSObject
 @end
 @implementation DMDockRowValue
-- (id)msbdLineValue:(id)specifier { return MSBDLineRuns(@"MacDock") ? @"On" : @"Off"; }
+- (id)msbdLineValue:(id)specifier { return MSBDLineRuns(@"MacDock") ? TX(@"On") : TX(@"Off"); }
 @end
 static DMDockRowValue *gRowValue;
 static __weak PSListController *gRowList;   // (the list our row is in: Settings' main list; on iPadOS 18 General's page)
@@ -99,7 +99,7 @@ static void WatchRowValue(PSListController *list) {
 
 static PSSpecifier *MakeRow(Class detail, NSString *ident) {
     if (!gRowValue) gRowValue = [DMDockRowValue new];
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Dock" target:gRowValue set:NULL get:@selector(msbdLineValue:)
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Dock") target:gRowValue set:NULL get:@selector(msbdLineValue:)
                                                       detail:detail cell:kPSLinkListCell edit:nil];
     row.identifier = ident;
     [row setProperty:ident forKey:@"id"];
@@ -284,11 +284,11 @@ static NSArray *DMAppMenusSpecifiers(void);   // (below: App Menus, 305)
     if (!DMHSOwnPageOS()) return nil;
     NSArray *rows = DMHSSpecifiers();
     if (rows.count < 2) return nil;
-    [(PSSpecifier *)rows.firstObject setName:@"Home Screen"];
+    [(PSSpecifier *)rows.firstObject setName:TX(@"Home Screen")];
     // (one sentence more on our page: the App Library's own options -- Newly Downloaded Apps, Show in App Library -- stay on Apple's page, 1.7.8)
     NSString *f = [rows.firstObject propertyForKey:@"footerText"];
-    NSString *apple = @"The App Library's own options are in Settings > Home Screen & App Library.";
-    [(PSSpecifier *)rows.firstObject setProperty:([f isKindOfClass:[NSString class]] && f.length ? [NSString stringWithFormat:@"%@ %@", f, apple] : apple) forKey:@"footerText"];
+    NSString *apple = TX(@"The App Library's own options are in Settings > Home Screen & App Library.");
+    [(PSSpecifier *)rows.firstObject setProperty:([f isKindOfClass:[NSString class]] && f.length ? [NSString stringWithFormat:@"%@%@%@", f, TX(@" "), apple] : apple) forKey:@"footerText"];
     return rows;
 }
 // ... and App Menus (305) the same way, after it: on our Dock page also while MacDock is off (DMRootListController puts it in after the rows below
@@ -316,7 +316,7 @@ static NSArray *DMAppMenusSpecifiers(void);   // (below: App Menus, 305)
     NSString *domain = [sp propertyForKey:@"defaults"], *key = [sp propertyForKey:@"key"], *note = [sp propertyForKey:@"PostNotification"];
     if (![domain isKindOfClass:[NSString class]] || ![key isKindOfClass:[NSString class]] || ![value respondsToSelector:@selector(boolValue)]) return;
     BOOL stored = [[sp propertyForKey:@"msbInvert"] boolValue] ? ![value boolValue] : [value boolValue];
-    MSBDNoteSwitch(domain, key, [[sp propertyForKey:@"msbInvert"] boolValue] ? nil : [sp valueForKey:@"name"], DMHSStored(sp), stored);   // (crash guard: LineSwitch.h; an inverted row's title would say the opposite)
+    MSBDNoteSwitch(domain, key, [[sp propertyForKey:@"msbInvert"] boolValue] ? nil : TXENGLISH(sp, [sp valueForKey:@"name"]), DMHSStored(sp), stored);   // (crash guard: LineSwitch.h; an inverted row's title would say the opposite)
     CFPreferencesSetValue((__bridge CFStringRef)key, stored ? kCFBooleanTrue : kCFBooleanFalse, (__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if ([note isKindOfClass:[NSString class]]) notify_post(note.UTF8String);
@@ -325,7 +325,7 @@ static NSArray *DMAppMenusSpecifiers(void);   // (below: App Menus, 305)
 static DMHomeScreenRows *gHSTarget;
 
 static PSSpecifier *DMHSSwitch(NSString *label, NSString *ident, NSString *domain, NSString *key, BOOL def, BOOL invert, NSString *note) {
-    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:label target:gHSTarget set:@selector(msbdHSSet:specifier:) get:@selector(msbdHSValue:) detail:Nil cell:kPSSwitchCell edit:Nil];
+    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:TX(label) target:gHSTarget set:@selector(msbdHSSet:specifier:) get:@selector(msbdHSValue:) detail:Nil cell:kPSSwitchCell edit:Nil];
     s.identifier = ident;
     [s setProperty:ident forKey:@"id"];
     [s setProperty:domain forKey:@"defaults"];
@@ -333,6 +333,7 @@ static PSSpecifier *DMHSSwitch(NSString *label, NSString *ident, NSString *domai
     [s setProperty:@(def) forKey:@"default"];
     if (invert) [s setProperty:@YES forKey:@"msbInvert"];
     [s setProperty:note forKey:@"PostNotification"];
+    TXKEEPNAME(s, label);
     return s;
 }
 static NSArray *DMHSSpecifiers(void) {
@@ -345,25 +346,25 @@ static NSArray *DMHSSpecifiers(void) {
     PSSpecifier *g = [specClass groupSpecifierWithID:kHSGroupID];
     if (!g) return nil;
     NSMutableString *f = [NSMutableString string];
-    if (dock) [f appendString:@"Swipe down opens the App Library while the status bar shows its Spotlight button, and Spotlight otherwise. "
-                                @"Without Swipe Past Last Page, the Home Screen's pages end at the last one; the App Library opens from its icon in the Dock."];   // (Dock.x)
+    if (dock) [f appendString:TX(@"Swipe down opens the App Library while the status bar shows its Spotlight button, and Spotlight otherwise. "
+                                @"Without Swipe Past Last Page, the Home Screen's pages end at the last one; the App Library opens from its icon in the Dock.")];   // (Dock.x)
     if (bar) {   // (another tweak already hiding them: ours steps aside, OtherTweaks.h, so the switch would do nothing -- say who does it)
-        [f appendString:f.length ? @" Page dots and app names change after a respring." : @"Page dots and app names change after a respring."];
+        [f appendString:f.length ? TX(@" Page dots and app names change after a respring.") : TX(@"Page dots and app names change after a respring.")];
         NSString *dots = MSBDOtherTweakDoing(kMSBDDupPageDots, NO), *names = MSBDOtherTweakDoing(kMSBDDupIconLabels, NO);
-        if (dots) [f appendFormat:@" %@ is hiding the page dots.", dots];
-        if (names) [f appendFormat:@" %@ is hiding the app names.", names];
+        if (dots) [f appendFormat:TX(@" %@ is hiding the page dots."), dots];
+        if (names) [f appendFormat:TX(@" %@ is hiding the app names."), names];
     }
     if (f.length) [g setProperty:f forKey:@"footerText"];
     [out addObject:g];
     if (dock) {
-        [out addObject:DMHSSwitch(@"Swipe Up Does Not Open App Library", @"MSBD_BLOCK_SWIPE_UP", @"com.besiktasliseba.dockmagnification", @"blockSwipeUpLibrary", YES, NO, @"com.besiktasliseba.dockmagnification/prefsChanged")];
-        [out addObject:DMHSSwitch(@"Swipe Down Opens App Library", @"MSBD_SWIPE_DOWN_LIBRARY", @"com.besiktasliseba.macspotlightreplace", @"enabled", YES, NO, @"com.besiktasliseba.dockmagnification/prefsChanged")];
+        [out addObject:DMHSSwitch(TXN(@"Swipe Up Does Not Open App Library"), @"MSBD_BLOCK_SWIPE_UP", @"com.besiktasliseba.dockmagnification", @"blockSwipeUpLibrary", YES, NO, @"com.besiktasliseba.dockmagnification/prefsChanged")];
+        [out addObject:DMHSSwitch(TXN(@"Swipe Down Opens App Library"), @"MSBD_SWIPE_DOWN_LIBRARY", @"com.besiktasliseba.macspotlightreplace", @"enabled", YES, NO, @"com.besiktasliseba.dockmagnification/prefsChanged")];
         // (KT, 1.7.8: iPadOS's own swipe past the last page into the App Library, off unless switched on -- Dock.x DMTrailingPages)
-        [out addObject:DMHSSwitch(@"Swipe Past Last Page Opens App Library", @"MSBD_LAST_PAGE_LIBRARY", @"com.besiktasliseba.dockmagnification", @"lastPageOpensLibrary", NO, NO, @"com.besiktasliseba.dockmagnification/prefsChanged")];
+        [out addObject:DMHSSwitch(TXN(@"Swipe Past Last Page Opens App Library"), @"MSBD_LAST_PAGE_LIBRARY", @"com.besiktasliseba.dockmagnification", @"lastPageOpensLibrary", NO, NO, @"com.besiktasliseba.dockmagnification/prefsChanged")];
     }
     if (bar) {
-        [out addObject:DMHSSwitch(@"Show Page Dots", @"MSBD_SHOW_PAGE_DOTS", @"com.besiktasliseba.macpagedots", @"enabled", NO, YES, @"com.besiktasliseba.macpagedots/prefsChanged")];
-        [out addObject:DMHSSwitch(@"Show App Names", @"MSBD_SHOW_APP_NAMES", @"com.besiktasliseba.maciconlabels", @"enabled", NO, YES, @"com.besiktasliseba.maciconlabels/prefsChanged")];
+        [out addObject:DMHSSwitch(TXN(@"Show Page Dots"), @"MSBD_SHOW_PAGE_DOTS", @"com.besiktasliseba.macpagedots", @"enabled", NO, YES, @"com.besiktasliseba.macpagedots/prefsChanged")];
+        [out addObject:DMHSSwitch(TXN(@"Show App Names"), @"MSBD_SHOW_APP_NAMES", @"com.besiktasliseba.maciconlabels", @"enabled", NO, YES, @"com.besiktasliseba.maciconlabels/prefsChanged")];
     }
     return out;
 }
@@ -389,16 +390,16 @@ static NSArray *DMAppMenusSpecifiers(void) {
     if (!specClass || ![specClass respondsToSelector:@selector(groupSpecifierWithID:)]) return nil;
     if (!gHSTarget) gHSTarget = [DMHomeScreenRows new];
     PSSpecifier *g = [specClass groupSpecifierWithID:kAMGroupID];
-    PSSpecifier *style = DMAMChoice(@"Haptic Touch Menus", @"MSBD_HAPTIC_MENUS", @"com.besiktasliseba.macstatusbar", @"contextMenuStyle", @"mac", @[@"mac", @"stock"], @[@"Mac", @"Stock"],
+    PSSpecifier *style = DMAMChoice(TX(@"Haptic Touch Menus"), @"MSBD_HAPTIC_MENUS", @"com.besiktasliseba.macstatusbar", @"contextMenuStyle", @"mac", @[@"mac", @"stock"], @[TX(@"Mac"), TX(@"Stock")],
         @"com.besiktasliseba.macstatusbar/prefsChanged",
-        @"Mac: Menus look like a Mac’s, with slimmer rows and smaller text and symbols. They adapt to how you use the iPad: with a trackpad or mouse connected, such as the Magic Keyboard, rows are compact like on a Mac; with your finger they stay easy to tap. Stock: The standard iPadOS menus. Applies to the next menu you open.");
+        TX(@"Mac: Menus look like a Mac’s, with slimmer rows and smaller text and symbols. They adapt to how you use the iPad: with a trackpad or mouse connected, such as the Magic Keyboard, rows are compact like on a Mac; with your finger they stay easy to tap. Stock: The standard iPadOS menus. Applies to the next menu you open."));
     if (!g || !style) return nil;
-    g.name = @"App Menus";
+    g.name = TX(@"App Menus");
     return @[g, style,
-             DMHSSwitch(@"Force Quit in App Menus", @"MSBD_FORCE_QUIT_MENU", @"com.besiktasliseba.forcequitmenu", @"enabled", YES, NO, @"com.besiktasliseba.forcequitmenu/prefsChanged"),
-             DMHSSwitch(@"App Size in App Menus", @"MSBD_APP_SIZE_MENU", @"com.besiktasliseba.macappsizemenu", @"enabled", YES, NO, @"com.besiktasliseba.macappsizemenu/prefsChanged"),
-             DMHSSwitch(@"Folder Apps in Folder Menus", @"MSBD_FOLDER_APPS_MENU", @"com.besiktasliseba.macfoldermenu", @"enabled", YES, NO, @"com.besiktasliseba.macfoldermenu/prefsChanged"),
-             DMHSSwitch(@"Add App to Folder in App Menus", @"MSBD_ADD_TO_FOLDER_MENU", @"com.besiktasliseba.macaddtofolder", @"enabled", YES, NO, @"com.besiktasliseba.macaddtofolder/prefsChanged")];
+             DMHSSwitch(TXN(@"Force Quit in App Menus"), @"MSBD_FORCE_QUIT_MENU", @"com.besiktasliseba.forcequitmenu", @"enabled", YES, NO, @"com.besiktasliseba.forcequitmenu/prefsChanged"),
+             DMHSSwitch(TXN(@"App Size in App Menus"), @"MSBD_APP_SIZE_MENU", @"com.besiktasliseba.macappsizemenu", @"enabled", YES, NO, @"com.besiktasliseba.macappsizemenu/prefsChanged"),
+             DMHSSwitch(TXN(@"Folder Apps in Folder Menus"), @"MSBD_FOLDER_APPS_MENU", @"com.besiktasliseba.macfoldermenu", @"enabled", YES, NO, @"com.besiktasliseba.macfoldermenu/prefsChanged"),
+             DMHSSwitch(TXN(@"Add App to Folder in App Menus"), @"MSBD_ADD_TO_FOLDER_MENU", @"com.besiktasliseba.macaddtofolder", @"enabled", YES, NO, @"com.besiktasliseba.macaddtofolder/prefsChanged")];
 }
 static long long DMHSCellType(id sp) {
     SEL c = NSSelectorFromString(@"cellType");

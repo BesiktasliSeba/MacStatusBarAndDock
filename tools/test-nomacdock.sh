@@ -24,11 +24,11 @@ check "test-nomacdock.py keeps its line count past an apostrophe outside comment
 L=common/LineSwitch.h
 awk '/^static void MSBDSetLine\(/,/^}/' $L > "$W/setline"
 check "the line switch's alerts (Could Not Change, Respring to Finish, both pages off) name the line by its title: the Dock's is \"Mac-Style Dock\"" \
-  "grep -q 'static inline NSString \\*MSBDLineTitle(NSString \\*line) { return \\[line isEqualToString:@\"MacDock\"\\] ? @\"Mac-Style Dock\" : line; }' $L \
-   && grep -q '@\"Choicy still keeps %@ %@. Check Choicy.s settings for SpringBoard.\", MSBDLineTitle(line),' \$W/setline \
-   && grep -q 'stringWithFormat:@\"%@ turns on after a respring.\", MSBDLineTitle(line)\\]' \$W/setline \
-   && grep -q 'stringWithFormat:@\"%@ turns off after a respring.\", MSBDLineTitle(line)\\]' \$W/setline \
-   && grep -q 'both pages leave Settings. To turn them back on, use %@.\", MSBDLineTitle(other),' \$W/setline \
+  "grep -q 'static inline NSString \\*MSBDLineTitle(NSString \\*line) { return \\[line isEqualToString:@\"MacDock\"\\] ? TX(@\"Mac-Style Dock\") : line; }' $L \
+   && grep -q '@\"Choicy still keeps %@ %@. Check Choicy.s settings for SpringBoard.\"), MSBDLineTitle(line),' \$W/setline \
+   && grep -q 'stringWithFormat:TX(@\"%@ turns on after a respring.\"), MSBDLineTitle(line)\\]' \$W/setline \
+   && grep -q 'stringWithFormat:TX(@\"%@ turns off after a respring.\"), MSBDLineTitle(line)\\]' \$W/setline \
+   && grep -q 'both pages leave Settings. To turn them back on, use %@.\"), MSBDLineTitle(other),' \$W/setline \
    && ! grep -E 'stringWithFormat:|stringByAppendingFormat:' \$W/setline | grep -q -E '\", (line|other)[],]'"
 
 check "Settings > Dock: the switch at the top reads \"Mac-Style Dock\"; its line is still \"MacDock\" (Choicy's and iCleaner Pro's name for it)" \

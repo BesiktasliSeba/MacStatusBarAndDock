@@ -95,7 +95,7 @@ def sites(F):
                "S6 -apply ends with the magnifier's look; a light's touch down and up tell it (a pointer click keeps the sizes)")
     W, P = F['statusbar/macstatusbarprefs/Resources/Windows.plist'], F['statusbar/macstatusbarprefs/MSBRootListController.m']
     full = "Magnify Traffic Lights: touching a window's buttons with a finger makes them bigger, so you can pick one. Slide to another, lift to use it, or lift away to cancel. " + SENT
-    R['S7'] = (full + '\n\nTap to Enlarge: ' in W and '@"magnifyTrafficLights": @"' + full + '",' in P
+    R['S7'] = (full + '\n\nTap to Enlarge: ' in W and '@"magnifyTrafficLights": TX(@"' + full + '"),' in P
                and 'a finger or the pointer on the lights grows them' in S,
                "S7 Settings says so, the same in the footer and in the search (one switch for the finger and the pointer)")
     shd = method(L, '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {')
@@ -262,7 +262,7 @@ copies = [
     ('S5', 'the hover entry point inlined', mut('statusbar/LightMagnify.h', '__attribute__((noinline)) static BOOL DMLightMagnifyHover(', 'static BOOL DMLightMagnifyHover(')),
     ('S6', "-apply without the magnifier's look", mut('statusbar/StatusBar.x', '    DMLightMagnifyCheck(self.container);   // (Magnify', '    // (Magnify')),
     ('S6', 'a touch up not told', mut('statusbar/StatusBar.x', '- (void)up { DMLightMagnifyClick(self.container, NO); self.lit = NO; }', '- (void)up { self.lit = NO; }')),
-    ('S7', 'the search text without the pointer', mut('statusbar/macstatusbarprefs/MSBRootListController.m', ' ' + SENT + '",', '",')),
+    ('S7', 'the search text without the pointer', mut('statusbar/macstatusbarprefs/MSBRootListController.m', ' ' + SENT + '"),', '"),')),
     ('S8', 'the sendEvent: pass-through not transparent', mut('tools/crashmap-rules.txt', '^_*DMLightMagnifySendEvent$ transparent', '^_*DMLightMagnifySendEventNot$ transparent')),
     ('S8', "a section of the pointer's taken by the traffic lights' rule", mut('statusbar/LightMagnify.h', '// ---- the pointer (1.8.8)', '// ---- the pointer (1.8.8) of the traffic lights')),
     ('S8', "a name of the pointer's taken by another rule", mut('tools/crashmap-rules.txt', '\nfile MacStatusBarCore ^LightMagnify\\.h$ magnifyTrafficLights', '\nsym MacStatusBarCore pointerAt windowingEnabled\nfile MacStatusBarCore ^LightMagnify\\.h$ magnifyTrafficLights')),

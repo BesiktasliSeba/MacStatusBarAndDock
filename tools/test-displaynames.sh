@@ -20,7 +20,7 @@ cat "$W/a.out"
 # ---- the places
 PAGE=../statusbar/macstatusbarprefs/MSBDisplaysController.m; CELLS=../statusbar/macstatusbarprefs/MSBDisplaysCells.m; REG=../statusbar/MSBDDisplayRegistry.m; SB=../statusbar/DisplayPrefs.h
 check "a display is named by the one function everywhere (its own name only where the user's is edited)" \
-  "[ \$(cat $PAGE $CELLS $REG ../statusbar/*.x ../statusbar/*.m | grep -c 'MSBDDispStoreOwnName(') = 2 ] && [ \$(grep -c 'MSBDDispStoreName(\|MSBDDispStoreTold(\|MSBDispWhich(' $PAGE) -ge 8 ] && [ \$(grep -c 'stringWithFormat:@\"\(Forget %@?\|Same Display as %@?\|Same Display as %@.u2026\)\", MSBDispWhich(' $PAGE) = 3 ] && [ \$(grep -c 'MSBDDispStoreName(' $REG) = 3 ]"
+  "[ \$(cat $PAGE $CELLS $REG ../statusbar/*.x ../statusbar/*.m | grep -c 'MSBDDispStoreOwnName(') = 2 ] && [ \$(grep -c 'MSBDDispStoreName(\|MSBDDispStoreTold(\|MSBDispWhich(' $PAGE) -ge 8 ] && [ \$(grep -c 'stringWithFormat:TX(@\"\(Forget %@?\|Same Display as %@?\|Same Display as %@.u2026\)\"), MSBDispWhich(' $PAGE) = 3 ] && [ \$(grep -c 'MSBDDispStoreName(' $REG) = 3 ]"
 check "the Display menu and the Display Settings window have the line under the name" "[ \$(grep -c 'NSString \*mode = DMDispLineText(' $REG) = 2 ]"
 menurow() {   # <MSBDDisplayRegistry.m>: the menu's first row is the name alone, the size and picture size a row under it
   fn '__attribute__((noinline)) static void DMDispMenuOpen(UIButton *btn) {' "$1" > "$W/mr" && grep -qF 'NSString *line = MSBDDispStoreName(MSBDDispStoreAll(), display);' "$W/mr" && ! grep -q ' line = \[NSString' "$W/mr" \
@@ -39,7 +39,7 @@ check "Return and leaving the page write it; the page is not built again while i
   "fn '- (BOOL)textFieldShouldReturn:' $CELLS | grep -q . || grep -q 'textFieldShouldReturn:(UITextField \*)f { \[f resignFirstResponder\]; return NO; }' $CELLS; [ \$(grep -c 'viewWillDisappear:(BOOL)animated { \[self.view endEditing:YES\];' $PAGE) = 2 ] && [ \$(grep -c 'if (MSBDispTyping(self)) return;\|if (!MSBDispTyping(self)) {' $PAGE) = 2 ]"
 check "the 9th display never pushes out one that has a name before a plain one; two at once are noted as two" \
   "fn 'static BOOL DMDispHasOwn(' $SB | grep -q 'MSBDDispStoreGivenName(all, display)' && fn '__attribute__((noinline)) static void DMDispRegistryUpdate(' $SB | grep -q 'info\[@MSBD_DISP_WITH_KEY\] = '"
-check "joining and forgetting ask first" "grep -q 'message:@MSBD_DISP_TEXT_SAME_ASK' $PAGE && [ \$(grep -c 'MSBDDispStoreJoin(' $PAGE) = 1 ]"
+check "joining and forgetting ask first" "grep -q 'message:TX(@MSBD_DISP_TEXT_SAME_ASK)' $PAGE && [ \$(grep -c 'MSBDDispStoreJoin(' $PAGE) = 1 ]"
 # ---- made to fail
 mutant() {   # <what> <file> <text> <in its place>
   local d; d=$(mktemp -d "$W/m.XXXXXX"); cp -R ../common "$d/common"

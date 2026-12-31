@@ -7,7 +7,10 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = MacStatusBarSettings
 
 MacStatusBarSettings_FILES = StatusBarSettingsRow.x SidebarRows18.x SidebarModel18.m SidebarHide18.m MSBDSettingsProbe.m
-MacStatusBarSettings_CFLAGS = -fobjc-arc
+# (the translated texts of our pages in Settings: common/texts.mk)
+MSBD_TEXTS_ROOT = ../..
+include $(MSBD_TEXTS_ROOT)/common/texts.mk
+MacStatusBarSettings_CFLAGS = -fobjc-arc $(MSBD_TEXTS_CFLAGS)
 MacStatusBarSettings_FRAMEWORKS = UIKit
 MacStatusBarSettings_PRIVATE_FRAMEWORKS = Preferences
 

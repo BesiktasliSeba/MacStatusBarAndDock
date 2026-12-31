@@ -148,7 +148,7 @@ check('MSBAnimateSpring(kMSBDSpringArrive,' in opn and 'MSBAnimateSpring(kMSBDSp
       and 'MSBAnimateSpring(kMSBDSpringLetGo,' in rst and 'usingSpringWithDamping' not in M + L,
       "L17 the lights grow and go back with the shared springs (common/MotionSprings.h), under a finger, a pointer and the external display's cursor")
 W, P, I = rd('statusbar/macstatusbarprefs/Resources/Windows.plist'), rd('statusbar/macstatusbarprefs/MSBRootListController.m'), rd('statusbar/MSBDCoreInit.x')
-m = re.search(r'@"tapEnlargesTrafficLights": @"(Tap to Enlarge: [^"]+)",', P)
+m = re.search(r'@"tapEnlargesTrafficLights": TX\(@"(Tap to Enlarge: [^"]+)"\),', P)
 row = re.search(r'<dict>(?:(?!<dict>).)*<string>tapEnlargesTrafficLights</string>.*?</dict>', W, re.S)
 check(m and m.group(1) + '</string>' in W and row and '<string>Tap to Enlarge</string>' in row.group(0) and '<true/>' in row.group(0) and W.find('<string>magnifyTrafficLights</string>') < row.start()
       and 'BOOL stays = YES;' in I and 'gLightTapStays = stays;' in I and 'static BOOL gLightTapStays = YES;' in M

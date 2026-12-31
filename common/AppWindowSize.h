@@ -25,6 +25,10 @@
 #include <math.h>
 #include <string.h>
 #include "WindowSize.h"
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TXC8
+#define TXC8(english) (english)
+#endif
 
 #define kMSBDAppWindowSizesKey "appWindowSizes"   // (com.besiktasliseba.macstatusbar: a dictionary, bundle id -> choice text; absent: no app)
 #define kMSBDAppWindowSizesMax 200                // (the most entries read, and the most Settings lists)
@@ -247,7 +251,7 @@ static inline const char *MSBDAppSizeFooter(int s) {
 static inline void MSBDAppSizesCountText(CFIndex n, char *out, size_t len) {
     if (!out || !len) return;
     if (n <= 0) out[0] = 0;
-    else snprintf(out, len, n == 1 ? "%ld App" : "%ld Apps", (long)n);
+    else snprintf(out, len, n == 1 ? TXC8("%ld App") : TXC8("%ld Apps"), (long)n);
 }
 // Add App takes another app while fewer than 200 are listed (the read rule reads 200 at most, so every app Settings lists is one SpringBoard reads).
 static inline bool MSBDAppSizesCanAdd(CFIndex listed) { return listed >= 0 && listed < kMSBDAppWindowSizesMax; }

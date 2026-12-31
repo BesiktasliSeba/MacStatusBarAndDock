@@ -136,19 +136,19 @@ win = items("Windows")
 wb = [g for g, r in groups(win) if g.get("id") == "WINDOW_BEHAVIOR_GROUP"]
 mt = [g for g, r in groups(win) if g.get("label") == "Multitasking"]
 check("Windows & Multitasking: Window Behavior's footer says what Esc Ends Typing in Windows does", len(wb) == 1 and "Esc Ends Typing in Windows:" in (wb[0].get("footerText") or ""))
-check("  ... and the page composes that sentence when it builds the footer", '@"escEndsTyping": @"Esc Ends Typing in Windows:' in src("statusbar/macstatusbarprefs/MSBRootListController.m"))
+check("  ... and the page composes that sentence when it builds the footer", '@"escEndsTyping": TX(@"Esc Ends Typing in Windows:' in src("statusbar/macstatusbarprefs/MSBRootListController.m"))
 check("  ... Multitasking's footer says what Mix Audio Between Apps does", len(mt) == 1 and "Mix Audio Between Apps" in (mt[0].get("footerText") or ""))
 
 # the rows made in code on Apple's pages (App Menus: Home Screen & Dock / Home Screen & Multitasking on 15/16, our Dock page on 17/18; Apple Apps:
 # App Store, Display & Brightness, General)
 for label, rid, dom, key, dflt, note, rel in CODE_MOVES:
     s = src(rel)
-    pat = r'@"%s",\s*@"%s",\s*@"%s",\s*@"%s",\s*%s\b[^;]*@"%s"' % tuple(re.escape(v) for v in (label, rid, dom, key, dflt, note))
+    pat = r'@"%s"\)?,\s*@"%s",\s*@"%s",\s*@"%s",\s*%s\b[^;]*@"%s"' % tuple(re.escape(v) for v in (label, rid, dom, key, dflt, note))
     check("%s: made in %s with the same domain, key, default and notification" % (label, rel), re.search(pat, s) is not None)
 dsr = src("dock/dockmagnificationsettings/DockSettingsRow.x")
 check("Haptic Touch Menus: made with App Menus, the same domain, key, default (mac) and choices",
-      re.search(r'@"Haptic Touch Menus",\s*@"MSBD_HAPTIC_MENUS",\s*@"%s",\s*@"contextMenuStyle",\s*@"mac"' % re.escape(B), dsr) is not None
-      and '@[@"mac", @"stock"]' in dsr and '@[@"Mac", @"Stock"]' in dsr)
+      re.search(r'@"Haptic Touch Menus"\),\s*@"MSBD_HAPTIC_MENUS",\s*@"%s",\s*@"contextMenuStyle",\s*@"mac"' % re.escape(B), dsr) is not None
+      and '@[@"mac", @"stock"]' in dsr and '@[TX(@"Mac"), TX(@"Stock")]' in dsr)
 dmr = src("dock/dockmagnificationprefs/DMRootListController.m")
 check("App Menus on our Dock page on 17/18 stays while MacDock is off (put in after the rows below the switch are hidden)",
       "msbdAppMenusSpecifiersForOwnPage" in dsr and dmr.find('NSSelectorFromString(@"msbdAppMenusSpecifiersForOwnPage")') > dmr.find("[self msbd_hideRowsWhenLineOff:specs ") > 0)

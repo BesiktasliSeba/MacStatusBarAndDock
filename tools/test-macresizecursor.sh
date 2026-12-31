@@ -113,8 +113,8 @@ check('S7 the crash guard: the piece resizePointers (not the switch: its default
 own = fn(P, 'NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {')
 mac = own[own.find('if ([MSPointerStyle() isEqualToString:@"mac"]) {'):]
 check('S8 the Pointer page says it only where it is known true, under its switch: Stage Manager windows on iPadOS 18; our engines\' resize corners everywhere',
-      "[gr setProperty:osMajor >= 18 ? @\"Shows macOS's resize pointers at the edges and corners of Stage Manager windows and at the resize corners of Aerial, Zetsu and MilkyWay4 windows.\"" in mac
-      and ": @\"Shows macOS's resize pointers at the resize corners of Aerial, Zetsu and MilkyWay4 windows.\" forKey:@\"footerText\"];" in mac
+      "[gr setProperty:osMajor >= 18 ? TX(@\"Shows macOS's resize pointers at the edges and corners of Stage Manager windows and at the resize corners of Aerial, Zetsu and MilkyWay4 windows.\")" in mac
+      and ": TX(@\"Shows macOS's resize pointers at the resize corners of Aerial, Zetsu and MilkyWay4 windows.\") forKey:@\"footerText\"];" in mac
       and 'static long osMajor = 0; if (!osMajor) osMajor = (long)[[NSProcessInfo processInfo] operatingSystemVersion].majorVersion;' in mac
       and "resize pointers" not in own[:own.find('if ([MSPointerStyle() isEqualToString:@"mac"]) {')])
 gsec = F[F.find("// ---- our window engines' grips"):F.find('// ---- on / off')]
@@ -238,11 +238,11 @@ check('W6 SpringBoard off: the follow ends before anything is read, said or walk
       'if (!gRZOn) return;   // (off: nothing more' in fo and before(fo, 'if (!gRZOn) return;', 'if (gRZSaid) {') and before(fo, 'return;\n    }\n    if (!gRZOn) return;', 'DMRZGripsFollow();   // (F51b: an engine window'))
 rz = mac[mac.find('PSSpecifier *gr = [PSSpecifier groupSpecifierWithName:nil];'):mac.find('if (MSBDHypervisorCapable()) {')]
 check('W7 Settings: the Mac Resize Pointers switch on the pointer page, with the Mac pointer only, after Pointer Style\'s note and before Hide in Virtual Mac; our preferences, the prefsChanged note (live), the default per iPadOS by the same rule as SpringBoard\'s',
-      '[PSSpecifier preferenceSpecifierNamed:@"Mac Resize Pointers" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];' in rz
+      '[PSSpecifier preferenceSpecifierNamed:TX(@"Mac Resize Pointers") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];' in rz
       and '[rz setProperty:@MSBD_RZ_PREF_KEY forKey:@"key"];' in rz and '[rz setProperty:MP_DOMAIN forKey:@"defaults"];' in rz
       and '[rz setProperty:@(MSBDResizePointersDefault(osMajor)) forKey:@"default"];' in rz and '[rz setProperty:MP_NOTIFY forKey:@"PostNotification"];' in rz
       and '[rz setIdentifier:@"MAC_RESIZE_POINTERS"];' in rz and before(mac, 'NSString *note = MSPointerStatusNoteIs(&noteKind);', 'PSSpecifier *gr = [PSSpecifier groupSpecifierWithName:nil];')
-      and '#include "../common/MacResizeCursor.h"' in P and P.count('Mac Resize Pointers" target') == 1
+      and '#include "../common/MacResizeCursor.h"' in P and P.count('Mac Resize Pointers") target') == 1
       and '#define MP_NOTIFY @"com.besiktasliseba.macstatusbar/prefsChanged"' in P and '#define MP_DOMAIN @"com.besiktasliseba.macstatusbar"' in P)
 sys.exit(1 if fails else 0)
 PY

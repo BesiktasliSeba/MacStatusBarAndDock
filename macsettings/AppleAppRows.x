@@ -92,11 +92,11 @@ void MTSGuardOwnAgain(void);     // ... and tries again
 static void AARSearchFooterFollows(PSListController *page);
 // The Settings Search group's footer; first what the search's guard switched off, while it is off (common/IndexGuard.h, 1.9.5).
 static NSString *AARSearchFooter(void) {
-    NSString *says = @"Search Field in Settings puts a search field at the top of the Settings sidebar, as on a Mac. Show Tweak Settings in Search: Settings search also finds the settings of your other tweaks.";
+    NSString *says = TX(@"Search Field in Settings puts a search field at the top of the Settings sidebar, as on a Mac. Show Tweak Settings in Search: Settings search also finds the settings of your other tweaks.");
     BOOL ownOut = MTSGuardLeftOwnOut();
-    if (!ownOut) says = [says stringByAppendingString:@" MacStatusBar&Dock's own settings are always found."];
-    else says = [@MSBD_INDEX_OWN_TEXT "\n\n" stringByAppendingString:says];
-    return MSBDIndexGuardOff(kMSBDIndexSearch) ? [@MSBD_INDEX_SEARCH_TEXT "\n\n" stringByAppendingString:says] : says;
+    if (!ownOut) says = [says stringByAppendingString:TX(@" MacStatusBar&Dock's own settings are always found.")];
+    else says = [TX(@MSBD_INDEX_OWN_TEXT) stringByAppendingFormat:@"\n\n%@", says];
+    return MSBDIndexGuardOff(kMSBDIndexSearch) ? [TX(@MSBD_INDEX_SEARCH_TEXT) stringByAppendingFormat:@"\n\n%@", says] : says;
 }
 @implementation AARPrefs
 - (id)readPreferenceValue:(PSSpecifier *)spec { return @(AARStoredBool(spec)); }
@@ -104,7 +104,7 @@ static NSString *AARSearchFooter(void) {
     NSString *domain = [spec propertyForKey:@"defaults"], *key = [spec propertyForKey:@"key"], *note = [spec propertyForKey:@"PostNotification"];
     if (![domain isKindOfClass:[NSString class]] || ![key isKindOfClass:[NSString class]] || ![value respondsToSelector:@selector(boolValue)]) return;
     BOOL on = [value boolValue];
-    MSBDNoteSwitch(domain, key, spec.name, AARStoredBool(spec), on);   // (crash guard: LineSwitch.h)
+    MSBDNoteSwitch(domain, key, TXENGLISH(spec, spec.name), AARStoredBool(spec), on);   // (crash guard: LineSwitch.h)
     CFPreferencesSetValue((__bridge CFStringRef)key, on ? kCFBooleanTrue : kCFBooleanFalse, (__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if ([note isKindOfClass:[NSString class]] && note.length) notify_post(note.UTF8String);
@@ -127,7 +127,7 @@ static NSString *AARSearchFooter(void) {
 // ---- identifiers of their own now, 1.9.0's were the labels) ----
 #define kAARSwitchCell 6
 static PSSpecifier *AARSwitch(AARPrefs *prefs, NSString *label, NSString *ident, NSString *domain, NSString *key, BOOL def, NSString *note) {
-    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:label target:prefs set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:Nil cell:kAARSwitchCell edit:Nil];
+    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:TX(label) target:prefs set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:Nil cell:kAARSwitchCell edit:Nil];
     s.identifier = ident;
     [s setProperty:ident forKey:@"id"];
     [s setProperty:domain forKey:@"defaults"];
@@ -135,6 +135,7 @@ static PSSpecifier *AARSwitch(AARPrefs *prefs, NSString *label, NSString *ident,
     [s setProperty:@(def) forKey:@"default"];
     [s setProperty:note forKey:@"PostNotification"];
     [s setProperty:@YES forKey:@"msbdAppleAppRow"];   // (marks it as ours: -setPreferenceValue: above looks only at ours)
+    TXKEEPNAME(s, label);
     return s;
 }
 static PSSpecifier *AARGroup(NSString *ident, NSString *title, NSString *footer) {
@@ -144,21 +145,21 @@ static PSSpecifier *AARGroup(NSString *ident, NSString *title, NSString *footer)
     return g;
 }
 static NSArray *AARUpdatesTabRows(AARPrefs *p, BOOL titled) {
-    return @[AARGroup(@"MSBD_APPSTORE_GROUP", titled ? @"App Store" : nil, @"The Updates tab replaces the Arcade tab."),
-             AARSwitch(p, @"Updates Tab in App Store", @"MSBD_APPSTORE_UPDATES_TAB", @"com.besiktasliseba.macstatusbar", @"appStoreUpdatesTab", YES, @"com.besiktasliseba.macstatusbar/prefsChanged")];
+    return @[AARGroup(@"MSBD_APPSTORE_GROUP", titled ? TX(@"App Store") : nil, TX(@"The Updates tab replaces the Arcade tab.")),
+             AARSwitch(p, TXN(@"Updates Tab in App Store"), @"MSBD_APPSTORE_UPDATES_TAB", @"com.besiktasliseba.macstatusbar", @"appStoreUpdatesTab", YES, @"com.besiktasliseba.macstatusbar/prefsChanged")];
 }
 static NSArray *AARRows(AARPage kind, AARPrefs *p) {
     switch (kind) {
         case AARStore: return AARStoreHasRow() ? AARUpdatesTabRows(p, NO) : @[];
         case AARDisplay:
-            return @[AARGroup(@"MSBD_LARGE_TITLES_GROUP", nil, @"Apple's apps, such as Notes, Mail and Files, show a compact title bar instead of a large title, as on a Mac. Applies the next time an app opens."),
-                     AARSwitch(p, @"Hide Large Titles", @"MSBD_HIDE_LARGE_TITLES", @"com.besiktasliseba.maclargetitles", @"enabled", YES, @"com.besiktasliseba.maclargetitles/prefsChanged")];
+            return @[AARGroup(@"MSBD_LARGE_TITLES_GROUP", nil, TX(@"Apple's apps, such as Notes, Mail and Files, show a compact title bar instead of a large title, as on a Mac. Applies the next time an app opens.")),
+                     AARSwitch(p, TXN(@"Hide Large Titles"), @"MSBD_HIDE_LARGE_TITLES", @"com.besiktasliseba.maclargetitles", @"enabled", YES, @"com.besiktasliseba.maclargetitles/prefsChanged")];
         case AARGeneral: {
             if (AAROS() >= 18) return AARUpdatesTabRows(p, YES);   // (iPadOS 18's Settings is SwiftUI and has its own search field: SidebarSearch.x and TweakSearch.x hook nothing there, so the two switches did nothing)
-            PSSpecifier *tweaks = AARSwitch(p, @"Show Tweak Settings in Search", @"SEARCH_TWEAK_SETTINGS", @"com.besiktasliseba.macsettings", @"sidebarTweaks", NO, @"com.besiktasliseba.macsettings/searchChanged");
+            PSSpecifier *tweaks = AARSwitch(p, TXN(@"Show Tweak Settings in Search"), @"SEARCH_TWEAK_SETTINGS", @"com.besiktasliseba.macsettings", @"sidebarTweaks", NO, @"com.besiktasliseba.macsettings/searchChanged");
             [tweaks setProperty:@(AARSearchFieldOn()) forKey:@"enabled"];
-            NSArray *rows = @[AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", AARSearchFooter()),
-                              AARSwitch(p, @"Search Field in Settings", @"MSBD_SIDEBAR_SEARCH", @"com.besiktasliseba.macsettings", @"sidebarSearch", YES, @"com.besiktasliseba.macsettings/searchChanged"),
+            NSArray *rows = @[AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", TX(@"Settings Search"), AARSearchFooter()),
+                              AARSwitch(p, TXN(@"Search Field in Settings"), @"MSBD_SIDEBAR_SEARCH", @"com.besiktasliseba.macsettings", @"sidebarSearch", YES, @"com.besiktasliseba.macsettings/searchChanged"),
                               tweaks];
             return AARStoreHasRow() ? rows : [rows arrayByAddingObjectsFromArray:AARUpdatesTabRows(p, YES)];
         }

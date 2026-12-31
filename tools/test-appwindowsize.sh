@@ -92,7 +92,7 @@ mtf "Settings' write rebuilding the list (an entry it cannot read, a future choi
 mtf "Medium's footer naming Window Size's Default (amendment 2)" 's/(        case MSBDAppSizeFill: return "The window fills the desktop.";\n)/$1        case MSBDAppSizeMedium: return "Medium is Window Size\x27s Default.";\n/'
 mtf "a sixth choice on the app's page (Custom)" 's/        case 4: return MSBDAppSizeIPhone;\n/        case 4: return MSBDAppSizeIPhone;\n        case 5: return 6;\n/'
 mtf "the 200 limit off (Add App with 200 listed)" 's/return listed >= 0 && listed < kMSBDAppWindowSizesMax;/return listed >= 0;/'
-mtf "the row's count \"1 Apps\"" 's/n == 1 \? "%ld App" : "%ld Apps"/"%ld Apps"/'
+mtf "the row's count \"1 Apps\"" 's/n == 1 \? TXC8\("%ld App"\) : TXC8\("%ld Apps"\)/"%ld Apps"/'
 mtf "Remove App leaving the entry (None writes nothing)" 's/        \} else if \(choice == MSBDAppSizeNone\) CFDictionaryRemoveValue\(d, bundle\);\n/        }\n/'
 
 # ---- C2 (design 5.1): Aerial, Zetsu, MilkyWay4 in StatusBar.x, the crash piece's rules ----------------------------------------------------------
@@ -808,7 +808,7 @@ wb=[x for x in it if x.get('id')=='WINDOW_BEHAVIOR_GROUP'][0]
 para="New Windows Open at Fill: new windows fill the desktop, and Fit to Window doesn't tile them. Apps with their own size open at that size."
 code=open(sys.argv[2]).read()
 ok = ws.get('staticTextMessage')=="The size an app's window opens at. A window that opens where it last was keeps its size. Apps in App Window Sizes open at their own size." \
-  and wb.get('footerText','').split('\n\n')[0]==para and ('@"newWindowsFill": @"%s",' % para) in code \
+  and wb.get('footerText','').split('\n\n')[0]==para and ('@"newWindowsFill": TX(@"%s"),' % para) in code \
   and '{ "WINDOW_SIZE", "Window Size", "The size a new window on this display opens at. Apps in App Window Sizes open at their own size.", kMSBDRowChoice,' in open(sys.argv[3]).read()
 sys.exit(0 if ok else 1)
 PY
@@ -816,13 +816,13 @@ PY
 c4_list() {
   f1 '- (NSMutableArray *)specifiers {' <(awk '/^@implementation MSBAppSizesController/{f=1} f' "$1/A") > "$1/ls" && [ -s "$1/ls" ] \
     && grep -qF 'NSDictionary *listed = MSBASListed(), *installed = MSBASInstalledApps();' "$1/ls" \
-    && python3 -I -c 'import sys; sys.exit(0 if sys.argv[2] in open(sys.argv[1]).read() else 1)' "$1/ls" $'\t\tif (listed.count) {   // (the list\'s group only with apps in it: its footer points at them)\n\t\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];\n\t\t\t[g setProperty:@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them." forKey:@"footerText"];\n\t\t\t[s addObject:g];\n\t\t}\n' \
+    && python3 -I -c 'import sys; sys.exit(0 if sys.argv[2] in open(sys.argv[1]).read() else 1)' "$1/ls" $'\t\tif (listed.count) {   // (the list\'s group only with apps in it: its footer points at them)\n\t\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:TX(@"Apps")]; TXKEEPID(g, @"Apps");\n\t\t\t[g setProperty:TX(@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them.") forKey:@"footerText"];\n\t\t\t[s addObject:g];\n\t\t}\n' \
     && [ "$(grep -c 'footerText' "$1/ls")" = 3 ] && [ "$(grep -c 'groupSpecifierWithName' "$1/ls")" = 2 ] \
     && grep -qF 'return [(installed[x] ?: x) localizedCaseInsensitiveCompare:(installed[y] ?: y)];' "$1/ls" \
     && grep -qF 'PSSpecifier *r = [PSSpecifier preferenceSpecifierNamed:name ?: b target:self set:NULL get:@selector(msbAppValue:) detail:[MSBAppSizeController class] cell:PSLinkListCell edit:Nil];' "$1/ls" \
     && grep -qF '[r setProperty:b forKey:kMSBASBundleKey];' "$1/ls" && grep -qF 'if (!name) [r setProperty:[MSBAppSizeMissingCell class] forKey:@"cellClass"];' "$1/ls" \
     && grep -qF '[UIImage _applicationIconImageForBundleIdentifier:b format:0 scale:scale];' "$1/ls" \
-    && f1 '- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {' "$1/A" | grep -qxF '	self.detailTextLabel.text = @"Not Installed";' \
+    && f1 '- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {' "$1/A" | grep -qxF '	self.detailTextLabel.text = TX(@"Not Installed");' \
     && f1 '- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid specifier:(PSSpecifier *)specifier {' "$1/A" | grep -qF 'initWithStyle:UITableViewCellStyleSubtitle' \
     && f1 '- (id)msbAppValue:(PSSpecifier *)spec {' "$1/A" > "$1/av" && order 'if ([spec propertyForKey:@"cellClass"]) return nil;' 'MSBDAppSizeTitle(MSBASChoiceIn(MSBASListed(), b))' "$1/av" \
     && f1 'static NSDictionary<NSString *, NSString *> *MSBASInstalledApps(void) {' "$1/A" | grep -qF 'SEL all = NSSelectorFromString(@"allInstalledApplications");'
@@ -834,7 +834,7 @@ c4_altlist() {
     && ! grep -q 'objc_allocateClassPair\|class_addMethod\|objc_registerClassPair\|class_setSuperclass' "$1/A" \
     && ! grep -q '@interface[^(]*:[^<]*ATL\|@interface ATL\|@implementation ATL\|objc_getClass("ATL' "$1/A" \
     && f1 '- (NSMutableArray *)specifiers {' <(awk '/^@implementation MSBAppSizesController/{f=1} f' "$1/A") > "$1/ls" \
-    && grep -qF 'PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:@"Add App…" target:self set:@selector(msbPickedApp:specifier:) get:@selector(msbPickerApp:) detail:picker cell:PSLinkListCell edit:Nil];' "$1/ls" \
+    && grep -qF 'PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:TX(@"Add App…") target:self set:@selector(msbPickedApp:specifier:) get:@selector(msbPickerApp:) detail:picker cell:PSLinkListCell edit:Nil];' "$1/ls" \
     && grep -qF '[a setProperty:MSBDPickerSections(@[@{ @"sectionType": @"Visible" }]) forKey:@"sections"];' "$1/ls" && grep -qF '[a setProperty:@YES forKey:@"useSearchBar"];' "$1/ls" \
     && grep -qF '[a setProperty:@YES forKey:@"hideSearchBarWhileScrolling"];' "$1/ls" && grep -qF '[a setIdentifier:@"APP_SIZES_ADD"];' "$1/ls" \
     && grep -qxF -- '- (id)msbPickerApp:(PSSpecifier *)spec { return nil; }   // (no app checked: the picker opens clean every time)' "$1/A" \
@@ -845,9 +845,9 @@ c4_noaltlist() {
     && awk '/^\t\tClass picker = MSBASPickerClass\(\);$/ {getline; if ($0 == "\t\tif (picker) {") p=NR; next} p && /^\t\t}$/ && !e {e=NR}
             /PSSpecifier \*ag = \[PSSpecifier groupSpecifierWithName:nil\];/ {g=NR} /Apps you add here open/ {m=NR} /You can add up to 200 apps\./ {y=NR} /\[s addObject:a\];/ {a=NR}
             END {exit !(p && g > p && m > g && y > m && a > y && e > a)}' "$1/ls" \
-    && grep -qxF '			if (!listed.count) [ag setProperty:@"Apps you add here open at their own size instead of Window Size." forKey:@"footerText"];   // (an empty list: Add App'"'"'s own line)' "$1/ls" \
+    && grep -qxF '			if (!listed.count) [ag setProperty:TX(@"Apps you add here open at their own size instead of Window Size.") forKey:@"footerText"];   // (an empty list: Add App'"'"'s own line)' "$1/ls" \
     && grep -qxF '			BOOL canAdd = MSBDAppSizesCanAdd((CFIndex)listed.count);' "$1/ls" \
-    && grep -qxF '			if (!canAdd) [ag setProperty:@"You can add up to 200 apps." forKey:@"footerText"];' "$1/ls" && grep -qxF '			[a setProperty:@(canAdd) forKey:@"enabled"];' "$1/ls" \
+    && grep -qxF '			if (!canAdd) [ag setProperty:TX(@"You can add up to 200 apps.") forKey:@"footerText"];' "$1/ls" && grep -qxF '			[a setProperty:@(canAdd) forKey:@"enabled"];' "$1/ls" \
     && [ "$(grep -c 'MSBASPickerClass()' "$1/A")" = 3 ] && ! grep -q 'needs AltList' "$1/A" \
     && f1 '- (void)msbOpenPickedNextTurn {' "$1/A" | grep -qxF '	UIViewController *picker = [self msbPickerOnTop] ? MSBSSPageIn(nav.topViewController, MSBASPickerClass()) : nil;'   # (S1-F1: the third read, nil-safe: MSBSSPageIn gives nil for Nil)
 }
@@ -876,10 +876,10 @@ c4_appear() {
 }
 c4_page() {
   f1 '- (NSMutableArray *)specifiers {' <(awk '/^@implementation MSBAppSizeController$/{f=1} f' "$1/A") > "$1/pg" && [ -s "$1/pg" ] \
-    && grep -qF 'int now = b ? MSBASChoiceIn(MSBASListed(), b) : MSBDAppSizeNone;' "$1/pg" && grep -qF 'PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Opens At"];' "$1/pg" \
+    && grep -qF 'int now = b ? MSBASChoiceIn(MSBASListed(), b) : MSBDAppSizeNone;' "$1/pg" && grep -qF 'PSSpecifier *g = [PSSpecifier groupSpecifierWithName:TX(@"Opens At")];' "$1/pg" \
     && grep -qF 'const char *footer = MSBDAppSizeFooter(now);' "$1/pg" && grep -qF 'for (int i = 0; MSBDAppSizeChoiceAt(i) != MSBDAppSizeNone; i++) {' "$1/pg" \
-    && grep -qF 'preferenceSpecifierNamed:@(MSBDAppSizeTitle(c)) target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];' "$1/pg" \
-    && grep -qF 'if (c == now) [r setProperty:@YES forKey:@"msbChecked"];' "$1/pg" && order 'if (MSBDAppSizeValid(now)) {' 'PSSpecifier *d = [PSSpecifier preferenceSpecifierNamed:@"Remove App"' "$1/pg" \
+    && grep -qF 'preferenceSpecifierNamed:TX(@(MSBDAppSizeTitle(c))) target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];' "$1/pg" \
+    && grep -qF 'if (c == now) [r setProperty:@YES forKey:@"msbChecked"];' "$1/pg" && order 'if (MSBDAppSizeValid(now)) {' 'PSSpecifier *d = [PSSpecifier preferenceSpecifierNamed:TX(@"Remove App")' "$1/pg" \
     && ! grep -qi 'custom' "$1/pg" && grep -qF 'c.textLabel.textColor = [UIColor systemRedColor];' "$1/A" \
     && grep -qF 'c.accessoryType = [[sp propertyForKey:@"msbChecked"] boolValue] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;' "$1/A"
 }
@@ -980,9 +980,9 @@ c4mtf "the page writing another key too" A 's/(\tMSBASWrite\(b, c\);\n)/$1\tCFPr
 c4mtf "Remove App not back to the list (one page back)" A 's/\tif \(list\) \[nav popToViewController:list animated:YES\];\n\telse \[nav popViewControllerAnimated:YES\];/\t[nav popViewControllerAnimated:YES];/'
 c4mtf "Remove App shown before the app has a size" A 's/\t\tif \(MSBDAppSizeValid\(now\)\) \{   \/\/ \(only once the app has a size\)/\t\tif (1) {/'
 c4mtf "a page opened from Add App with Medium checked (something shown as stored)" A 's/int now = b \? MSBASChoiceIn\(MSBASListed\(\), b\) : MSBDAppSizeNone;/int now = b \&\& MSBASChoiceIn(MSBASListed(), b) != MSBDAppSizeNone ? MSBASChoiceIn(MSBASListed(), b) : MSBDAppSizeMedium;/'
-c4mtf "the uninstalled row's words changed (not the Go menu's)" A 's/self.detailTextLabel.text = \@"Not Installed";/self.detailTextLabel.text = \@"Missing";/'
+c4mtf "the uninstalled row's words changed (not the Go menu's)" A 's/self.detailTextLabel.text = TX\(\@"Not Installed"\);/self.detailTextLabel.text = \@"Missing";/'
 c4mtf "\"Not Installed\" on the right (not under the name)" A 's/return \[super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid specifier:specifier\];/return [super initWithStyle:style reuseIdentifier:rid specifier:specifier];/'
-c4mtf "the list's footer with no apps listed (the finding: \"These apps...\" over nothing)" A 's/\t\tif \(listed.count\) \{[^\n]*\n\t\t\tPSSpecifier \*g = \[PSSpecifier groupSpecifierWithName:\@"Apps"\];\n\t\t\t(\[g setProperty:[^\n]*\n)\t\t\t\[s addObject:g\];\n\t\t\}\n/\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:listed.count ? \@"Apps" : nil];\n\t\t$1\t\t[s addObject:g];\n/'
+c4mtf "the list's footer with no apps listed (the finding: \"These apps...\" over nothing)" A 's/\t\tif \(listed.count\) \{[^\n]*\n\t\t\tPSSpecifier \*g = \[PSSpecifier groupSpecifierWithName:TX\(\@"Apps"\)\]; TXKEEPID\(g, \@"Apps"\);\n\t\t\t(\[g setProperty:[^\n]*\n)\t\t\t\[s addObject:g\];\n\t\t\}\n/\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:listed.count ? \@"Apps" : nil];\n\t\t$1\t\t[s addObject:g];\n/'
 c4mtf "the list's footer set outside the apps check" A 's/(\t\t\t\[s addObject:g\];\n\t\t\}\n)/$1\t\t[g setProperty:\@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them." forKey:\@"footerText"];\n/'
 c4mtf "an empty list with no line under Add App" A 's/\t\t\tif \(!listed.count\) \[ag setProperty:[^\n]*\n//'
 c4mtf "Add App's empty-list line shown with apps listed" A 's/if \(!listed.count\) \[ag setProperty:/[ag setProperty:/'
@@ -993,7 +993,7 @@ c4mtf "the row a stored value of its own (a key)" PL 's/(\t\t\t<string>APP_WINDO
 c4mtf "the row's count not reloaded when the page appears" P 's/in \@\[\@"APP_WINDOW_SIZES", /in @[/'
 c4mtf "the row left out with Stage Manager as the engine (the page's rule by its own key)" P 's/BOOL itsToo = MSBDStageManagerKeepsRow\(MSBDRowRuleKey\(\[sp propertyForKey:\@"key"\], sp.identifier\)\);/BOOL itsToo = MSBDStageManagerKeepsRow([sp propertyForKey:\@"key"]);/'
 c4mtf "the search leaving the row out with Stage Manager (the rule by its own key)" R 's/    key = MSBDRowRuleKey\(key, ident\);[^\n]*\n//'
-c4mtf "the Window Behavior footer's code words without the sentence (the plist's and the page's differ)" P 's/ Apps with their own size open at that size.",/",/'
+c4mtf "the Window Behavior footer's code words without the sentence (the plist's and the page's differ)" P 's/ Apps with their own size open at that size\."\),/"),/'
 c4mtf "Window Size's page without the sentence" PL 's/ Apps in App Window Sizes open at their own size.<\/string>/<\/string>/'
 c4mtf "the TV's Window Size footer without the sentence" DR 's/ Apps in App Window Sizes open at their own size."/"/'
 c4mtf "an em dash in the list's footer" A 's/instead of Window Size. With Fit to Window on/instead of Window Size \xE2\x80\x94 with Fit to Window on/'

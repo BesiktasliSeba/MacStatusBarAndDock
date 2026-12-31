@@ -96,7 +96,7 @@ static UIImage *MSPointerIcon(void) {
 // AppleGroups18.x). onApplePage: there the first group is headed "Mac Pointer" and Pointer Control is not "below" but in Accessibility.
 NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
         NSMutableArray *s = [NSMutableArray array];
-        PSSpecifier *g = [PSSpecifier groupSpecifierWithName:onApplePage ? @"Mac Pointer" : nil];
+        PSSpecifier *g = [PSSpecifier groupSpecifierWithName:onApplePage ? TX(@"Mac Pointer") : nil];
         [g setIdentifier:@"MAC_POINTER_GROUP"];
         // (1.5.1: the Mac pointer turns Apple's Pointer Animations off -- said here, before the choice; StatusBar.x DMPointerAnimSync. Only where that
         //  setting is there: SpringBoard leaves it alone where libAccessibility has no getter and setter for it -- logic test I2)
@@ -105,15 +105,15 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
             void *ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY);
             axAnim = ax && dlsym(ax, "_AXSPointerAllowAppCustomizationEnabled") && dlsym(ax, "_AXSPointerAllowAppCustomizationSetEnabled") ? 1 : 0;
         }
-        if (axAnim) [g setProperty:@"The Mac pointer turns off Pointer Animations in Accessibility while it is on." forKey:@"footerText"];
+        if (axAnim) [g setProperty:TX(@"The Mac pointer turns off Pointer Animations in Accessibility while it is on.") forKey:@"footerText"];
         [s addObject:g];
-        PSSpecifier *style = [PSSpecifier preferenceSpecifierNamed:@"Pointer Style" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:)
-                                                            detail:NSClassFromString(@"PSListItemsController") cell:kCellLinkList edit:nil];
+        PSSpecifier *style = [PSSpecifier preferenceSpecifierNamed:TX(@"Pointer Style") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:)
+                                                            detail:NSClassFromString(@"PSListItemsController") cell:kCellLinkList edit:nil]; TXKEEPID(style, @"Pointer Style");
         [style setProperty:@"pointerStyle" forKey:@"key"];
         [style setProperty:MP_DOMAIN forKey:@"defaults"];
         [style setProperty:@"mac" forKey:@"default"];
         [style setProperty:MP_NOTIFY forKey:@"PostNotification"];
-        [style setValues:@[@"ipados", @"mac"] titles:@[@"iPadOS", @"Mac"] shortTitles:@[@"iPadOS", @"Mac"]];
+        [style setValues:@[@"ipados", @"mac"] titles:@[@"iPadOS", TX(@"Mac")] shortTitles:@[@"iPadOS", TX(@"Mac")]];
         [s addObject:style];
         if ([MSPointerStyle() isEqualToString:@"mac"]) {   // (the Mac pointer's size is Apple's Pointer Size below: MacPointer follows it)
             int noteKind = MSBD_MP_NOTE_NONE;
@@ -125,7 +125,7 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
                 [s addObject:gn];
                 if (MSBDMPNoteHasRestart(noteKind)) {   // (the button in the note's group: the note under it)
                     if (!gMSPointerRestart) gMSPointerRestart = [MSPointerRestartButton new];
-                    PSSpecifier *rb = [PSSpecifier preferenceSpecifierNamed:@"Restart Pointer" target:gMSPointerRestart set:NULL get:NULL detail:Nil cell:kCellButton edit:Nil];
+                    PSSpecifier *rb = [PSSpecifier preferenceSpecifierNamed:TX(@"Restart Pointer") target:gMSPointerRestart set:NULL get:NULL detail:Nil cell:kCellButton edit:Nil];
                     [rb setIdentifier:@"MAC_POINTER_RESTART"];
                     [rb setButtonAction:@selector(msRestartPointer:)];
                     [s addObject:rb];
@@ -138,10 +138,10 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
             //  engines' resize corners on every iPadOS they run (F51b) -- the words name the engines, not what is installed)
             static long osMajor = 0; if (!osMajor) osMajor = (long)[[NSProcessInfo processInfo] operatingSystemVersion].majorVersion;
             PSSpecifier *gr = [PSSpecifier groupSpecifierWithName:nil];
-            [gr setProperty:osMajor >= 18 ? @"Shows macOS's resize pointers at the edges and corners of Stage Manager windows and at the resize corners of Aerial, Zetsu and MilkyWay4 windows."
-                                          : @"Shows macOS's resize pointers at the resize corners of Aerial, Zetsu and MilkyWay4 windows." forKey:@"footerText"];
+            [gr setProperty:osMajor >= 18 ? TX(@"Shows macOS's resize pointers at the edges and corners of Stage Manager windows and at the resize corners of Aerial, Zetsu and MilkyWay4 windows.")
+                                          : TX(@"Shows macOS's resize pointers at the resize corners of Aerial, Zetsu and MilkyWay4 windows.") forKey:@"footerText"];
             [s addObject:gr];
-            PSSpecifier *rz = [PSSpecifier preferenceSpecifierNamed:@"Mac Resize Pointers" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+            PSSpecifier *rz = [PSSpecifier preferenceSpecifierNamed:TX(@"Mac Resize Pointers") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
             [rz setIdentifier:@"MAC_RESIZE_POINTERS"];
             [rz setProperty:@MSBD_RZ_PREF_KEY forKey:@"key"];
             [rz setProperty:MP_DOMAIN forKey:@"defaults"];
@@ -150,9 +150,9 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
             [s addObject:rz];
             if (MSBDHypervisorCapable()) {   // (only where VirtualMac can run at all -- M1/M2 up to 16.3.1, common/Hypervisor.h; the stored switch is kept)
                 PSSpecifier *gv = [PSSpecifier groupSpecifierWithName:nil];
-                [gv setProperty:@"Virtual Mac draws its own pointer." forKey:@"footerText"];
+                [gv setProperty:TX(@"Virtual Mac draws its own pointer.") forKey:@"footerText"];
                 [s addObject:gv];
-                PSSpecifier *vm = [PSSpecifier preferenceSpecifierNamed:@"Hide in Virtual Mac" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+                PSSpecifier *vm = [PSSpecifier preferenceSpecifierNamed:TX(@"Hide in Virtual Mac") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil]; TXKEEPID(vm, @"Hide in Virtual Mac");
                 [vm setProperty:@"macPointerHideInVirtualMac" forKey:@"key"];
                 [vm setProperty:MP_DOMAIN forKey:@"defaults"];
                 [vm setProperty:@YES forKey:@"default"];
@@ -161,10 +161,10 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
             }
             // (off by default: the Mac pointer starts as the classic black-and-white arrow, whatever Pointer Control is set to)
             PSSpecifier *ga = [PSSpecifier groupSpecifierWithName:nil];
-            [ga setProperty:onApplePage ? @"Color, Border Width and Increase Contrast in Accessibility > Pointer Control also change the Mac pointer. Off: the classic Mac pointer."
-                                        : @"Color, Border Width and Increase Contrast in Pointer Control below also change the Mac pointer. Off: the classic Mac pointer." forKey:@"footerText"];
+            [ga setProperty:onApplePage ? TX(@"Color, Border Width and Increase Contrast in Accessibility > Pointer Control also change the Mac pointer. Off: the classic Mac pointer.")
+                                        : TX(@"Color, Border Width and Increase Contrast in Pointer Control below also change the Mac pointer. Off: the classic Mac pointer.") forKey:@"footerText"];
             [s addObject:ga];
-            PSSpecifier *ax = [PSSpecifier preferenceSpecifierNamed:@"Use Pointer Control Style" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+            PSSpecifier *ax = [PSSpecifier preferenceSpecifierNamed:TX(@"Use Pointer Control Style") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil]; TXKEEPID(ax, @"Use Pointer Control Style");
             [ax setProperty:@"macPointerUseAXStyle" forKey:@"key"];
             [ax setProperty:MP_DOMAIN forKey:@"defaults"];
             [ax setProperty:@NO forKey:@"default"];
@@ -172,9 +172,9 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
             [s addObject:ax];
         }
         PSSpecifier *gs = [PSSpecifier groupSpecifierWithName:nil];
-        [gs setProperty:@"Quickly move your finger back and forth on the trackpad, or shake the mouse, to temporarily enlarge the pointer so you can find it." forKey:@"footerText"];
+        [gs setProperty:TX(@"Quickly move your finger back and forth on the trackpad, or shake the mouse, to temporarily enlarge the pointer so you can find it.") forKey:@"footerText"];
         [s addObject:gs];
-        PSSpecifier *shk = [PSSpecifier preferenceSpecifierNamed:@"Shake Pointer to Locate" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+        PSSpecifier *shk = [PSSpecifier preferenceSpecifierNamed:TX(@"Shake Pointer to Locate") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
         [shk setIdentifier:@"MAC_SHAKE_POINTER"];
         [shk setProperty:@MSBD_SHAKE_PREF_KEY forKey:@"key"];
         [shk setProperty:MP_DOMAIN forKey:@"defaults"];
@@ -182,9 +182,9 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
         [shk setProperty:MP_NOTIFY forKey:@"PostNotification"];
         [s addObject:shk];
         PSSpecifier *gp = [PSSpecifier groupSpecifierWithName:nil];
-        [gp setProperty:@"Stops the pointer at the top edge from pulling down the Lock Screen." forKey:@"footerText"];
+        [gp setProperty:TX(@"Stops the pointer at the top edge from pulling down the Lock Screen.") forKey:@"footerText"];
         [s addObject:gp];
-        PSSpecifier *pull = [PSSpecifier preferenceSpecifierNamed:@"Block Pointer Pull-Down" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+        PSSpecifier *pull = [PSSpecifier preferenceSpecifierNamed:TX(@"Block Pointer Pull-Down") target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil]; TXKEEPID(pull, @"Block Pointer Pull-Down");
         [pull setProperty:@"noTopEdgePull" forKey:@"key"];
         [pull setProperty:MP_DOMAIN forKey:@"defaults"];
         [pull setProperty:@YES forKey:@"default"];
@@ -214,7 +214,7 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Pointer";
+    self.title = TX(@"Pointer");
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -246,12 +246,12 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
 @interface MSPointerRowValue : NSObject
 @end
 @implementation MSPointerRowValue
-- (id)msPointerStyleValue:(id)specifier { return [MSPointerStyle() isEqualToString:@"ipados"] ? @"iPadOS" : @"Mac"; }
+- (id)msPointerStyleValue:(id)specifier { return [MSPointerStyle() isEqualToString:@"ipados"] ? @"iPadOS" : TX(@"Mac"); }
 @end
 static MSPointerRowValue *gMSPointerRowValue;
 PSSpecifier *MSPointerRowSpecifier(id target) {
     if (!gMSPointerRowValue) gMSPointerRowValue = [MSPointerRowValue new];
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Pointer" target:gMSPointerRowValue set:nil get:@selector(msPointerStyleValue:) detail:[MSPointerListController class] cell:kCellLinkList edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Pointer") target:gMSPointerRowValue set:nil get:@selector(msPointerStyleValue:) detail:[MSPointerListController class] cell:kCellLinkList edit:nil];
     [row setIdentifier:kPointerRowID];
     [row setProperty:MSPointerIcon() forKey:@"iconImage"];
     return row;

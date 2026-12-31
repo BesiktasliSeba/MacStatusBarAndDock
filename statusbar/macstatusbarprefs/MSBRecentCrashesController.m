@@ -17,7 +17,7 @@
 
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = @"Recent Crash Reports";
+	self.title = TX(@"Recent Crash Reports");
 }
 
 - (NSArray *)specifiers {
@@ -28,7 +28,7 @@
 	BOOL includeDaemons = [[CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR(MSBD_CRASH_DAEMON_PREF_KEY), CFSTR("com.besiktasliseba.macstatusbar"))) ?: @NO copy] boolValue];
 
 	PSSpecifier *top = [PSSpecifier groupSpecifierWithID:@"RC_TOP_GROUP"];
-	[top setProperty:@"Tap a report to inspect its summary, symbolicated backtrace, and sanitized crash log." forKey:@"footerText"];
+	[top setProperty:TX(@"Tap a report to inspect its summary, symbolicated backtrace, and sanitized crash log.") forKey:@"footerText"];
 	[specs addObject:top];
 
 	NSFileManager *fm = [NSFileManager defaultManager];
@@ -73,7 +73,7 @@
 
 	NSUInteger limit = MIN((NSUInteger)25, items.count);
 	if (limit == 0) {
-		PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"No recent crash reports" target:self set:NULL get:NULL detail:Nil cell:PSTitleValueCell edit:Nil];
+		PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:TX(@"No recent crash reports") target:self set:NULL get:NULL detail:Nil cell:PSTitleValueCell edit:Nil]; TXKEEPID(empty, @"No recent crash reports");
 		[empty setProperty:@NO forKey:@"enabled"];
 		[specs addObject:empty];
 	} else {

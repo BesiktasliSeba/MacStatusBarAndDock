@@ -113,7 +113,7 @@ check "a timer's card acts on that very timer where MobileTimer offers it (17+: 
    && fn $L 'static DMLASection \\*DMLATimerSectionFor(' | grep -q 'BOOL buttons = !ended && DMLATimerHasButtons(it);' && grep -q '        it.timerObj = t;' $L \
    && grep -q '{ \"MTTimer\", \"timerByUpdatingWithState:\", \"@24@0:8Q16\", NO, YES },' $L && grep -q '{ \"MTTimerManager\", \"updateTimer:\", \"@24@0:8@16\", NO, YES },' $L"
 check "  ... and the Status Bar page's words under the switch name only what this iPadOS shows (no timers or other apps' activities where they are not listed)" \
-  "grep -q '\\[sp setProperty:@(MSBDLAGroupFooter(MSBDLATimersRowShown(), MSBDLAAppsRowShown())) forKey:@\"footerText\"\\];' $C"
+  "grep -q '\\[sp setProperty:TX(@(MSBDLAGroupFooter(MSBDLATimersRowShown(), MSBDLAAppsRowShown()))) forKey:@\"footerText\"\\];' $C"
 check "the timer manager is ours, made once and kept (never freed); SpringBoard's activity manager is only observed, never made by us before it is up" \
   "grep -q 'static id gLATimerMgr = nil;   // (ours, kept for SpringBoard.s life)' $L && fn $L 'static void DMLAApplyPrefs(' | grep -q 'DMLAAppsApply(on && apps);'"
 

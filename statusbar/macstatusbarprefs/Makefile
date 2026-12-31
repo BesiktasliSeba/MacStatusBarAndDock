@@ -13,6 +13,9 @@ MacStatusBarPrefs_INSTALL_PATH = /Library/PreferenceBundles
 # (the iPadOS 15 desktop on an external display: common/ext15.mk)
 MSBD_EXT15_ROOT = ../..
 include $(MSBD_EXT15_ROOT)/common/ext15.mk
-MacStatusBarPrefs_CFLAGS = -fobjc-arc $(MSBD_EXT15_CFLAGS)
+# (the translated texts of our pages in Settings: common/texts.mk)
+MSBD_TEXTS_ROOT = ../..
+include $(MSBD_TEXTS_ROOT)/common/texts.mk
+MacStatusBarPrefs_CFLAGS = -fobjc-arc $(MSBD_TEXTS_CFLAGS) $(MSBD_EXT15_CFLAGS)
 
 include $(THEOS_MAKE_PATH)/bundle.mk

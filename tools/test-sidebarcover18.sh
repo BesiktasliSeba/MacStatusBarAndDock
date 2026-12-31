@@ -13,7 +13,7 @@ build() {   # $1 the .x, $2 the header, $3 the folder
   local s; : > "$3/sidebarcover-fns.inc"; : > "$3/sidebarcover-methods.inc"; : > "$3/sidebarcover-late.inc"
   for s in 'static UIViewController *SROursIn(' 'static NSUInteger SRFirstOfOurs(' 'static BOOL SROnScreenIn('; do fn "$1" "$s" >> "$3/sidebarcover-fns.inc"; done
   for s in '- (void)ask:(PSSpecifier *)row' '- (void)serve:(NSUInteger)number' '- (void)settle:(MSBDSR18Visit *)v' '- (void)appleRowTapped' '- (void)clearColumn:' '- (void)pageGone:' \
-           '- (void)cover:(' '- (void)coverLook:(' '- (void)coverLooked:(' '- (void)uncover:('; do fn "$1" "$s" >> "$3/sidebarcover-methods.inc"; done
+           '- (void)forwardLink:(' '- (void)cover:(' '- (void)coverLook:(' '- (void)coverLooked:(' '- (void)uncover:('; do fn "$1" "$s" >> "$3/sidebarcover-methods.inc"; done
   grep -q '^- (void)serve:' "$3/sidebarcover-methods.inc" || { echo "FAIL -serve: not found in $1"; return 2; }
   grep -q '^- (void)uncover:' "$3/sidebarcover-methods.inc" || printf '%s\n' '- (void)cover:(UINavigationController *)nav for:(UIViewController *)page {}' '- (void)uncover:(NSString *)why {}' >> "$3/sidebarcover-methods.inc"   # (1.9.5.3: none yet)
   clang -O1 $FLAGS -o "$3/t" "$3/test-sidebarcover18.m"
@@ -41,4 +41,6 @@ mutant "it never goes by itself"           's/ \|\| looksLeft <= 0;/;/' h
 mutant "Apple's page to ours covered too"  's/twoColumns && stay > 0 && stay < all/twoColumns/' h
 mutant "one column covered"                's/COVER_SHIPPED && twoColumns &&/COVER_SHIPPED \&\&/' h
 mutant "kept in a column of another width" 's/ && CGSizeEqualToSize\(self\.cover\.bounds\.size, column\.bounds\.size\)//'
+mutant "a link's further page under the old page's picture" 's/    if \(rest\.length && self\.coverFor == page\) \[self uncover:[^\n]*\n//'
+mutant "a page without its height seen"   's/if \(rest\.length && self\.coverFor == page\)/if (self.coverFor == page)/'
 echo "PASS test-sidebarcover18.sh"

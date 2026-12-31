@@ -16,7 +16,7 @@ done
 # the row: a switch in the Charging group, stored in our domain (missing = off), the job told at once (the settings notification)
 row() {
   local f=../macsettings/BatteryHealth.x
-  grep -q 'preferenceSpecifierNamed:@"Run on Power Adapter"' $f && grep -q '\[adapter setProperty:@MSBD_CHARGE_ADAPTER_KEY forKey:@"key"\];' $f &&
+  grep -q 'preferenceSpecifierNamed:TX(@"Run on Power Adapter")' $f && grep -q '\[adapter setProperty:@MSBD_CHARGE_ADAPTER_KEY forKey:@"key"\];' $f &&
   grep -q '\[adapter setProperty:@NO forKey:@"default"\];' $f && grep -q '\[adapter setProperty:@MSBD_CHARGE_PREFS_CHANGED forKey:@"PostNotification"\];' $f &&
   grep -q 'kMSBHCellSwitch' $f
 }

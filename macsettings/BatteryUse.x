@@ -41,8 +41,8 @@ static NSDictionary *MSBUState(void) {
 static NSString *MSBUCantSleepValue(NSDictionary *st) {   // ("Since 3:12 AM" / the reason)
     NSString *why = [st[@"why"] isKindOfClass:[NSString class]] ? st[@"why"] : @"";
     double since = [st[@"stuckSince"] doubleValue];
-    if ([why isEqualToString:@MSBD_SG_WHY_OFF]) return @"Sleep Guard Off";
-    if (since > 0) return [NSString stringWithFormat:@"Since %@", [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:since]
+    if ([why isEqualToString:@MSBD_SG_WHY_OFF]) return TX(@"Sleep Guard Off");
+    if (since > 0) return [NSString stringWithFormat:TX(@"Since %@"), [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:since]
                                                                                                     dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
     return @"";
 }
@@ -50,19 +50,19 @@ static NSArray *MSBUSpecifiers(UIViewController *page) {
     gMSBUPage = page;
     NSDictionary *st = MSBUState();
     if (time(NULL) - [st[@"checked"] doubleValue] > 60) notify_post(MSBD_SG_CHECK);   // (an old state: the helper looks; MSBD_SG_UPDATED rebuilds)
-    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Battery Use"];
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:TX(@"Battery Use")];
     [g setIdentifier:@"MSBD_BATTERY_USE_GROUP"];
     // (KT, 1.7.9: the footer says what it saves -- deep sleep, the processor, the battery -- not only what it does)
-    NSMutableString *foot = [@"Sometimes a process that has already quit, such as SpringBoard before a respring, leaves behind a request that keeps "
+    NSMutableString *foot = [TX(@"Sometimes a process that has already quit, such as SpringBoard before a respring, leaves behind a request that keeps "
                              "iPad awake. iPad then can't go into deep sleep with the screen off: the processor keeps running and the battery "
                              "drains much faster than it does asleep, on some iPads by over 10% a day. Sleep Guard clears that leftover request when the screen goes off, so iPad "
                              "sleeps and keeps its charge. It never acts while the screen is on or while something real keeps iPad awake, "
-                             "such as music, a download or a backup. MacStatusBar&Dock also pauses its own timers while the screen is off." mutableCopy];
+                             "such as music, a download or a backup. MacStatusBar&Dock also pauses its own timers while the screen is off.") mutableCopy];
     double cleared = [st[@"lastClear"] doubleValue];
-    if (cleared > 0) [foot appendFormat:@" Last cleared %@.", [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:cleared]
+    if (cleared > 0) [foot appendFormat:TX(@" Last cleared %@."), [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:cleared]
                                                                                               dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle]];
     [g setProperty:foot forKey:@"footerText"];
-    PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:@"Sleep Guard" target:page set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:)
+    PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:TX(@"Sleep Guard") target:page set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:)
                                                      detail:Nil cell:kMSBUCellSwitch edit:Nil];
     [sw setProperty:@MSBD_SG_KEY forKey:@"key"];
     [sw setProperty:@MSBD_SG_DOMAIN forKey:@"defaults"];
@@ -71,7 +71,7 @@ static NSArray *MSBUSpecifiers(UIViewController *page) {
     [sw setIdentifier:@"MSBD_SLEEP_GUARD"];
     NSMutableArray *specs = [NSMutableArray arrayWithObjects:g, sw, nil];
     if ([st[@"cantSleep"] boolValue] && [st[@"stuck"] intValue] > 0) {
-        PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"iPad Can't Sleep" target:page set:NULL get:@selector(msbdCantSleepValue:) detail:Nil cell:kMSBUCellTitleValue edit:Nil];
+        PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"iPad Can't Sleep") target:page set:NULL get:@selector(msbdCantSleepValue:) detail:Nil cell:kMSBUCellTitleValue edit:Nil];
         [row setIdentifier:@"MSBD_CANT_SLEEP"];
         [specs addObject:row];
     }

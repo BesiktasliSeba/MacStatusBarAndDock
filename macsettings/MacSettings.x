@@ -258,7 +258,7 @@ static void MSResyncSidebar(id controller) {
         BOOL sshInstalled = MSBDSSHInstalled();
         NSUInteger next = bluetooth + 1;
         if (sshInstalled) {
-            PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:@"SSH" target:self set:@selector(dm_setSSH:specifier:) get:@selector(dm_sshEnabled:) detail:nil cell:6 edit:nil];   // 6 = a switch cell
+            PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:TX(@"SSH") target:self set:@selector(dm_setSSH:specifier:) get:@selector(dm_sshEnabled:) detail:nil cell:6 edit:nil];   // 6 = a switch cell
             [sw setIdentifier:kSwitchID];
             [sw setProperty:SSHIcon() forKey:@"iconImage"];
             [specs insertObject:sw atIndex:next++];
@@ -267,7 +267,7 @@ static void MSResyncSidebar(id controller) {
         // gesture itself untouched; ON shows it normally, like a stock, untweaked device.
         // Only where a home bar exists (a device with no pill, like a Home-button iPad without a gesture tweak, has nothing to switch).
         if (HBPillState() != 1) {
-            PSSpecifier *hb = [PSSpecifier preferenceSpecifierNamed:@"Home Bar" target:self set:@selector(dm_setHomeBar:specifier:) get:@selector(dm_homeBarEnabled:) detail:nil cell:6 edit:nil];
+            PSSpecifier *hb = [PSSpecifier preferenceSpecifierNamed:TX(@"Home Bar") target:self set:@selector(dm_setHomeBar:specifier:) get:@selector(dm_homeBarEnabled:) detail:nil cell:6 edit:nil];
             [hb setIdentifier:kHomeBarSwitchID];
             [hb setProperty:HomeBarIcon() forKey:@"iconImage"];
             [specs insertObject:hb atIndex:next++];
@@ -543,13 +543,13 @@ static NSArray *MSGeneralRows(void) {
     if (!target) target = [MSGeneralRowsTarget new];
     NSMutableArray *rows = [NSMutableArray array];
     if (MSBDSSHInstalled()) {
-        PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:@"SSH" target:target set:@selector(dm_setSSH:specifier:) get:@selector(dm_sshEnabled:) detail:nil cell:6 edit:nil];
+        PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:TX(@"SSH") target:target set:@selector(dm_setSSH:specifier:) get:@selector(dm_sshEnabled:) detail:nil cell:6 edit:nil];
         [sw setIdentifier:kSwitchID];
         [sw setProperty:SSHIcon() forKey:@"iconImage"];
         [rows addObject:sw];
     }
     if (HBPillState() != 1) {
-        PSSpecifier *hb = [PSSpecifier preferenceSpecifierNamed:@"Home Bar" target:target set:@selector(dm_setHomeBar:specifier:) get:@selector(dm_homeBarEnabled:) detail:nil cell:6 edit:nil];
+        PSSpecifier *hb = [PSSpecifier preferenceSpecifierNamed:TX(@"Home Bar") target:target set:@selector(dm_setHomeBar:specifier:) get:@selector(dm_homeBarEnabled:) detail:nil cell:6 edit:nil];
         [hb setIdentifier:kHomeBarSwitchID];
         [hb setProperty:HomeBarIcon() forKey:@"iconImage"];
         [rows addObject:hb];

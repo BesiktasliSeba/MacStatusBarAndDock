@@ -250,9 +250,10 @@ static void MTSRebuild(NSString *why) {
             MTSGuardMark(others ? 2 : 1);
             CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
             NSArray<MTIEntry *> *all = MTIBuild(cfg);
+            NSArray<MTIEntry *> *shown = MSBDTextsOn() ? MTISpoken(all, ^NSString *(NSString *english) { return TX(english); }) : all;   // (what the search lists; the donation stays as built)
             NSMutableDictionary *panes = [NSMutableDictionary dictionary];
-            for (MTIEntry *e in all) if (e.depth == 1 && !panes[e.category]) panes[e.category] = e;
-            os_unfair_lock_lock(&gMTSLock); gMTSIndex = all; gMTSPanes = panes; os_unfair_lock_unlock(&gMTSLock);
+            for (MTIEntry *e in shown) if (e.depth == 1 && !panes[e.category]) panes[e.category] = e;
+            os_unfair_lock_lock(&gMTSLock); gMTSIndex = shown; gMTSPanes = panes; os_unfair_lock_unlock(&gMTSLock);
             MTSLog([NSString stringWithFormat:@"index built (%@): %lu rows, %lu pages, %.0f ms", why, (unsigned long)all.count, (unsigned long)panes.count, (CFAbsoluteTimeGetCurrent() - t0) * 1000]);
             dispatch_async(dispatch_get_main_queue(), ^{ MTSRequery(NO); });
             if (spot) DM_FEATURE_MARK("spotlight-tweak-settings");

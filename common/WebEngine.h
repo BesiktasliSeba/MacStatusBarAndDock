@@ -21,6 +21,10 @@
 //  - The state (kMSBDWebEngineState, root's, mode 0644, read by Settings while its page is open): absent | downloading | verifying | unpacking |
 //    ready | failed, with the bytes so far, the source (own | reynard) and the last error sentence. Nothing polls it at rest.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <zlib.h>
@@ -485,7 +489,7 @@ static inline NSDictionary *MSBDWebEngineStateFrom(id plist) {
     return d;
 }
 // (375) Why the web engine is being set up, in plain words, in every alert and sheet of the setup (no mechanism, no em dash).
-static inline NSString *MSBDWebEngineWhyLine(void) { return @"This version runs web apps on a newer, more secure web engine."; }
+static inline NSString *MSBDWebEngineWhyLine(void) { return TX(@"This version runs web apps on a newer, more secure web engine."); }
 // Settings' sentence for a state (and whether the work is under way: a progress row is shown while it is). `appCount`: web apps in the record.
 static inline NSString *MSBDWebEngineStateLine(NSDictionary *s, BOOL *working) {
     if (working) *working = NO;
@@ -495,15 +499,15 @@ static inline NSString *MSBDWebEngineStateLine(NSDictionary *s, BOOL *working) {
         case MSBDWebEngineDownloading: {
             if (working) *working = YES;
             int pct = total > 0 ? (int)MIN(100LL, bytes * 100 / total) : 0;
-            return [NSString stringWithFormat:@"Downloading the web engine… %d %%", pct];
+            return [NSString stringWithFormat:TX(@"Downloading the web engine… %d %%"), pct];
         }
-        case MSBDWebEngineVerifying: if (working) *working = YES; return @"Checking the web engine…";
-        case MSBDWebEngineUnpacking: if (working) *working = YES; return @"Setting up the web engine…";
-        case MSBDWebEngineReady: return [s[@"source"] isEqual:@"reynard"] ? @"Copied from the Reynard app on this iPad" : @"Downloaded";
-        case MSBDWebEngineFailed: return [s[@"error"] length] ? MSBDShownHelperText(s[@"error"]) : @"The web engine could not be set up.";
+        case MSBDWebEngineVerifying: if (working) *working = YES; return TX(@"Checking the web engine…");
+        case MSBDWebEngineUnpacking: if (working) *working = YES; return TX(@"Setting up the web engine…");
+        case MSBDWebEngineReady: return [s[@"source"] isEqual:@"reynard"] ? TX(@"Copied from the Reynard app on this iPad") : TX(@"Downloaded");
+        case MSBDWebEngineFailed: return [s[@"error"] length] ? MSBDShownHelperText(s[@"error"]) : TX(@"The web engine could not be set up.");
         case MSBDWebEngineAbsent: break;
     }
-    return [NSString stringWithFormat:@"Downloads once with the first web app (about %lld MB)", (kMSBDWebEngineSize + 500000) / 1000000];   // (the pin's size: 323)
+    return [NSString stringWithFormat:TX(@"Downloads once with the first web app (about %lld MB)"), (kMSBDWebEngineSize + 500000) / 1000000];   // (the pin's size: 323)
 }
 // 514b: a failure's reason is a sentence or two, too long for Settings' Web Engine row (iPadOS cut it off: "The web engine can't be downl..."). The
 // row says only that the engine is not there, the text below it says why; nil: no failure. The progress is short in the row (its percentage was cut
@@ -512,24 +516,36 @@ static inline NSString *MSBDWebEngineFailure(NSDictionary *s) {
     return s && MSBDWebEnginePhaseFrom(s[@"phase"]) == MSBDWebEngineFailed ? MSBDWebEngineStateLine(s, NULL) : nil;
 }
 static inline NSString *MSBDWebEngineRowValue(NSDictionary *s) {
-    return MSBDWebEngineFailure(s) ? @"Not downloaded" : [MSBDWebEngineStateLine(s, NULL) stringByReplacingOccurrencesOfString:@" the web engine…" withString:@"…"];
+    if (MSBDWebEngineFailure(s)) return TX(@"Not downloaded");
+#if MSBD_TEXTS
+    if (MSBDTextsOn()) {   // (a translation has no " the web engine…" to take out: the short texts are lines of their own)
+        long long bytes = [s[@"bytes"] longLongValue], total = [s[@"total"] longLongValue];
+        switch (s ? MSBDWebEnginePhaseFrom(s[@"phase"]) : MSBDWebEngineAbsent) {
+            case MSBDWebEngineDownloading: return [NSString stringWithFormat:TX(@"Downloading… %d %%"), total > 0 ? (int)MIN(100LL, bytes * 100 / total) : 0];
+            case MSBDWebEngineVerifying: return TX(@"Checking…");
+            case MSBDWebEngineUnpacking: return TX(@"Setting up…");
+            default: break;
+        }
+    }
+#endif
+    return [MSBDWebEngineStateLine(s, NULL) stringByReplacingOccurrencesOfString:@" the web engine…" withString:@"…"];
 }
 // Settings > Web Apps, the Web Engine group's footer (370, KT 18 Dec: one size per state, never both in one text; nothing about copying from the
 // Reynard app). The engine on the iPad (the row above says it is there): the room it uses. Not on the iPad yet: the download, with the first web app
 // when there is none (while it downloads, the row above shows the progress). `appCount`: web apps in the record. Sizes from the pin (323).
 static inline NSString *MSBDWebEngineFooter(NSDictionary *s, NSUInteger appCount) {
     if ((s ? MSBDWebEnginePhaseFrom(s[@"phase"]) : MSBDWebEngineAbsent) == MSBDWebEngineReady)
-        return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It uses about %lld MB on this iPad. "
-                "Deleting your last web app removes it.", (kMSBDWebEngineUnpackedBytes + 500000) / 1000000];
+        return [TX(@"Web apps run on the engine of the Reynard browser (version ") stringByAppendingFormat:@"%@%@", @kMSBDWebEngineTag,
+                [NSString stringWithFormat:TX(@"). It uses about %lld MB on this iPad. Deleting your last web app removes it."), (kMSBDWebEngineUnpackedBytes + 500000) / 1000000]];
     // (a failure: its reason; it may name sizes of its own, so none beside them)
     NSString *why = MSBDWebEngineFailure(s);
-    if (why) return [why stringByAppendingString:@"\n\nWeb apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag ")."];
+    if (why) return [why stringByAppendingFormat:@"%@%@%@", TX(@"\n\nWeb apps run on the engine of the Reynard browser (version "), @kMSBDWebEngineTag, TX(@").")];
     if (!appCount)
-        return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser. It downloads once with your first web app (about %lld MB).",
+        return [NSString stringWithFormat:TX(@"Web apps run on the engine of the Reynard browser. It downloads once with your first web app (about %lld MB)."),
                 (kMSBDWebEngineSize + 500000) / 1000000];
     // (web apps there, the engine not yet: an update that moved the pin gets it by itself, or Download Again after a failure)
-    return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It downloads once (about %lld MB).",
-            (kMSBDWebEngineSize + 500000) / 1000000];
+    return [TX(@"Web apps run on the engine of the Reynard browser (version ") stringByAppendingFormat:@"%@%@", @kMSBDWebEngineTag,
+            [NSString stringWithFormat:TX(@"). It downloads once (about %lld MB)."), (kMSBDWebEngineSize + 500000) / 1000000]];
 }
 
 // ---- 334 (323-F3): a web app opened before the engine of a new pin is set up ------------------------------------------------------------------
@@ -559,16 +575,16 @@ static inline MSBDWebEngineOpenAction MSBDWebEngineOpenNeed(BOOL engineReady, NS
 // The alert's title, and its message (updated once a second while it is up): Settings' sentence for the state, "Getting the web engine…" while
 // SpringBoard's ask has no newer state yet; once ready, open the app again.
 static inline NSString *MSBDWebEngineOpenTitle(NSString *appName) {
-    return [NSString stringWithFormat:@"“%@” can't open yet", appName.length ? appName : @"Web App"];
+    return [NSString stringWithFormat:TX(@"“%@” can't open yet"), appName.length ? appName : TX(@"Web App")];
 }
 static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineReady, NSDictionary *state, double askedAt) {
-    NSString *name = appName.length ? appName : @"Web App";
-    if (engineReady) return [NSString stringWithFormat:@"The web engine is ready. Open “%@” again.", name];
+    NSString *name = appName.length ? appName : TX(@"Web App");
+    if (engineReady) return [NSString stringWithFormat:TX(@"The web engine is ready. Open “%@” again."), name];
     BOOL working = NO;
     NSString *line = MSBDWebEngineStateLine(state, &working);
-    if (askedAt > 0 && MSBDWebEngineStateAt(state) < askedAt) { line = @"Getting the web engine…"; working = YES; }
+    if (askedAt > 0 && MSBDWebEngineStateAt(state) < askedAt) { line = TX(@"Getting the web engine…"); working = YES; }
     if (!working) return line;   // (failed: its reason; Settings > Web Apps has Download Again)
-    return [NSString stringWithFormat:@"%@\n\n%@ “%@” opens once it is set up.", line, MSBDWebEngineWhyLine(), name];
+    return [NSString stringWithFormat:TX(@"%@\n\n%@ “%@” opens once it is set up."), line, MSBDWebEngineWhyLine(), name];
 }
 
 // ---- 514b (544 E2): a web app the update could not rebuild ------------------------------------------------------------------------------------
@@ -577,11 +593,11 @@ static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineR
 // SpringBoard show it, without the "error: "); SpringBoard asks for the tool's look (reconcile, which rebuilds it) when such an app is tapped.
 #define kMSBDWebAppNotUpdated "error: Not every web app could be updated"
 static inline NSString *MSBDWebAppUpdateMessage(NSString *appName, NSString *answer, double waited) {   // (answer: the tool's, nil until it is there)
-    NSString *name = appName.length ? appName : @"Web App";
-    if ([answer hasPrefix:@"ok"]) return [NSString stringWithFormat:@"“%@” is up to date now. Open it again.", name];
+    NSString *name = appName.length ? appName : TX(@"Web App");
+    if ([answer hasPrefix:@"ok"]) return [NSString stringWithFormat:TX(@"“%@” is up to date now. Open it again."), name];
     if ([answer hasPrefix:@"error: "]) return MSBDShownHelperText([answer substringFromIndex:7]);
-    if (waited > 120) return @"MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps.";
-    return [NSString stringWithFormat:@"“%@” is being updated for this version of MacStatusBar&Dock. Its sign-ins are kept.", name];
+    if (waited > 120) return TX(@"MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps.");
+    return [NSString stringWithFormat:TX(@"“%@” is being updated for this version of MacStatusBar&Dock. Its sign-ins are kept."), name];
 }
 
 // ---- 372: a web app must not start on an engine older than the one its profile was last used with ----------------------------------------------
@@ -625,10 +641,10 @@ static inline BOOL MSBDWebAppEngineLinkMissing(NSString *bundlePath) {
 }
 // The alert's words (plain, no mechanism, reassures that sign-ins are kept), in MSBDWebEngineOpenTitle/Message's style.
 static inline NSString *MSBDWebAppEngineAgeTitle(NSString *appName) {
-    return [NSString stringWithFormat:@"“%@” can't open", appName.length ? appName : @"Web App"];
+    return [NSString stringWithFormat:TX(@"“%@” can't open"), appName.length ? appName : TX(@"Web App")];
 }
 static inline NSString *MSBDWebAppEngineAgeMessage(NSString *appName) {
-    return [NSString stringWithFormat:@"“%@” was last used with a newer web engine. Update MacStatusBar&Dock to open it. Your sign-ins are kept.", appName.length ? appName : @"Web App"];
+    return [NSString stringWithFormat:TX(@"“%@” was last used with a newer web engine. Update MacStatusBar&Dock to open it. Your sign-ins are kept."), appName.length ? appName : TX(@"Web App")];
 }
 
 #define kMSBDWebEnginePrefDir   "GeckoView.framework/Frameworks/defaults/pref"

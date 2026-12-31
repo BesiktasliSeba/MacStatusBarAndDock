@@ -26,7 +26,7 @@ page_ok() {
   && [ "$(grep -c 'MSKeysShortcutSpecifiers\|MSKeysGroupSpecifiers\|addObjectsFromArray:hw' "$W/fn")" = 3 ]
 }
 g18_ok() {
-  grep -q 'return kind == G18Keyboard ? \[MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, @"Mac Keys", apple, prefs)\] : MSPointerOwnSpecifiers(prefs, YES);' "$1" \
+  grep -q 'return kind == G18Keyboard ? \[MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, TX(@"Mac Keys"), apple, prefs)\] : MSPointerOwnSpecifiers(prefs, YES);' "$1" \
   && [ "$(grep -c 'MSKeysGroupSpecifiers(prefs' "$1")" = 1 ]
 }
 check "your own shortcuts' group first: KeyPilot's row (only while it is installed) above Custom Shortcuts' row, then Window Tiling Shortcuts' group and switch" "shortcuts_ok $KB"
@@ -36,7 +36,7 @@ check "  ... KeyPilot's row as before: its name, id, cell, two lines' height; th
    && grep -q 'While KeyPilot is installed, its shortcuts work and Custom Shortcuts waits.' $KB"
 check "our Keyboard page: the shortcuts, then the Mac keys (their footer reads Apple's rows), then Apple's Hardware Keyboard rows at the end" "page_ok $KB"
 check "  ... the five Mac key switches and their group as before, the footer's Modifier Keys link to the page" \
-  "fn 'NSArray *MSKeysGroupSpecifiers(id target, NSString *title, NSArray *native, id linkTarget) {' $KB && grep -q '\[g setIdentifier:@\"MAC_KEYS_GROUP\"\];' \$W/fn && [ \$(grep -c 'MSKeySwitch(target, @' \$W/fn) = 5 ] \
+  "fn 'NSArray *MSKeysGroupSpecifiers(id target, NSString *title, NSArray *native, id linkTarget) {' $KB && grep -q '\[g setIdentifier:@\"MAC_KEYS_GROUP\"\];' \$W/fn && [ \$(grep -c 'MSKeySwitch(target, TXN(@' \$W/fn) = 5 ] \
    && grep -q 'MSKeysSetFooter(g, native, linkTarget);' \$W/fn && grep -q '(void)msOpenModifierKeys { MSKeysOpenModifierKeysOn(self); }' $KB"
 check "  ... the page built again as before when the footers' shared keys change (MSKCSignature)" \
   "grep -q 'return \[NSString stringWithFormat:@\"%@|%@|%@|%d\", MSKCFooterLines(0), MSKCFooterLines(1), MSKCFooterLines(2), MSKCWindowKeysOn()\];' $KB && grep -q 'NSString \*now = MSKCSignature();' $KB"
@@ -71,5 +71,5 @@ check "made to fail: KeyPilot's row gone" "mutant kpgone shortcuts_ok $KB '    i
 check "made to fail: Window Tiling's group above your own shortcuts (the old order)" "mutant tilingfirst shortcuts_ok $KB '    [cg setIdentifier:@\"MAC_CUSTOM_SHORTCUTS_GROUP\"];' '    [g setIdentifier:@\"MAC_WINDOW_KEYS_GROUP\"];
     [cg setIdentifier:@\"MAC_CUSTOM_SHORTCUTS_GROUP\"];' '    [g setIdentifier:@\"MAC_WINDOW_KEYS_GROUP\"];
     [s addObject:g];' '    [s addObject:g];'"
-check "made to fail: iPadOS 18's block in the old order (Mac Keys first)" "mutant old18 g18_ok $G '[MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, @\"Mac Keys\", apple, prefs)]' '[MSKeysGroupSpecifiers(prefs, @\"Mac Keys\", apple, prefs) arrayByAddingObjectsFromArray:MSKeysShortcutSpecifiers(prefs)]'"
+check "made to fail: iPadOS 18's block in the old order (Mac Keys first)" "mutant old18 g18_ok $G '[MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, TX(@\"Mac Keys\"), apple, prefs)]' '[MSKeysGroupSpecifiers(prefs, TX(@\"Mac Keys\"), apple, prefs) arrayByAddingObjectsFromArray:MSKeysShortcutSpecifiers(prefs)]'"
 exit $fails

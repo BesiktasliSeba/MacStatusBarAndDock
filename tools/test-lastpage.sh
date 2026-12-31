@@ -53,7 +53,7 @@ check "  ... the modal presenter (the Dock icon, the swipe down, search) never g
    && fnk 'static void DMDbgPresentLib(id self, SEL _cmd, BOOL animated, id completion) {' | grep -q '^    o_DMDbgPresentLib(self, _cmd, animated, completion);' \
    && ! fnk 'static void DMDbgPresentLib(id self, SEL _cmd, BOOL animated, id completion) {' | grep -q 'return;'"
 check "Settings: the switch in the Home Screen group, next to Apple's App Library rows, off by default, applied at once; the group's footer says it" \
-  "grep -q 'DMHSSwitch(@\"Swipe Past Last Page Opens App Library\", @\"MSBD_LAST_PAGE_LIBRARY\", @\"com.besiktasliseba.dockmagnification\", @\"lastPageOpensLibrary\", NO, NO, @\"com.besiktasliseba.dockmagnification/prefsChanged\")' $R \
+  "grep -q 'DMHSSwitch(TXN(@\"Swipe Past Last Page Opens App Library\"), @\"MSBD_LAST_PAGE_LIBRARY\", @\"com.besiktasliseba.dockmagnification\", @\"lastPageOpensLibrary\", NO, NO, @\"com.besiktasliseba.dockmagnification/prefsChanged\")' $R \
    && grep -q 'Without Swipe Past Last Page, the Home Screen' $R && grep -q 'if (\\[ident isEqualToString:@\"APP_DOWNLOADS_GO_TO\"\\]) return i;' $R"
 check "  ... on 17/18 (the group on our Dock page) its footer says where the App Library's own options are: Apple's Home Screen & App Library" \
   "awk '/\\+ \\(NSArray \\*\\)msbdHomeScreenSpecifiersForOwnPage \\{/{f=1} f&&/The App Library.s own options are in Settings > Home Screen & App Library./{print \"ok\"; exit} f&&/^}/{exit}' $R | grep -q ok"

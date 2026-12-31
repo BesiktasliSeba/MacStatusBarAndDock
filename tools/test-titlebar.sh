@@ -87,9 +87,9 @@ rowword() {   # $1 the page's code, $2 dir: the page's own line for a stored val
     printf '    return value; }\nint main(void) { @autoreleasepool { for (NSString *v in @[@"fill", @"zoom", @"minimize", @"none"]) if (![Read(v) isEqual:v]) return 1; return ![Read(nil) isEqual:@"notset"] || ![Read(@1) isEqual:@"notset"] || ![Read(@"other") isEqual:@"notset"]; } }\n'
   } > "$2/r.m" && clang -fobjc-arc -Wall -framework Foundation -o "$2/r" "$2/r.m" || return 9; "$2/r"
 }
-check "  ... never set, the row says \"Not Set\": a value of the row's own, the four choices as they are" 'rowword "$MC" "$W/rw" && [ $(grep -cF "sd[@\"notset\"] = @\"Not Set\"; td[@\"notset\"] = @\"Not Set\";" "$MC") = 1 ] && [ $(grep -c "\"notset\"" "$MC") = 2 ]'
+check "  ... never set, the row says \"Not Set\": a value of the row's own, the four choices as they are" 'rowword "$MC" "$W/rw" && [ $(grep -cF "sd[@\"notset\"] = TX(@\"Not Set\"); td[@\"notset\"] = TX(@\"Not Set\");" "$MC") = 1 ] && [ $(grep -c "\"notset\"" "$MC") = 2 ]'
 check "  ... set before the engine's rows are gone through; \"Not Set\" is no choice of the page" \
-  "awk '/sd\\[@\"notset\"\\] = /{a=NR} /if \\(windowsGroup\\) \\[sp setProperty:@\"Finder and TextEdit windows still use this setting/{b=NR} END{exit !(a && b && a < b)}' $MC && ! grep -q 'Not Set' $PL"
+  "awk '/sd\\[@\"notset\"\\] = /{a=NR} /if \\(windowsGroup\\) \\[sp setProperty:TX\\(@\"Finder and TextEdit windows still use this setting/{b=NR} END{exit !(a && b && a < b)}' $MC && ! grep -q 'Not Set' $PL"
 check "  ... and its page says what happens until then" "grep -qF 'Until a choice is made, Finder and TextEdit windows zoom and app windows do nothing.</string>' $PL"
 sed '/isEqual:@"titleBarDoubleTap"\] \&\& !\[@\[/d' "$MC" > "$W/rw-old.m"; check "  ... made to fail: the row empty, as up to 1.9.5.3" '! cmp -s "$MC" "$W/rw-old.m" && { rowword "$W/rw-old.m" "$W/rw1"; [ $? = 1 ]; }'
 check "P4-1: the Window menu's layouts keep the title bar's frame from before in step on every engine, before each moves its window -- Stage Manager, Zetsu, Aerial, MilkyWay4 --; the window keys' and the window API's layouts are the same calls (DMLayoutFrontWindow), our own windows' through DMNativeLayout (review 1.8.3 P4-1: only the title bar's double tap wrote or cleared it)" \

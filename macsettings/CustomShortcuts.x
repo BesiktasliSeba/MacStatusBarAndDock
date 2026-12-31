@@ -73,7 +73,7 @@ void MSCSYoursNow(MSBDKCYoursSet *y) {
 }
 // An app's name, from its bundle ID (the system's app record), or the ID. (D54: an app hidden with Face ID is not named)
 static NSString *MSCSAppName(NSString *bundleID) {
-    if ([MSBDSystemHiddenApps() containsObject:bundleID]) return @"Hidden App";
+    if ([MSBDSystemHiddenApps() containsObject:bundleID]) return TX(@"Hidden App");
     Class c = objc_getClass("LSApplicationProxy");
     SEL make = NSSelectorFromString(@"applicationProxyForIdentifier:");
     id proxy = [(id)c respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)((id)c, make, bundleID) : nil;
@@ -85,18 +85,18 @@ static NSString *MSCSAppName(NSString *bundleID) {
 static NSString *MSCSActionTitle(NSString *action) {
     const char *v = MSBDCSActionValue(action.UTF8String);
     switch (MSBDCSActionKind(action.UTF8String)) {
-        case kMSBDCSActApp: return [NSString stringWithFormat:@"Open %@", MSCSAppName(v ? @(v) : @"")];
+        case kMSBDCSActApp: return [NSString stringWithFormat:TX(@"Open %@"), MSCSAppName(v ? @(v) : @"")];
         case kMSBDCSActURL: {
             NSURL *u = [NSURL URLWithString:v ? @(v) : @""];
-            return [NSString stringWithFormat:@"Open %@", u.host.length ? u.host : (v ? @(v) : @"")];
+            return [NSString stringWithFormat:TX(@"Open %@"), u.host.length ? u.host : (v ? @(v) : @"")];
         }
-        case kMSBDCSActWindow: { const char *t = MSBDCSLayoutTitle(v); return t ? @(t) : @"Window Layout"; }
-        case kMSBDCSActHome: return @"Home";
-        default: return @"No Action";
+        case kMSBDCSActWindow: { const char *t = MSBDCSLayoutTitle(v); return t ? TX(@(t)) : TX(@"Window Layout"); }
+        case kMSBDCSActHome: return TXC(@"Home", @"screen");
+        default: return TX(@"No Action");
     }
 }
 static NSString *MSCSRuleShortcut(NSDictionary *r) {
-    if (![r[@"keyCode"] isKindOfClass:[NSNumber class]] || [r[@"keyCode"] longValue] <= 0) return @"None";
+    if (![r[@"keyCode"] isKindOfClass:[NSNumber class]] || [r[@"keyCode"] longValue] <= 0) return TX(@"None");
     return MSBDCSShortcutText([r[@"keyCode"] longValue], [r[@"key"] isKindOfClass:[NSString class]] ? r[@"key"] : @"", [r[@"modifiers"] unsignedLongLongValue]);
 }
 static void MSCSSetRecording(BOOL on) {
@@ -152,18 +152,18 @@ static void MSCSSetRecording(BOOL on) {
         // (not recording: why the last keys could not be it, or what the shortcut's keys share with a built-in one that is on, 1.8.7)
         NSString *shared = _message || _recording || [_rule[@"keyCode"] longValue] <= 0 ? nil
             : MSKeysBuiltinNote([_rule[@"keyCode"] longValue], [_rule[@"key"] isKindOfClass:[NSString class]] ? _rule[@"key"] : @"", [_rule[@"modifiers"] unsignedLongLongValue]);
-        [g setProperty:_recording ? @"Press the keys of your shortcut, with Command, Option, Control or Globe. Esc stops." : (_message ?: shared ?: @"Tap Shortcut, then press the keys.") forKey:@"footerText"];
+        [g setProperty:_recording ? TX(@"Press the keys of your shortcut, with Command, Option, Control or Globe. Esc stops.") : (_message ?: shared ?: TX(@"Tap Shortcut, then press the keys.")) forKey:@"footerText"];
         [s addObject:g];
         // (a title-value row, its keys at its right; a tap starts the recording: -tableView:didSelectRowAtIndexPath: below)
-        PSSpecifier *k = [PSSpecifier preferenceSpecifierNamed:@"Shortcut" target:self set:nil get:@selector(msShortcutValue:) detail:nil cell:kCSCellTitleValue edit:nil];
+        PSSpecifier *k = [PSSpecifier preferenceSpecifierNamed:TX(@"Shortcut") target:self set:nil get:@selector(msShortcutValue:) detail:nil cell:kCSCellTitleValue edit:nil];
         [k setProperty:@YES forKey:@"enabled"];
         [k setIdentifier:@"CS_SHORTCUT"];
         [s addObject:k];
         // What it does: four choices, the chosen one checked; then what it acts on.
-        PSSpecifier *ag = [PSSpecifier groupSpecifierWithName:@"Action"];
+        PSSpecifier *ag = [PSSpecifier groupSpecifierWithName:TX(@"Action")]; TXKEEPID(ag, @"Action");
         [s addObject:ag];
         NSString *kind = [_rule[@"msPendingKind"] isKindOfClass:[NSString class]] ? _rule[@"msPendingKind"] : [self msActionKindKey];   // (the choice shown: a new one waits for its value)
-        NSArray *kinds = @[@"app", @"url", @"window", @"home"], *titles = @[@"Open App", @"Open URL", @"Arrange Window", @"Go Home"];
+        NSArray *kinds = @[@"app", @"url", @"window", @"home"], *titles = @[TX(@"Open App"), TX(@"Open URL"), TX(@"Arrange Window"), TX(@"Go Home")];
         for (NSUInteger i = 0; i < kinds.count; i++) {
             PSSpecifier *c = [PSSpecifier preferenceSpecifierNamed:titles[i] target:self set:nil get:nil detail:nil cell:kCSCellButton edit:nil];
             c.buttonAction = @selector(msPickKind:);
@@ -178,7 +178,7 @@ static void MSCSSetRecording(BOOL on) {
             dlopen("/var/jb/Library/Frameworks/AltList.framework/AltList", RTLD_NOW);   // (its picker's class; Settings has not loaded it here)
             Class picker = NSClassFromString(@"ATLApplicationListSelectionController");
             // (AltList's picker reads and writes through this row's getter and setter: the bundle ID. Its value shown is the app's name: the cell, below)
-            PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:@"App" target:self set:@selector(msSetApp:specifier:) get:@selector(msApp:) detail:picker cell:kCSCellLinkList edit:nil];
+            PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:TX(@"App") target:self set:@selector(msSetApp:specifier:) get:@selector(msApp:) detail:picker cell:kCSCellLinkList edit:nil];
             [a setProperty:MSBDPickerSections(@[@{ @"sectionType": @"Visible" }]) forKey:@"sections"];   // (AltList: the apps on the Home Screen)
             [a setProperty:@YES forKey:@"useSearchBar"];
             [a setProperty:@YES forKey:@"hideSearchBarWhileScrolling"];
@@ -186,19 +186,19 @@ static void MSCSSetRecording(BOOL on) {
             [s addObject:a];
         } else if ([kind isEqualToString:@"url"]) {
             PSSpecifier *ug = [PSSpecifier groupSpecifierWithName:nil];
-            [ug setProperty:@"For example https://www.apple.com, or another app's link." forKey:@"footerText"];
+            [ug setProperty:TX(@"For example https://www.apple.com, or another app's link.") forKey:@"footerText"];
             [s addObject:ug];
             // (a title-value row; a tap asks for the URL in an alert, -msAskURL. Settings' text cell kept its text until the page went: Return did
             //  not end the editing, M1 15.6.1, so nothing was saved while the page was open)
-            PSSpecifier *u = [PSSpecifier preferenceSpecifierNamed:@"URL" target:self set:nil get:@selector(msURL:) detail:nil cell:kCSCellTitleValue edit:nil];
+            PSSpecifier *u = [PSSpecifier preferenceSpecifierNamed:TX(@"URL") target:self set:nil get:@selector(msURL:) detail:nil cell:kCSCellTitleValue edit:nil];
             [u setProperty:@YES forKey:@"enabled"];
             [u setIdentifier:@"CS_URL"];
             [s addObject:u];
         } else if ([kind isEqualToString:@"window"]) {
             [s addObject:[PSSpecifier groupSpecifierWithName:nil]];
-            PSSpecifier *l = [PSSpecifier preferenceSpecifierNamed:@"Layout" target:self set:@selector(msSetLayout:specifier:) get:@selector(msLayout:) detail:NSClassFromString(@"PSListItemsController") cell:kCSCellLinkList edit:nil];
+            PSSpecifier *l = [PSSpecifier preferenceSpecifierNamed:TX(@"Layout") target:self set:@selector(msSetLayout:specifier:) get:@selector(msLayout:) detail:NSClassFromString(@"PSListItemsController") cell:kCSCellLinkList edit:nil];
             NSMutableArray *vals = [NSMutableArray array], *tits = [NSMutableArray array];
-            for (int i = 0; i < kMSBDCSLayoutCount; i++) { [vals addObject:@(kMSBDCSLayouts[i])]; [tits addObject:@(kMSBDCSLayoutTitles[i])]; }
+            for (int i = 0; i < kMSBDCSLayoutCount; i++) { [vals addObject:@(kMSBDCSLayouts[i])]; [tits addObject:TX(@(kMSBDCSLayoutTitles[i]))]; }
             // (Settings' own values and titles: its choice page builds its rows from them and the row shows the title. Set as plain properties
             //  the page crashed in -[PSListItemsController prepareSpecifiersMetadata] and the row showed "left": M1 15.6.1, k02)
             [l setValues:vals titles:tits shortTitles:tits];
@@ -207,7 +207,7 @@ static void MSCSSetRecording(BOOL on) {
         }
         if (_index >= 0) {
             [s addObject:[PSSpecifier groupSpecifierWithName:nil]];
-            PSSpecifier *d = [PSSpecifier preferenceSpecifierNamed:@"Delete Shortcut" target:self set:nil get:nil detail:nil cell:kCSCellButton edit:nil];
+            PSSpecifier *d = [PSSpecifier preferenceSpecifierNamed:TX(@"Delete Shortcut") target:self set:nil get:nil detail:nil cell:kCSCellButton edit:nil];
             d.buttonAction = @selector(msDelete:);
             [d setProperty:@YES forKey:@"msDestructive"];
             [d setIdentifier:@"CS_DELETE"];
@@ -232,7 +232,7 @@ static void MSCSSetRecording(BOOL on) {
         c.textLabel.textColor = [UIColor systemRedColor];
     } else if ([[sp identifier] isEqualToString:@"CS_APP"]) {
         const char *v = MSBDCSActionValue([_rule[@"action"] UTF8String]);
-        c.detailTextLabel.text = MSBDCSActionKind([_rule[@"action"] UTF8String]) == kMSBDCSActApp && v ? MSCSAppName(@(v)) : @"Choose";
+        c.detailTextLabel.text = MSBDCSActionKind([_rule[@"action"] UTF8String]) == kMSBDCSActApp && v ? MSCSAppName(@(v)) : TX(@"Choose");
     }
     return c;
 }
@@ -254,7 +254,7 @@ static void MSCSSetRecording(BOOL on) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self msLoadRule];
-    self.title = _index >= 0 ? @"Edit Shortcut" : @"New Shortcut";
+    self.title = _index >= 0 ? TX(@"Edit Shortcut") : TX(@"New Shortcut");
     // (Settings leaving the front, by Home, a swipe up, Cmd-Tab or another window, sends no viewWillDisappear: the recording stops then too, or the
     // shortcuts waited for it everywhere until Settings recorded again, also after Settings was closed; review 1.8.6, L. SpringBoard also ends a
     // recording when Settings is not in front: statusbar/CustomShortcuts.h DMCSFrontChanged. Selector observers go with the page by themselves.)
@@ -275,7 +275,7 @@ static void MSCSSetRecording(BOOL on) {
     [super viewWillDisappear:animated];
     [self msStopRecording];
 }
-- (id)msShortcutValue:(PSSpecifier *)s { return _recording ? @"Type Shortcut…" : MSCSRuleShortcut(_rule); }
+- (id)msShortcutValue:(PSSpecifier *)s { return _recording ? TX(@"Type Shortcut…") : MSCSRuleShortcut(_rule); }
 - (id)msApp:(PSSpecifier *)s {   // (the bundle ID: AltList checks that app in its list)
     const char *v = MSBDCSActionValue([_rule[@"action"] UTF8String]);
     return MSBDCSActionKind([_rule[@"action"] UTF8String]) == kMSBDCSActApp && v ? @(v) : nil;
@@ -288,12 +288,12 @@ static void MSCSSetRecording(BOOL on) {
 }
 - (id)msURL:(PSSpecifier *)s {
     const char *v = MSBDCSActionValue([_rule[@"action"] UTF8String]);
-    return MSBDCSActionKind([_rule[@"action"] UTF8String]) == kMSBDCSActURL && v ? @(v) : @"Enter";
+    return MSBDCSActionKind([_rule[@"action"] UTF8String]) == kMSBDCSActURL && v ? @(v) : TX(@"Enter");
 }
 - (void)msAskURL {
     const char *v = MSBDCSActionValue([_rule[@"action"] UTF8String]);
     NSString *now = MSBDCSActionKind([_rule[@"action"] UTF8String]) == kMSBDCSActURL && v ? @(v) : @"";
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"URL" message:@"The page or link this shortcut opens." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:TX(@"URL") message:TX(@"The page or link this shortcut opens.") preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
         f.text = now;
         f.placeholder = @"https://www.apple.com";
@@ -304,8 +304,8 @@ static void MSCSSetRecording(BOOL on) {
     }];
     __weak typeof(self) weakSelf = self;
     __weak UIAlertController *wa = a;
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    UIAlertAction *save = [UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    [a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    UIAlertAction *save = [UIAlertAction actionWithTitle:TX(@"Save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         [weakSelf msSetURL:wa.textFields.firstObject.text specifier:nil];
         [weakSelf reloadSpecifiers];
     }];
@@ -394,8 +394,8 @@ static void MSCSSetRecording(BOOL on) {
         }
         NSString *keys = MSBDCSShortcutText(usage, chars, mods);
         switch (why) {
-            case kMSBDCSNeedsModifier: _message = [NSString stringWithFormat:@"%@ types text. Add Command, Option, Control or Globe.", keys]; break;
-            case kMSBDCSTaken: _message = [NSString stringWithFormat:@"%@ is already one of your shortcuts.", keys]; break;
+            case kMSBDCSNeedsModifier: _message = [NSString stringWithFormat:TX(@"%@ types text. Add Command, Option, Control or Globe."), keys]; break;
+            case kMSBDCSTaken: _message = [NSString stringWithFormat:TX(@"%@ is already one of your shortcuts."), keys]; break;
             default: {
                 // (keys a built-in one has -- Window Tiling's, the Mac Switcher's, the key left of 1 as Escape, a volume or backlight tap it starts
                 //  with --: yours wins, said here; 1.8.5 refused Window Tiling's and the Mac Switcher's: common/KeyboardChords.h)
@@ -426,11 +426,11 @@ static void MSCSSetRecording(BOOL on) {
         BOOL kp = MSKeyPilotIsInstalled();
         NSMutableArray *s = [NSMutableArray array];
         PSSpecifier *g = [PSSpecifier groupSpecifierWithName:nil];
-        NSString *foot = @"Your own keyboard shortcuts open an app or a URL, arrange the front window, or go Home, whichever app is in front. In Sileo, Filza and other recovery apps, only shortcuts with Command, Control or Globe work. A shortcut of yours wins over a built-in one with the same keys. Custom Shortcuts is based on KeyPilot by wanghuangjie.";
-        if (kp) foot = [foot stringByAppendingString:@" While KeyPilot is installed, its own shortcuts work and these wait, so each key does one thing."];
+        NSString *foot = TX(@"Your own keyboard shortcuts open an app or a URL, arrange the front window, or go Home, whichever app is in front. In Sileo, Filza and other recovery apps, only shortcuts with Command, Control or Globe work. A shortcut of yours wins over a built-in one with the same keys. Custom Shortcuts is based on KeyPilot by wanghuangjie.");
+        if (kp) foot = [foot stringByAppendingString:TX(@" While KeyPilot is installed, its own shortcuts work and these wait, so each key does one thing.")];
         [g setProperty:foot forKey:@"footerText"];
         [s addObject:g];
-        PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:@"Custom Shortcuts" target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCSCellSwitch edit:nil];
+        PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:TX(@"Custom Shortcuts") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCSCellSwitch edit:nil];
         [sw setProperty:@kMSBDCSEnabled forKey:@"key"];
         [sw setProperty:@kMSBDCSDomain forKey:@"defaults"];
         [sw setProperty:@YES forKey:@"default"];   // (1.8.7: on unless switched off -- with no shortcut it takes no key)
@@ -438,8 +438,8 @@ static void MSCSSetRecording(BOOL on) {
         [sw setIdentifier:@"CS_SWITCH"];
         [s addObject:sw];
         NSArray *rules = MSCSRules();
-        PSSpecifier *rg = [PSSpecifier groupSpecifierWithName:@"Shortcuts"];
-        if (!rules.count) [rg setProperty:@"No shortcuts yet." forKey:@"footerText"];
+        PSSpecifier *rg = [PSSpecifier groupSpecifierWithName:TX(@"Shortcuts")]; TXKEEPID(rg, @"Shortcuts");
+        if (!rules.count) [rg setProperty:TX(@"No shortcuts yet.") forKey:@"footerText"];
         [s addObject:rg];
         for (NSUInteger i = 0; i < rules.count; i++) {
             PSSpecifier *r = [PSSpecifier preferenceSpecifierNamed:MSCSActionTitle([rules[i][@"action"] isKindOfClass:[NSString class]] ? rules[i][@"action"] : @"")
@@ -449,7 +449,7 @@ static void MSCSSetRecording(BOOL on) {
             [s addObject:r];
         }
         if (rules.count < kMSBDCSMaxRules) {
-            PSSpecifier *add = [PSSpecifier preferenceSpecifierNamed:@"Add Shortcut" target:self set:nil get:nil detail:[MSCSEditController class] cell:kCSCellLinkList edit:nil];
+            PSSpecifier *add = [PSSpecifier preferenceSpecifierNamed:TX(@"Add Shortcut") target:self set:nil get:nil detail:[MSCSEditController class] cell:kCSCellLinkList edit:nil];
             [add setProperty:@(-1) forKey:@"msIndex"];
             [add setIdentifier:@"CS_ADD"];
             [s addObject:add];
@@ -457,9 +457,9 @@ static void MSCSSetRecording(BOOL on) {
         if (kp) {
             NSUInteger n = MSCSKeyPilotRules().count;
             PSSpecifier *ig = [PSSpecifier groupSpecifierWithName:@"KeyPilot"];
-            [ig setProperty:_importNote ?: [NSString stringWithFormat:@"KeyPilot has %lu shortcut%@. Importing copies them here; KeyPilot keeps its own. Shell commands are not imported.", (unsigned long)n, n == 1 ? @"" : @"s"] forKey:@"footerText"];
+            [ig setProperty:_importNote ?: [NSString stringWithFormat:TX(@"KeyPilot has %lu shortcut%@. Importing copies them here; KeyPilot keeps its own. Shell commands are not imported."), (unsigned long)n, n == 1 ? @"" : MSBDTextS] forKey:@"footerText"];
             [s addObject:ig];
-            PSSpecifier *im = [PSSpecifier preferenceSpecifierNamed:@"Import KeyPilot's Shortcuts" target:self set:nil get:nil detail:nil cell:kCSCellButton edit:nil];
+            PSSpecifier *im = [PSSpecifier preferenceSpecifierNamed:TX(@"Import KeyPilot's Shortcuts") target:self set:nil get:nil detail:nil cell:kCSCellButton edit:nil];
             im.buttonAction = @selector(msImport:);
             [im setIdentifier:@"CS_IMPORT"];
             if (!n) [im setProperty:@NO forKey:@"enabled"];
@@ -479,15 +479,15 @@ static void MSCSSetRecording(BOOL on) {
     NSArray *merged = MSBDCSImport(MSCSKeyPilotRules(), MSCSRules(), &shell, &other);
     NSUInteger added = merged.count - before;
     if (added) MSCSSaveRules(merged);
-    NSMutableString *n = [NSMutableString stringWithFormat:@"Imported %lu shortcut%@.", (unsigned long)added, added == 1 ? @"" : @"s"];
-    if (shell) [n appendFormat:@" %lu shell command%@ left out.", (unsigned long)shell, shell == 1 ? @"" : @"s"];
-    if (other) [n appendFormat:@" %lu left out: already here, not a key this tweak allows, or no action it runs.", (unsigned long)other];
+    NSMutableString *n = [NSMutableString stringWithFormat:TX(@"Imported %lu shortcut%@."), (unsigned long)added, added == 1 ? @"" : MSBDTextS];
+    if (shell) [n appendFormat:TX(@" %lu shell command%@ left out."), (unsigned long)shell, shell == 1 ? @"" : MSBDTextS];
+    if (other) [n appendFormat:TX(@" %lu left out: already here, not a key this tweak allows, or no action it runs."), (unsigned long)other];
     _importNote = n;
     [self reloadSpecifiers];
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Custom Shortcuts";
+    self.title = TX(@"Custom Shortcuts");
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -499,12 +499,12 @@ static void MSCSSetRecording(BOOL on) {
 @interface MSCSRowTarget : NSObject
 @end
 @implementation MSCSRowTarget
-- (id)msCSSummary:(PSSpecifier *)s { return MSCSSwitchOn() ? @"On" : @"Off"; }
+- (id)msCSSummary:(PSSpecifier *)s { return MSCSSwitchOn() ? TX(@"On") : TX(@"Off"); }
 @end
 PSSpecifier *MSCustomShortcutsRowSpecifier(void) {
     static MSCSRowTarget *target;
     if (!target) target = [MSCSRowTarget new];
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Custom Shortcuts" target:target set:nil get:@selector(msCSSummary:) detail:[MSCSListController class] cell:kCSCellLinkList edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Custom Shortcuts") target:target set:nil get:@selector(msCSSummary:) detail:[MSCSListController class] cell:kCSCellLinkList edit:nil];
     [row setIdentifier:@"MAC_CUSTOM_SHORTCUTS"];
     return row;
 }

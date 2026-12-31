@@ -17,6 +17,10 @@
 // KT's case (A12Z, 18.5, 7 W, 15 Nov): cable 1, connected 1, charging 0, reasons 0x0 / 0x0 -- nothing in the bits; the battery current says it:
 // at or below -100 mA the battery powers part of iPad, so the adapter gives less than iPad uses.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TXC8
+#define TXC8(english) (english)
+#endif
 #include <stdint.h>
 #include <stdio.h>
 
@@ -142,16 +146,16 @@ static inline int MSBDBattWhyLine(int why, int watts, char *buf, size_t n) {
 // Settings' footer (the Charging group on Battery Health), as a sentence. 0: none.
 static inline int MSBDBattWhyFooter(int why, int watts, char *buf, size_t n) {
     switch (why) {
-        case kMSBDWhyNotCharging: snprintf(buf, n, "Not charging."); return 1;
+        case kMSBDWhyNotCharging: snprintf(buf, n, TXC8("Not charging.")); return 1;
         case kMSBDWhyTooWeak:
-            if (watts > 0) snprintf(buf, n, "Not charging: the power adapter (%d W) gives less power than iPad is using.", watts);
-            else snprintf(buf, n, "Not charging: the power adapter gives less power than iPad is using.");
+            if (watts > 0) snprintf(buf, n, TXC8("Not charging: the power adapter (%d W) gives less power than iPad is using."), watts);
+            else snprintf(buf, n, TXC8("Not charging: the power adapter gives less power than iPad is using."));
             return 1;
-        case kMSBDWhyTooWarm: snprintf(buf, n, "Not charging: the battery is too warm."); return 1;
-        case kMSBDWhyTooCold: snprintf(buf, n, "Not charging: the battery is too cold."); return 1;
-        case kMSBDWhyHeldByIPadOS: snprintf(buf, n, "Charging is on hold by iPadOS."); return 1;
-        case kMSBDWhyOnHold: snprintf(buf, n, "Charging is on hold."); return 1;
-        case kMSBDWhyFull: snprintf(buf, n, "Fully charged."); return 1;
+        case kMSBDWhyTooWarm: snprintf(buf, n, TXC8("Not charging: the battery is too warm.")); return 1;
+        case kMSBDWhyTooCold: snprintf(buf, n, TXC8("Not charging: the battery is too cold.")); return 1;
+        case kMSBDWhyHeldByIPadOS: snprintf(buf, n, TXC8("Charging is on hold by iPadOS.")); return 1;
+        case kMSBDWhyOnHold: snprintf(buf, n, TXC8("Charging is on hold.")); return 1;
+        case kMSBDWhyFull: snprintf(buf, n, TXC8("Fully charged.")); return 1;
         default: return 0;
     }
 }

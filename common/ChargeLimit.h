@@ -13,6 +13,10 @@
 // keep the battery reading accurate), which comes back down after an hour at full. Off the cable, with the limit off, and whenever the tweak is
 // not meant to run: nothing held, iPadOS's own charging.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TXC8
+#define TXC8(english) (english)
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -545,35 +549,35 @@ static inline int MSBDChargeCutAllowed(double now, double lastCutStart, int misr
 static inline void MSBDChargeFooterText(uint64_t word, int limitPref, int comeDown, int runOnAdapter, char *buf, size_t n) {
     int limit = MSBDChargeLimitFromPref(limitPref), on = MSBDChargeLimitOn(limit) || runOnAdapter, running = (int)((word >> 17) & 1);
     int state = MSBDChargeWordState(word), at = MSBDChargeWordLimit(word), plugged = MSBDChargeWordPlugged(word);
-    char now[320] = "", why[160] = "";
-    if (on && !running) snprintf(now, sizeof now, "Charge Limit is not running right now.\n\n");
-    else if (on && state == kMSBDChargeStateStopped) snprintf(now, sizeof now, "Charge Limit is paused while MacStatusBar&Dock is off.\n\n");
+    char now[960] = "", why[480] = "";   // (a translation's letters take up to 3 bytes)
+    if (on && !running) snprintf(now, sizeof now, TXC8("Charge Limit is not running right now.\n\n"));
+    else if (on && state == kMSBDChargeStateStopped) snprintf(now, sizeof now, TXC8("Charge Limit is paused while MacStatusBar&Dock is off.\n\n"));
     else if (on && plugged && MSBDChargeLimitOn(at) && (MSBDChargeWhyReplaces(state) || MSBDChargeWhyBefore(state))
              && MSBDBattWhyFooter(MSBDChargeWordWhy(word), MSBDChargeWordWatts(word), why, sizeof why))
-        snprintf(now, sizeof now, "%s%s\n\n", why, MSBDChargeWhyBefore(state) ? " " MSBD_CHARGE_CANT_PAUSE_TEXT : "");
+        snprintf(now, sizeof now, "%s%s%s\n\n", why, MSBDChargeWhyBefore(state) ? TXC8(" ") : "", MSBDChargeWhyBefore(state) ? TXC8(MSBD_CHARGE_CANT_PAUSE_TEXT) : "");
     else if (on && plugged && MSBDChargeLimitOn(at)) {
         switch (state) {
-            case kMSBDChargeStateCharging: snprintf(now, sizeof now, "Charging to %d%%.\n\n", at); break;
-            case kMSBDChargeStateOnHold: snprintf(now, sizeof now, "Charging on hold. iPad is using the power adapter.\n\n"); break;   // (at the limit, or above it with coming down off)
-            case kMSBDChargeStateComingDown: snprintf(now, sizeof now, "Using the battery until it is down to %d%%, then charging on hold.\n\n", at); break;
-            case kMSBDChargeStateToFull: snprintf(now, sizeof now, "Charging to 100%% until iPad is unplugged.\n\n"); break;
-            case kMSBDChargeStateMonthlyFull: snprintf(now, sizeof now, "Monthly full charge: charging to 100%%, then back to %d%%.\n\n", at); break;
-            case kMSBDChargeStateCantHold: snprintf(now, sizeof now, "%s\n\n", MSBD_CHARGE_CANT_PAUSE_TEXT); break;
-            case kMSBDChargeStateUnstable: snprintf(now, sizeof now, "The power source keeps dropping out while iPad uses it, so iPad uses its battery until it is "
-                                                    "down to %d%%, then charges as usual.\n\n", MSBDChargeUnstableFloor(at)); break;
+            case kMSBDChargeStateCharging: snprintf(now, sizeof now, TXC8("Charging to %d%%.\n\n"), at); break;
+            case kMSBDChargeStateOnHold: snprintf(now, sizeof now, TXC8("Charging on hold. iPad is using the power adapter.\n\n")); break;   // (at the limit, or above it with coming down off)
+            case kMSBDChargeStateComingDown: snprintf(now, sizeof now, TXC8("Using the battery until it is down to %d%%, then charging on hold.\n\n"), at); break;
+            case kMSBDChargeStateToFull: snprintf(now, sizeof now, TXC8("Charging to 100%% until iPad is unplugged.\n\n")); break;
+            case kMSBDChargeStateMonthlyFull: snprintf(now, sizeof now, TXC8("Monthly full charge: charging to 100%%, then back to %d%%.\n\n"), at); break;
+            case kMSBDChargeStateCantHold: snprintf(now, sizeof now, "%s\n\n", TXC8(MSBD_CHARGE_CANT_PAUSE_TEXT)); break;
+            case kMSBDChargeStateUnstable: snprintf(now, sizeof now, TXC8("The power source keeps dropping out while iPad uses it, so iPad uses its battery until it is "
+                                                    "down to %d%%, then charges as usual.\n\n"), MSBDChargeUnstableFloor(at)); break;
             default: break;
         }
     }
-    if (runOnAdapter && MSBDChargeLimitOn(limit) && comeDown) snprintf(buf, n, "%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge "
-                                                         "it had, up to %d%%. Below %d%%, iPad charges to %d%% first.", now, limit,
+    if (runOnAdapter && MSBDChargeLimitOn(limit) && comeDown) snprintf(buf, n, TXC8("%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge "
+                                                         "it had, up to %d%%. Below %d%%, iPad charges to %d%% first."), now, limit,
                                                          MSBD_CHARGE_ADAPTER_FLOOR, MSBD_CHARGE_ADAPTER_FLOOR);
-    else if (runOnAdapter) snprintf(buf, n, "%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge it had. Below %d%%, "
-                                    "iPad charges to %d%% first.", now, MSBD_CHARGE_ADAPTER_FLOOR, MSBD_CHARGE_ADAPTER_FLOOR);
-    else if (on && comeDown) snprintf(buf, n, "%sWhile iPad is plugged in, charging stops at %d%% to reduce battery wear and starts again at %d%%. About once a "
-                                      "month iPad charges to 100%% to keep its battery reading accurate.", now, limit, limit - 5);
-    else if (on) snprintf(buf, n, "%sWhile iPad is plugged in, charging stops at %d%% to reduce battery wear and starts again at %d%%. Plugged in above "
-                          "%d%%, iPad keeps its charge where it is.", now, limit, limit - 5, limit);
-    else snprintf(buf, n, "Stops charging at the level you choose while iPad stays plugged in, to reduce battery wear.");
+    else if (runOnAdapter) snprintf(buf, n, TXC8("%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge it had. Below %d%%, "
+                                    "iPad charges to %d%% first."), now, MSBD_CHARGE_ADAPTER_FLOOR, MSBD_CHARGE_ADAPTER_FLOOR);
+    else if (on && comeDown) snprintf(buf, n, TXC8("%sWhile iPad is plugged in, charging stops at %d%% to reduce battery wear and starts again at %d%%. About once a "
+                                      "month iPad charges to 100%% to keep its battery reading accurate."), now, limit, limit - 5);
+    else if (on) snprintf(buf, n, TXC8("%sWhile iPad is plugged in, charging stops at %d%% to reduce battery wear and starts again at %d%%. Plugged in above "
+                          "%d%%, iPad keeps its charge where it is."), now, limit, limit - 5, limit);
+    else snprintf(buf, n, TXC8("Stops charging at the level you choose while iPad stays plugged in, to reduce battery wear."));
 }
 // (The level held is the state word's: with Run on Power Adapter on and no limit set, the level it holds.)
 static inline int MSBDChargeOffersFullNow(uint64_t word, int limitPref) {

@@ -16,6 +16,16 @@
 #import <dlfcn.h>
 #import <unistd.h>
 #import "VersionGate.h"
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
+#ifndef TXC
+#define TXC(english, context) (english)
+#endif
+#ifndef TXENGLISH
+#define TXENGLISH(row, name) (name)
+#endif
 #import "CrashGuard.h"
 #import "CrashExplain.h"
 #include "Asked.h"
@@ -109,7 +119,7 @@ static void MSBDRespringNow(void) {
 static void MSBDRespring(void) { MSBDRespringNow(); }
 // A line as its switch names it, for the alerts below: the Dock's switch is "Mac-Style Dock" (as "Mac-Style Banners"). "MacDock" is the line's
 // name (its library, as Choicy and iCleaner Pro list it) and another tweak's name too: never in a text the user reads (1.8.3.1).
-static inline NSString *MSBDLineTitle(NSString *line) { return [line isEqualToString:@"MacDock"] ? @"Mac-Style Dock" : line; }
+static inline NSString *MSBDLineTitle(NSString *line) { return [line isEqualToString:@"MacDock"] ? TX(@"Mac-Style Dock") : line; }
 // iCleaner Pro's way: the root helper is asked (common/Asked.h). One that still waits there (a package run) and is fresh goes along, so that both switches
 // count. With its time: the helper carries out a fresh request also when nobody heard the note, while our own update has it unloaded (sshtoggled LinesAtStart).
 static BOOL MSBDAskLine(NSString *line, BOOL on) {
@@ -131,21 +141,21 @@ static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, vo
 	if (MSBDChoicyInstalled()) {
 		MSBDChoicySetLine(line, on);
 		respring = MSBDLineEnabled(line) == on;
-		if (!respring) { title = @"Could Not Change"; message = [NSString stringWithFormat:@"Choicy still keeps %@ %@. Check Choicy's settings for SpringBoard.", MSBDLineTitle(line), on ? @"off" : @"on"]; }
+		if (!respring) { title = TX(@"Could Not Change"); message = [NSString stringWithFormat:TX(@"Choicy still keeps %@ %@. Check Choicy's settings for SpringBoard."), MSBDLineTitle(line), on ? TXC(@"off", @"keeps") : TXC(@"on", @"keeps")]; }
 	} else if (MSBDFileExists(@"/var/jb/usr/libexec/sshtoggled")) {
 		respring = MSBDAskLine(line, on);
-		if (!respring) { title = @"Could Not Change"; message = [@MSBDAskedNotPut substringFromIndex:7]; }   // (without its "error: ")
-	} else { title = @"Choicy or iCleaner Pro Needed"; message = @"Switch it in Choicy or iCleaner Pro."; }
+		if (!respring) { title = TX(@"Could Not Change"); message = TX([@MSBDAskedNotPut substringFromIndex:7]); }   // (without its "error: ")
+	} else { title = TX(@"Choicy or iCleaner Pro Needed"); message = TX(@"Switch it in Choicy or iCleaner Pro."); }
 	if (respring) {
-		title = @"Respring to Finish";
-		message = on ? [NSString stringWithFormat:@"%@ turns on after a respring.", MSBDLineTitle(line)] : [NSString stringWithFormat:@"%@ turns off after a respring.", MSBDLineTitle(line)];
+		title = TX(@"Respring to Finish");
+		message = on ? [NSString stringWithFormat:TX(@"%@ turns on after a respring."), MSBDLineTitle(line)] : [NSString stringWithFormat:TX(@"%@ turns off after a respring."), MSBDLineTitle(line)];
 		// Both lines off: no part of ours loads in Settings any more, so both pages (and this switch) are gone after the respring (Loader.c)
 		NSString *other = [line isEqualToString:@"MacDock"] ? @"MacStatusBar" : @"MacDock";
 		if (!on && !MSBDLineEnabled(other))
-			message = [message stringByAppendingFormat:@" With %@ off too, both pages leave Settings. To turn them back on, use %@.", MSBDLineTitle(other), MSBDChoicyInstalled() ? @"Choicy" : @"iCleaner Pro"];
+			message = [message stringByAppendingFormat:TX(@" With %@ off too, both pages leave Settings. To turn them back on, use %@."), MSBDLineTitle(other), MSBDChoicyInstalled() ? @"Choicy" : @"iCleaner Pro"];
 	}
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-	if (respring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (respring) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		// (iCleaner Pro: the helper renames within a moment; wait for it, at most 3 s, before the respring -- off the main thread, so Settings
 		// stays responsive meanwhile)
 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -156,7 +166,7 @@ static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, vo
 			dispatch_async(dispatch_get_main_queue(), ^{ MSBDRespring(); });
 		});
 	}]];
-	[alert addAction:[UIAlertAction actionWithTitle:respring ? @"Later" : @"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
+	[alert addAction:[UIAlertAction actionWithTitle:respring ? TX(@"Later") : TX(@"OK") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
 	[presenter presentViewController:alert animated:YES completion:nil];
 }
 
@@ -183,12 +193,13 @@ static void MSBDSetUntested(BOOL on, UIViewController *presenter, void (^refresh
 	CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	notify_post(MSBD_UNTESTED_CHANGED);
 	uint64_t asked = on ? MSBDAskEnginesForStart() : 0;
-	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:on ? @"MacStatusBar&Dock turns on after a respring." : @"MacStatusBar&Dock turns off after a respring." preferredStyle:UIAlertControllerStyleAlert];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespringOnceApplied(asked); }]];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:TX(@"Respring to Finish") message:on ? TX(@"MacStatusBar&Dock turns on after a respring.") : TX(@"MacStatusBar&Dock turns off after a respring.") preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespringOnceApplied(asked); }]];
+	[alert addAction:[UIAlertAction actionWithTitle:TX(@"Later") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
 	[presenter presentViewController:alert animated:YES completion:nil];
 }
 
+static NSString *MSBDNoteAsShown(NSString *note);
 // "Turn Back On" (15/16, after the crash guard switched its safe mode on): saved, then the respring that makes it real is offered.
 static void MSBDLeaveSafeMode(UIViewController *presenter, void (^refresh)(void)) {
 	NSString *message = MSBDGuardBackMessage(MSBDSafeMode(), MSBDCrashRecord(), MSBDExplainAction());   // (not safe mode: step 1b's parts; the switches stay as they are, said so)
@@ -197,21 +208,49 @@ static void MSBDLeaveSafeMode(UIViewController *presenter, void (^refresh)(void)
 	CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	notify_post(MSBD_UNTESTED_CHANGED);
 	uint64_t asked = MSBDAskEnginesForStart();
-	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:message preferredStyle:UIAlertControllerStyleAlert];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespringOnceApplied(asked); }]];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:TX(@"Respring to Finish") message:MSBDNoteAsShown(message) preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { MSBDRespringOnceApplied(asked); }]];
+	[alert addAction:[UIAlertAction actionWithTitle:TX(@"Later") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { if (refresh) refresh(); }]];
 	[presenter presentViewController:alert animated:YES completion:nil];
 }
 static int MSBDGuardAction(void) { return MSBDExplainAction(); }   // (what the crash guard did: CrashGuard.h, 0 = nothing)
+// The crash guard's sentences are English in every language (CrashExplain.h), but the switches and buttons they name stand on this page in the language
+// of Settings: each name as the user sees it here (Tap “重新开启” to try again, or “报告问题”.), so that it can be found. A sentence that has a line of its
+// own is shown by it. In English: the note as it is.
+static NSString *MSBDNoteAsShown(NSString *note) {
+#if MSBD_TEXTS
+	if (!note.length || !MSBDTextsOn()) return note;
+	NSString *whole = TX(note);
+	if (whole != note) return whole;
+	NSDictionary<NSString *, NSString *> *names = @{ @"Turn Back On": TX(@"Turn Back On"), @"Enable Anyway": TX(@"Enable Anyway"), @"Status Bar Style": TX(@"Status Bar Style"), @"Menu Bar Size": TX(@"Menu Bar Size"),
+	                                                 @"Report a Problem": [TX(@"Report a Problem…") stringByReplacingOccurrencesOfString:@"…" withString:@""] };
+	NSString *(^shownNames)(NSString *) = ^NSString *(NSString *said) {
+		for (NSString *name in names) if (![names[name] isEqualToString:name]) said = [said stringByReplacingOccurrencesOfString:name withString:[NSString stringWithFormat:@"“%@”", names[name]]];
+		return [said stringByReplacingOccurrencesOfString:@"set back to Small" withString:[NSString stringWithFormat:@"set back to “%@”", TX(@"Small")]];
+	};
+	NSMutableArray<NSString *> *p = [[note componentsSeparatedByString:@"“"] mutableCopy];   // (a switch's title stands between “ and ”: that one is looked up, the names above only outside)
+	p[0] = shownNames(p[0]);
+	for (NSUInteger i = 1; i < p.count; i++) {
+		NSRange end = [p[i] rangeOfString:@"”"];
+		if (end.location == NSNotFound) continue;
+		NSString *title = [p[i] substringToIndex:end.location], *shown = TX(title);
+		NSRange page = [title rangeOfString:@": "];   // ("Optimize Performance: Show Memory Monitor in Menu Bar": the record's name of a switch on a page of its own: page and switch each have their line)
+		if (shown == title && page.location != NSNotFound) shown = [NSString stringWithFormat:@"%@: %@", TX([title substringToIndex:page.location]), TX([title substringFromIndex:NSMaxRange(page)])];
+		p[i] = [shown stringByAppendingString:shownNames([p[i] substringFromIndex:end.location])];
+	}
+	note = [p componentsJoinedByString:@"“"];
+#endif
+	return note;
+}
 // The untested-version footer: what the crash guard did and why (CrashExplain.h, from its record), until "Enable Anyway" is changed again.
 static NSString *MSBDUntestedFooter(void) {
-	return MSBDGuardExplanation(MSBDGuardAction(), YES, NO) ?: @"Not tested on this iPadOS version. Enable at your own risk.";
+	return MSBDNoteAsShown(MSBDGuardExplanation(MSBDGuardAction(), YES, NO)) ?: TX(@"Not tested on this iPadOS version. Enable at your own risk.");
 }
 // 15/16: the crash guard's footer (nil = nothing to say). Step 1's note goes once a switch on the pages is changed; the safe mode's with "Turn Back On".
 static NSString *MSBDSafeModeFooter(void) {
 	int action = MSBDGuardAction();
-	if (MSBDSafeMode()) return MSBDGuardExplanation(action == 3 ? 3 : 2, NO, NO);
-	if (action == 1 || action == 4) return MSBDGuardExplanation(action, NO, NO);   // (4: step 1b, only what crashed went off, CrashStep.h)
+	if (MSBDSafeMode()) return MSBDNoteAsShown(MSBDGuardExplanation(action == 3 ? 3 : 2, NO, NO));
+	if (action == 1 || action == 4) return MSBDNoteAsShown(MSBDGuardExplanation(action, NO, NO));   // (4: step 1b, only what crashed went off, CrashStep.h)
 	return nil;
 }
 // Does a change on the pages end the crash guard's note? Step 1's on 15/16, step 1b's on any version (it names the switch, not Enable Anyway); never
@@ -295,7 +334,7 @@ static void MSBDOpenReport(NSURL *url) {
 		if (!footer) return @[]; \
 		PSSpecifier *group = [PSSpecifier groupSpecifierWithID:@"MSBD_SAFE_GROUP"]; \
 		[group setProperty:footer forKey:@"footerText"]; \
-		PSSpecifier *button = [PSSpecifier preferenceSpecifierNamed:@"Turn Back On" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil]; \
+		PSSpecifier *button = [PSSpecifier preferenceSpecifierNamed:TX(@"Turn Back On") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil]; \
 		button.identifier = @"MSBD_SAFE_ON"; \
 		button.buttonAction = @selector(msbd_leaveSafeMode:); \
 		if (!MSBDSafeMode()) return MSBDGuardPartsOffFor(MSBDGuardAction()) ? @[group, button, [self msbd_reportButton]] : @[group, [self msbd_reportButton]];   /* (a part is no longer loaded: step 1b's note, or step 1's after it) */ \
@@ -303,13 +342,13 @@ static void MSBDOpenReport(NSURL *url) {
 	} \
 	PSSpecifier *group = [PSSpecifier groupSpecifierWithID:@"MSBD_UNTESTED_GROUP"]; \
 	[group setProperty:MSBDUntestedFooter() forKey:@"footerText"]; \
-	PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:@"Enable Anyway" target:self set:@selector(msbd_setUntested:specifier:) get:@selector(msbd_untested:) detail:Nil cell:PSSwitchCell edit:Nil]; \
+	PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:TX(@"Enable Anyway") target:self set:@selector(msbd_setUntested:specifier:) get:@selector(msbd_untested:) detail:Nil cell:PSSwitchCell edit:Nil]; \
 	sw.identifier = @"MSBD_UNTESTED"; \
 	return MSBDGuardAction() ? @[group, sw, [self msbd_reportButton]] : @[group, sw]; \
 } \
 /* The crash guard's footer asks for Report a Problem: the button is right there, on both pages (CrashExplain.h builds the text). */ \
 - (PSSpecifier *)msbd_reportButton { \
-	PSSpecifier *b = [PSSpecifier preferenceSpecifierNamed:@"Report a Problem…" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil]; \
+	PSSpecifier *b = [PSSpecifier preferenceSpecifierNamed:TX(@"Report a Problem…") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil]; \
 	b.identifier = @"MSBD_GUARD_REPORT"; \
 	b.buttonAction = @selector(msbd_reportProblem:); \
 	return b; \
@@ -342,7 +381,7 @@ static void MSBDOpenReport(NSURL *url) {
 /* (call first in -setPreferenceValue:specifier:) */ \
 - (void)msbd_noteSwitch:(id)value specifier:(PSSpecifier *)specifier { \
 	if (specifier.cellType != PSSwitchCell) return; \
-	NSString *noteTitle = [specifier propertyForKey:@"msbGuardTitle"] ?: specifier.name;   /* (a row whose title alone says little, "Safari": the plist names it fully) */ \
+	NSString *noteTitle = [specifier propertyForKey:@"msbGuardTitle"] ?: TXENGLISH(specifier, specifier.name);   /* (a row whose title alone says little, "Safari": the plist names it fully) */ \
 	MSBDNoteSwitch([specifier propertyForKey:@"defaults"], [specifier propertyForKey:@"key"], [[specifier propertyForKey:@"msbInvert"] boolValue] ? nil : noteTitle, [[self readPreferenceValue:specifier] boolValue], [value boolValue]); \
 	[self msbd_guardNoteMaybeGone]; \
 } \

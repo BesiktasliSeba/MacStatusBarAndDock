@@ -35,7 +35,7 @@ for f in 'static UIView *DMMSWComposedDesktop(NSInteger did, CGRect b) {' 'stati
   check "  ... before ${f#static UIView \*}" "fn '$f' '$M' | sed -n 2p | grep -qF 'DMMSWDropProtectedPictures();'"
 done
 check "  ... and as it opens; no icon card of a hidden app" "fn 'static void DMMSWOpenNow(NSString *why) {' '$M' | grep -qF 'DMMSWDropProtectedPictures();' && fn 'static UIView *DMMSWIconCard(NSString *bundle, CGRect f) {' '$M' | grep -qF 'if ([MSBDSystemHiddenApps() containsObject:bundle]) return nil;'"
-check "Settings: Go Menu, App Window Sizes, shortcuts" "[ \$(grep -c 'MSBDSystemHiddenApps()' '$P/MSBGoAppsController.m') = 2 ] && grep -qF 'if ([hidden containsObject:b]) continue;' '$P/MSBAppSizesController.m' && grep -qF 'if ([MSBDSystemHiddenApps() containsObject:bundleID]) return @\"Hidden App\";' '$T/macsettings/CustomShortcuts.x'"
+check "Settings: Go Menu, App Window Sizes, shortcuts" "[ \$(grep -c 'MSBDSystemHiddenApps()' '$P/MSBGoAppsController.m') = 2 ] && grep -qF 'if ([hidden containsObject:b]) continue;' '$P/MSBAppSizesController.m' && grep -qF 'if ([MSBDSystemHiddenApps() containsObject:bundleID]) return TX(@\"Hidden App\");' '$T/macsettings/CustomShortcuts.x'"
 # build folders hold copies of the sources (.theos, packages): not counted
 PICK=$(cd "$T" && grep -rlE --include='*.plist' --include='*.m' --include='*.x' 'ATLApplicationList[A-Za-z]*Controller<|@"ATLApplicationList' statusbar dock macsettings | grep -vcE '/(\.theos|packages|obj)/')
 check "every app picker (AltList) leaves them out" "[ \$(grep -l 'MSBDPickerSections(' '$P/MSBAppSizesController.m' '$P/MSBOptimizePerformanceController.m' '$T/macsettings/CustomShortcuts.x' '$T/dock/dockmagnificationprefs/DMRootListController.m' | wc -l) = 4 ] && [ \$PICK = 4 ]"

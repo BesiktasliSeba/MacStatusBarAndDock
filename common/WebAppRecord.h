@@ -22,6 +22,10 @@
 //    request's id + one line) into root's answer file OF THAT REQUEST (MSBDWebAppAnswerPath: 314, review 311 S5 -- one file for all let a second
 //    request's answer replace the first one's before Settings read it) and posts kMSBDWebAppAnswerName (DriveEject.h's answer format).
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -236,12 +240,12 @@ static inline NSDictionary *MSBDWebAppRecordSetting(NSDictionary *record, NSStri
 // Why a name can't be a web app's name, as the line the person reads; nil when it can (exactly MSBDWebAppNameValid's rule).
 static inline NSString *MSBDWebAppNameProblem(id n) {
     if (MSBDWebAppNameValid(n)) return nil;
-    if (![n isKindOfClass:[NSString class]]) return @"Type a name for the web app.";
+    if (![n isKindOfClass:[NSString class]]) return TX(@"Type a name for the web app.");
     NSString *s = n;
     if ([s rangeOfCharacterFromSet:[NSCharacterSet controlCharacterSet]].location != NSNotFound
-        || [s rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) return @"Use a name on one line, without special characters.";
-    if (s.length > 64) return @"Use a shorter name: 64 characters at most.";
-    return @"Type a name for the web app.";
+        || [s rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) return TX(@"Use a name on one line, without special characters.");
+    if (s.length > 64) return TX(@"Use a shorter name: 64 characters at most.");
+    return TX(@"Type a name for the web app.");
 }
 // The record with one app's name changed -- only its name: its id, place, address, settings and data stay. nil (*why): no such app, not a name,
 // or not a good record.
@@ -268,12 +272,12 @@ static inline BOOL MSBDWebAppRenameAnswerText(NSString *line, NSString *shownNam
     if (message) *message = nil;
     if ([line isEqualToString:@"ok"] || [line isEqualToString:@"ok unchanged"]) return NO;
     if ([line hasPrefix:@"ok later"]) {   // (291d's rule: a running app is never registered again; the new name shows once it has closed)
-        if (title) *title = @"The new name is saved";
-        if (message) *message = [NSString stringWithFormat:@"“%@” is open. Its new name shows once it has closed.", shownName.length ? shownName : @"The web app"];
+        if (title) *title = TX(@"The new name is saved");
+        if (message) *message = [NSString stringWithFormat:TX(@"“%@” is open. Its new name shows once it has closed."), shownName.length ? shownName : TX(@"The web app")];
         return YES;
     }
-    if (title) *title = @"The web app can't be renamed";
-    if (message) *message = [line hasPrefix:@"error: "] ? [line substringFromIndex:7] : (line.length ? line : @"Try again.");
+    if (title) *title = TX(@"The web app can't be renamed");
+    if (message) *message = [line hasPrefix:@"error: "] ? [line substringFromIndex:7] : (line.length ? line : TX(@"Try again."));
     return YES;
 }
 
@@ -586,7 +590,7 @@ static inline NSString *MSBDWebAppLinkSheetAddress(NSString *address, NSString *
     NSString *rest = [u substringFromIndex:8];
     NSUInteger e = [rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@":/"]].location;
     NSString *host = e == NSNotFound ? rest : [rest substringToIndex:e];
-    if (note) *note = MSBDWebAppHostIsIDN(host) ? [NSString stringWithFormat:@"Website: %@ (an address with international letters)", host] : [@"Website: " stringByAppendingString:host];
+    if (note) *note = MSBDWebAppHostIsIDN(host) ? [NSString stringWithFormat:TX(@"Website: %@ (an address with international letters)"), host] : [TX(@"Website: ") stringByAppendingString:host];
     return u;
 }
 static inline NSString *MSBDWebAppPageLink(NSString *appID) {

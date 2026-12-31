@@ -406,7 +406,7 @@ static NSArray *MSSKeyCommands(UIViewController *list, NSArray *apple) {
     MSBDSidebarSearchState *st = MSSStateOf(list);
     if (!st.band) return apple;
     NSMutableArray *k = [NSMutableArray arrayWithArray:apple ?: @[]];
-    NSString *title = st.field.placeholder.length ? st.field.placeholder : @"Search";
+    NSString *title = st.field.placeholder.length ? st.field.placeholder : TX(@"Search");
     [k addObject:[UIKeyCommand commandWithTitle:title image:nil action:NSSelectorFromString(@"msbd_searchFind:") input:@"f" modifierFlags:UIKeyModifierCommand propertyList:nil]];
     if (st.searching) {   // (the field has given the keys back but its results are still shown)
         [k addObject:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:NSSelectorFromString(@"msbd_searchEscape:")]];

@@ -28,7 +28,7 @@
 #endif
 #define kMSBDispMSB @"com.besiktasliseba.macstatusbar"
 #if MSBD_TV_TURN || (MSBD_EXT15 && MSBD_TV_ROTATION)
-static NSArray *MSBDispTurns(void) { return @[@{ @"value": @0, @"title": @"Standard" }, @{ @"value": @1, @"title": @"90\u00b0" }, @{ @"value": @2, @"title": @"180\u00b0" }, @{ @"value": @3, @"title": @"270\u00b0" }]; }
+static NSArray *MSBDispTurns(void) { return @[@{ @"value": @0, @"title": TX(@"Standard") }, @{ @"value": @1, @"title": @"90\u00b0" }, @{ @"value": @2, @"title": @"180\u00b0" }, @{ @"value": @3, @"title": @"270\u00b0" }]; }
 #endif
 // An extended display that stands turned, iPadOS 16 to 18 (statusbar/TVTurn.h): while SpringBoard's question stands the turn on trial, then the kept one.
 static int MSBDispExtTurn(NSDictionary *all, NSString *display) {
@@ -145,7 +145,7 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 static NSString *MSBDispWhich(NSDictionary *all, NSString *display) { return MSBDispTimes(MSBDDispStoreWhich(all, display)); }   // (its name in a question or on a button)
 // The row to give a display a name of the user's own, typed in place (the cell writes it through msb_setName:specifier:).
 static PSSpecifier *MSBDispNameRow(id target, NSDictionary *all, NSString *display) {
-	PSSpecifier *s = MSBDispCustom(MSBDispRow(target, @"DISPLAY_NAME", @"Name", PSTitleValueCell, @selector(msb_setName:specifier:), @selector(msb_name:)), [MSBDisplaysNameCell class], 0);
+	PSSpecifier *s = MSBDispCustom(MSBDispRow(target, @"DISPLAY_NAME", TX(@"Name"), PSTitleValueCell, @selector(msb_setName:specifier:), @selector(msb_name:)), [MSBDisplaysNameCell class], 0);
 	[s setProperty:display forKey:@"msbdDisplay"];
 	[s setProperty:MSBDDispStoreOwnName(MSBDDispStoreInfo(all, display)) forKey:kMSBDispOwnName];
 	return s;
@@ -171,10 +171,10 @@ static BOOL MSBDispTyping(PSListController *c) {
 - (void)dealloc { if (_token) notify_cancel(_token); }
 - (NSArray *)specifiers {
 	if (_specifiers) return _specifiers;
-	self.title = @"Advanced";
-	PSSpecifier *g = MSBDispGroup(@"RESOLUTION_15_GROUP", @"Resolution of the Display", @MSBD_PAGE_TEXT_ADVANCED);
-	PSSpecifier *full = MSBDispRow(self, @"RESOLUTION_15_FULL", @"Sharpest (Full Resolution)", PSListItemCell, NULL, NULL);
-	PSSpecifier *hd = MSBDispRow(self, @"RESOLUTION_15_1080", @"1080p (Smoother Video)", PSListItemCell, NULL, NULL);
+	self.title = TX(@"Advanced");
+	PSSpecifier *g = MSBDispGroup(@"RESOLUTION_15_GROUP", TX(@"Resolution of the Display"), TX(@MSBD_PAGE_TEXT_ADVANCED));
+	PSSpecifier *full = MSBDispRow(self, @"RESOLUTION_15_FULL", TX(@"Sharpest (Full Resolution)"), PSListItemCell, NULL, NULL);
+	PSSpecifier *hd = MSBDispRow(self, @"RESOLUTION_15_1080", TX(@"1080p (Smoother Video)"), PSListItemCell, NULL, NULL);
 	[g setProperty:@YES forKey:@"isRadioGroup"];
 	[g setProperty:MSBDispIs1080() ? hd : full forKey:@"radioGroupCheckedSpecifier"];
 	NSMutableArray *specs = [NSMutableArray arrayWithObjects:g, full, hd, nil];
@@ -224,21 +224,21 @@ static BOOL MSBDispTyping(PSListController *c) {
 		[s setProperty:value forKey:@"msbLine"];
 		[specs addObject:s];
 	};
-	line(@"DISPLAY_SIZE", @"Size", MSBDDispStoreSize(_display));
-	line(@"DISPLAY_MODE", @"Resolution", MSBDispTimes(MSBDDispStoreMode(info)));
+	line(@"DISPLAY_SIZE", TX(@"Size"), MSBDDispStoreSize(_display));
+	line(@"DISPLAY_MODE", TX(@"Resolution"), MSBDispTimes(MSBDDispStoreMode(info)));
 	NSString *day = MSBDispDay(info);
-	if (connected) line(@"DISPLAY_SEEN", @"Status", @MSBD_DISP_TEXT_CONNECTED);
-	else if (day) line(@"DISPLAY_SEEN", @"Last Connected", day);
+	if (connected) line(@"DISPLAY_SEEN", TX(@"Status"), TX(@MSBD_DISP_TEXT_CONNECTED));
+	else if (day) line(@"DISPLAY_SEEN", TX(@"Last Connected"), day);
 	NSArray<NSString *> *twins = connected ? @[] : MSBDDispStoreTwins(all, _display);   // (one TV that answers in two ways: only the user knows)
 	if (twins.count) [specs addObject:MSBDispGroup(@"SAME_DISPLAY_GROUP", nil, nil)];
 	for (NSString *t in twins) {
-		PSSpecifier *s = MSBDispRow(self, [@"SAME_DISPLAY_" stringByAppendingString:t], [NSString stringWithFormat:@"Same Display as %@\u2026", MSBDispWhich(all, t)], PSButtonCell, NULL, NULL);
+		PSSpecifier *s = MSBDispRow(self, [@"SAME_DISPLAY_" stringByAppendingString:t], [NSString stringWithFormat:TX(@"Same Display as %@\u2026"), MSBDispWhich(all, t)], PSButtonCell, NULL, NULL);
 		s.buttonAction = @selector(msb_same:);
 		[s setProperty:t forKey:@"msbdDisplay"];
 		[specs addObject:s];
 	}
-	[specs addObject:MSBDispGroup(@"FORGET_GROUP", nil, connected ? nil : @MSBD_DISP_TEXT_FORGET_ASK)];
-	PSSpecifier *forget = MSBDispRow(self, @"FORGET", @MSBD_DISP_TEXT_FORGET, PSButtonCell, NULL, NULL);
+	[specs addObject:MSBDispGroup(@"FORGET_GROUP", nil, connected ? nil : TX(@MSBD_DISP_TEXT_FORGET_ASK))];
+	PSSpecifier *forget = MSBDispRow(self, @"FORGET", TX(@MSBD_DISP_TEXT_FORGET), PSButtonCell, NULL, NULL);
 	forget.buttonAction = @selector(msb_forget:);
 	[forget setProperty:@(!connected) forKey:@"enabled"];
 	[forget setProperty:@YES forKey:@"isDestructive"];
@@ -258,16 +258,16 @@ static BOOL MSBDispTyping(PSListController *c) {
 }
 - (void)msb_same:(PSSpecifier *)spec {   // (asked first: where both have a setting, one of the two goes)
 	NSString *d = _display, *t = [spec propertyForKey:@"msbdDisplay"];
-	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Same Display as %@?", MSBDispWhich(MSBDDispStoreAll(), t)] message:@MSBD_DISP_TEXT_SAME_ASK preferredStyle:UIAlertControllerStyleAlert];
-	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[a addAction:[UIAlertAction actionWithTitle:@"Same Display" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { if (![MSBDDispStoreJoin(d, t) ?: d isEqualToString:d]) [self msb_leave]; }]];
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:TX(@"Same Display as %@?"), MSBDispWhich(MSBDDispStoreAll(), t)] message:TX(@MSBD_DISP_TEXT_SAME_ASK) preferredStyle:UIAlertControllerStyleAlert];
+	[a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+	[a addAction:[UIAlertAction actionWithTitle:TX(@"Same Display") style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { if (![MSBDDispStoreJoin(d, t) ?: d isEqualToString:d]) [self msb_leave]; }]];
 	[self presentViewController:a animated:YES completion:nil];
 }
 - (void)msb_forget:(PSSpecifier *)spec {   // (asked first; its settings go with it)
 	NSString *d = _display;
-	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Forget %@?", MSBDispWhich(MSBDDispStoreAll(), d)] message:@MSBD_DISP_TEXT_FORGET_ASK preferredStyle:UIAlertControllerStyleAlert];
-	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[a addAction:[UIAlertAction actionWithTitle:@MSBD_DISP_TEXT_FORGET style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:TX(@"Forget %@?"), MSBDispWhich(MSBDDispStoreAll(), d)] message:TX(@MSBD_DISP_TEXT_FORGET_ASK) preferredStyle:UIAlertControllerStyleAlert];
+	[a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+	[a addAction:[UIAlertAction actionWithTitle:TX(@MSBD_DISP_TEXT_FORGET) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
 		MSBDDispStoreForget(d);
 		[self msb_leave];
 	}]];
@@ -339,7 +339,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 	t.contentOffset = CGPointMake(at.x, MIN(MAX(at.y, top), end));
 }
 - (NSArray *)specifiers {
-	if (!_specifiers) { self.title = @"Displays"; _specifiers = [[self msb_rows] mutableCopy]; }
+	if (!_specifiers) { self.title = TX(@"Displays"); _specifiers = [[self msb_rows] mutableCopy]; }
 	return _specifiers;
 }
 // The displays connected now. A display that is there and of which nothing is written: one plain display.
@@ -351,7 +351,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 	return now.count ? now : _last.count ? _last : @[kMSBDispPlain];
 }
 - (NSDictionary *)msb_iPadPicture:(BOOL)bar {
-	return @{ @"key": kMSBDispIPad, @"name": @"iPad", @"sub": @"Built-in Display", @"aspect": @(MSBDispPadAspect()), @"extended": @(bar), @"picture": @YES };
+	return @{ @"key": kMSBDispIPad, @"name": @"iPad", @"sub": TX(@"Built-in Display"), @"aspect": @(MSBDispPadAspect()), @"extended": @(bar), @"picture": @YES };
 }
 - (BOOL)msb_extended:(NSDictionary *)info { return MSBDispOS() < 16 ? MSBDispExtendOn() && !MSBDispNeedsEngine() : [info[@"desktop"] isKindOfClass:[NSNumber class]] && [info[@"desktop"] boolValue]; }
 - (double)msb_aspect:(NSDictionary *)info {
@@ -382,14 +382,14 @@ static BOOL MSBDispTyping(PSListController *c) {
 		BOOL ext = [self msb_extended:i];
 		double aspect = [self msb_aspect:i];
 		if (ext && !os15 && layerOn && MSBDTVUpright(MSBDispExtTurn(all, d))) aspect = 1 / aspect;   // (it stands upright)
-		NSString *inches = MSBDDispStoreSize(d), *does = ext ? @"Extended Display" : !os15 && !i ? @MSBD_DISP_TEXT_CONNECTED : @"Mirroring the iPad";
+		NSString *inches = MSBDDispStoreSize(d), *does = ext ? TX(@"Extended Display") : !os15 && !i ? TX(@MSBD_DISP_TEXT_CONNECTED) : TX(@"Mirroring the iPad");
 		[pics addObject:@{ @"key": d, @"name": MSBDDispStoreName(all, d), @"sub": inches ? [NSString stringWithFormat:@"%@, %@", inches, does] : does, @"aspect": @(aspect), @"extended": @(ext), @"picture": @(os15 || !ext) }];
 	}
 	BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsEngine();
 	id side = os15 ? MSBDispValue(@MSBD_TV_SIDE_KEY) : nil;
 	int sideNow = os15 && extended15 ? ([side isKindOfClass:[NSNumber class]] ? [side intValue] & 3 : MSBDCrossAbove) : MSBDCrossRight;   // (never set on 15: above, as SpringBoard reads it)
 	BOOL drag = extended15 && connected.count == 1;
-	[specs addObject:MSBDispGroup(@"DISPLAYS_PICTURE_GROUP", nil, !onDisplay ? @MSBD_PAGE_TEXT_IPAD : drag ? @MSBD_PAGE_TEXT_DRAG : os15 ? nil : @MSBD_PAGE_TEXT_TAP)];
+	[specs addObject:MSBDispGroup(@"DISPLAYS_PICTURE_GROUP", nil, !onDisplay ? TX(@MSBD_PAGE_TEXT_IPAD) : drag ? TX(@MSBD_PAGE_TEXT_DRAG) : os15 ? nil : TX(@MSBD_PAGE_TEXT_TAP))];
 	PSSpecifier *pic = MSBDispCustom(MSBDispRow(self, os15 ? @"EXTEND_ARRANGEMENT_15" : @"DISPLAYS_PICTURE", nil, PSTitleValueCell, NULL, NULL), [MSBDisplaysPictureCell class], 276);
 	[pic setProperty:pics forKey:kMSBDispDisplays];
 	[pic setProperty:shown forKey:kMSBDispChosen];
@@ -397,17 +397,17 @@ static BOOL MSBDispTyping(PSListController *c) {
 	[pic setProperty:@(drag) forKey:kMSBDispDrag];
 	[specs addObject:pic];
 	if ((!onDisplay || !os15) && MSBDispApplePage()) {   // (iPadOS's own page: the iPad's brightness; from 16 the arrangement and mirroring of a display)
-		PSSpecifier *s = MSBDispRow(self, @"DISPLAY_AND_BRIGHTNESS", onDisplay ? @"Arrangement and Mirroring" : @"Display & Brightness", PSLinkCell, NULL, NULL);
+		PSSpecifier *s = MSBDispRow(self, @"DISPLAY_AND_BRIGHTNESS", onDisplay ? TX(@"Arrangement and Mirroring") : TX(@"Display & Brightness"), PSLinkCell, NULL, NULL);
 		s.detailControllerClass = MSBDispApplePage();   // (without one Settings draws the row grey; it opens below, didSelectRow)
 		[specs addObject:s];
 	}
 
 	// the display's settings
 	if (!connected.count) {
-		[specs addObject:MSBDispGroup(@"EXTERNAL_DISPLAY_GROUP", @"External Display", nil)];
-		[specs addObject:MSBDispRow(self, @"DISPLAY_CONNECT", @MSBD_PAGE_TEXT_CONNECT, PSTitleValueCell, NULL, NULL)];
+		[specs addObject:MSBDispGroup(@"EXTERNAL_DISPLAY_GROUP", TX(@"External Display"), nil)];
+		[specs addObject:MSBDispRow(self, @"DISPLAY_CONNECT", TX(@MSBD_PAGE_TEXT_CONNECT), PSTitleValueCell, NULL, NULL)];
 #if MSBD_EXT15
-		if (os15) [specs addObject:[self msb_useAs:@"When a Display Is Connected" extend:@"Extend" mirror:@"Mirror the iPad"]];
+		if (os15) [specs addObject:[self msb_useAs:TX(@"When a Display Is Connected") extend:TX(@"Extend") mirror:TX(@"Mirror the iPad")]];
 #endif
 	} else if (onDisplay && os15) {
 #if MSBD_EXT15
@@ -417,11 +417,11 @@ static BOOL MSBDispTyping(PSListController *c) {
 
 	// the displays remembered
 	if (remembered.count) {
-		[specs addObject:MSBDispGroup(@"REMEMBERED_GROUP", @"Remembered Displays", @MSBD_PAGE_TEXT_KEPT)];
+		[specs addObject:MSBDispGroup(@"REMEMBERED_GROUP", TX(@"Remembered Displays"), TX(@MSBD_PAGE_TEXT_KEPT))];
 		for (NSString *d in remembered) {
 			BOOL there = [connected containsObject:d];
 			NSString *told = nil, *name = MSBDDispStoreTold(all, d, &told), *day = there ? nil : MSBDispDay(MSBDDispStoreInfo(all, d));
-			NSString *when = there ? @MSBD_DISP_TEXT_CONNECTED : day ? [@"Last connected " stringByAppendingString:day] : @MSBD_DISP_TEXT_NOT_CONNECTED;
+			NSString *when = there ? TX(@MSBD_DISP_TEXT_CONNECTED) : day ? [TX(@"Last connected ") stringByAppendingString:day] : TX(@MSBD_DISP_TEXT_NOT_CONNECTED);
 			PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:NULL get:@selector(msb_line:) detail:there ? Nil : [MSBDisplayRememberedController class] cell:there ? PSTitleValueCell : PSLinkListCell edit:Nil];
 			[s setProperty:[@"DISPLAY_" stringByAppendingString:d] forKey:@"id"];
 			[s setProperty:d forKey:@"msbdDisplay"];
@@ -433,12 +433,12 @@ static BOOL MSBDispTyping(PSListController *c) {
 	// the two switches of the displays domain (the crash guard's targets: a step that set one off is switched back on here). iPadOS 15 has no per-display
 	// rows, so there they show only while Display Settings is off
 	if (!os15 || !layerOn) {
-		[specs addObject:MSBDispGroup(@"DISPLAY_SETTINGS_GROUP", nil, layerOn ? nil : @MSBD_PAGE_TEXT_SWITCH)];
-		PSSpecifier *master = MSBDispRow(self, @"DISPLAY_SETTINGS", @MSBD_DISP_TEXT_SWITCH, PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:));
+		[specs addObject:MSBDispGroup(@"DISPLAY_SETTINGS_GROUP", nil, layerOn ? nil : TX(@MSBD_PAGE_TEXT_SWITCH))];
+		PSSpecifier *master = MSBDispRow(self, @"DISPLAY_SETTINGS", TX(@MSBD_DISP_TEXT_SWITCH), PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:));
 		[master setProperty:@MSBD_DISP_MASTER_KEY forKey:@"msbdSwitch"];
 		[specs addObject:master];
 		if (MSBDDispStoreScaleSwitchShown(all)) {
-			PSSpecifier *scale = MSBDispRow(self, @"DISPLAY_MORE_SPACE", @MSBD_DISP_TEXT_SCALE_SWITCH, PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:));
+			PSSpecifier *scale = MSBDispRow(self, @"DISPLAY_MORE_SPACE", TX(@MSBD_DISP_TEXT_SCALE_SWITCH), PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:));
 			[scale setProperty:@MSBD_DISP_SCALE_SWITCH_KEY forKey:@"msbdSwitch"];
 			[scale setProperty:@(layerOn) forKey:@"enabled"];
 			[specs addObject:scale];
@@ -461,7 +461,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 - (void)msb_setSwitch:(id)value specifier:(PSSpecifier *)s {
 	NSString *key = [s propertyForKey:@"key"];
 	BOOL was = [[self msb_switch:s] boolValue], on = [value boolValue];
-	MSBDNoteSwitch(kMSBDispMSB, key, [s propertyForKey:@"msbNote"] ?: s.name, was, on);
+	MSBDNoteSwitch(kMSBDispMSB, key, [s propertyForKey:@"msbNote"] ?: TXENGLISH(s, s.name), was, on);
 	MSBDispSetValue(key, on ? @YES : @NO);
 }
 #if MSBD_EXT15
@@ -476,9 +476,9 @@ static BOOL MSBDispTyping(PSListController *c) {
 - (NSArray *)msb_rows15:(NSString *)display all:(NSDictionary *)all {
 	BOOL engine = MSBDispNeedsEngine(), extended = MSBDispExtendOn() && !engine;
 	NSMutableArray *out = [NSMutableArray array];
-	[out addObject:MSBDispGroup(@"USE_AS_GROUP", MSBDDispStoreName(all, display), engine ? @MSBD_PAGE_TEXT_ENGINE : @MSBD_PAGE_TEXT_EXTENDED)];
+	[out addObject:MSBDispGroup(@"USE_AS_GROUP", MSBDDispStoreName(all, display), engine ? TX(@MSBD_PAGE_TEXT_ENGINE) : TX(@MSBD_PAGE_TEXT_EXTENDED))];
 	if (MSBDDispStoreInfo(all, display)) [out addObject:MSBDispNameRow(self, all, display)];
-	[out addObject:[self msb_useAs:@"Use As" extend:@"Extended Display" mirror:@"Mirror the iPad"]];
+	[out addObject:[self msb_useAs:TX(@"Use As") extend:TX(@"Extended Display") mirror:TX(@"Mirror the iPad")]];
 	if (!extended) return out;
 	NSDictionary *d = MSBDispDict(@MSBD_TV_DISPLAY_KEY);
 	double w = MSBDispNum(d, @"w"), h = MSBDispNum(d, @"h");
@@ -490,17 +490,17 @@ static BOOL MSBDispTyping(PSListController *c) {
 		int p = MSBDTVSizeAt(i);
 		if (h < 1 || !MSBDTVSizeOffered(side, p)) continue;
 		NSString *points = [NSString stringWithFormat:@"%.0f \u00d7 %.0f", round(p * w / side), round(p * h / side)];
-		NSString *words = !sizes.count ? @"Larger Text" : p == most ? @"More Space" : nil;
+		NSString *words = !sizes.count ? TX(@"Larger Text") : p == most ? TX(@"More Space") : nil;
 		NSMutableDictionary *o = [NSMutableDictionary dictionaryWithDictionary:@{ @"value": @(p), @"title": words ?: points, @"font": @(MSBDPageTileFont(p, most)) }];
 		if (words) o[@"sub"] = points;
 		[sizes addObject:o];
 	}
 	if (sizes.count > 1 && [d[@"id"] isKindOfClass:[NSString class]]) {
-		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"EXTEND_SIZE_15", @"Resolution", PSTitleValueCell, @selector(msb_setTVSize:specifier:), @selector(msb_tvSize:)), [MSBDisplaysTilesCell class], 184);
+		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"EXTEND_SIZE_15", TX(@"Resolution"), PSTitleValueCell, @selector(msb_setTVSize:specifier:), @selector(msb_tvSize:)), [MSBDisplaysTilesCell class], 184);
 		[s setProperty:sizes forKey:kMSBDispOptions];
 		[out addObject:s];
 	}
-	PSSpecifier *adv = [PSSpecifier preferenceSpecifierNamed:@"Advanced\u2026" target:self set:NULL get:NULL detail:[MSBDisplaysAdvancedController class] cell:PSLinkCell edit:Nil];
+	PSSpecifier *adv = [PSSpecifier preferenceSpecifierNamed:TX(@"Advanced\u2026") target:self set:NULL get:NULL detail:[MSBDisplaysAdvancedController class] cell:PSLinkCell edit:Nil];
 	[adv setProperty:@"EXTEND_RESOLUTION_15" forKey:@"id"];
 	[out addObject:adv];
 #if MSBD_TV_MODES
@@ -515,7 +515,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 #endif
 #if MSBD_TV_ROTATION
 	if (h >= 1 && [d[@"id"] isKindOfClass:[NSString class]]) {
-		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"EXTEND_ROTATION_15", @"Rotation", PSTitleValueCell, @selector(msb_setTurn:specifier:), @selector(msb_turn:)), [MSBDisplaysMenuCell class], 0);
+		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"EXTEND_ROTATION_15", TX(@"Rotation"), PSTitleValueCell, @selector(msb_setTurn:specifier:), @selector(msb_turn:)), [MSBDisplaysMenuCell class], 0);
 		[s setProperty:MSBDispTurns() forKey:kMSBDispOptions];
 		[out addObject:s];
 	}
@@ -523,11 +523,11 @@ static BOOL MSBDispTyping(PSListController *c) {
 #if MSBD_TV_MODES
 	if (MSBDispNum(modes, @"canHDR") > 0) {
 		[out addObject:MSBDispRow(self, @"EXTEND_HDR_15", @"High Dynamic Range", PSSwitchCell, @selector(msb_setHDR:specifier:), @selector(msb_hdr:))];
-		[(PSSpecifier *)out.firstObject setProperty:@MSBD_PAGE_TEXT_EXTENDED " " MSBD_PAGE_TEXT_HDR forKey:@"footerText"];
+		[(PSSpecifier *)out.firstObject setProperty:[TX(@MSBD_PAGE_TEXT_EXTENDED) stringByAppendingFormat:@"%@%@", TX(@" "), TX(@MSBD_PAGE_TEXT_HDR)] forKey:@"footerText"];
 	}
 #endif
-	[out addObject:MSBDispGroup(@"EXTEND_WINDOWS_GROUP", @"Windows", nil)];
-	[out addObject:[self msb_switchIn:@"EXTEND_FULLSCREEN_15" title:@"Full-Screen Apps Fill the Display" key:@"extendFullScreen15" on:YES]];
+	[out addObject:MSBDispGroup(@"EXTEND_WINDOWS_GROUP", TX(@"Windows"), nil)];
+	[out addObject:[self msb_switchIn:@"EXTEND_FULLSCREEN_15" title:TX(@"Full-Screen Apps Fill the Display") key:@"extendFullScreen15" on:YES]];
 	return out;
 }
 #if MSBD_TV_MODES
@@ -564,7 +564,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 }
 - (void)msb_setMirrorTurn:(id)value specifier:(PSSpecifier *)s {
 	int t = MSBDTVTurnOf([value intValue]);
-	MSBDDispStoreWrite([s propertyForKey:@"msbdDisplay"], "disp", MSBD_TV_MIRROR_TURN_KEY, t ? @(t) : nil, NO, s.name);
+	MSBDDispStoreWrite([s propertyForKey:@"msbdDisplay"], "disp", MSBD_TV_MIRROR_TURN_KEY, t ? @(t) : nil, NO, TXENGLISH(s, s.name));
 }
 #endif
 #if MSBD_TV_TURN
@@ -575,7 +575,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 	NSMutableArray *out = [NSMutableArray array];
 	BOOL connected = [MSBDDispStoreConnected(all) containsObject:display];
 	MSBDDispCtx ctx = MSBDispCtxFor(all, info);
-	NSString *note = ctx.extended ? (MSBDDispStoreOverscanTip(info) ? @MSBD_DISP_TEXT_OVERSCAN : nil) : @MSBD_DISP_TEXT_MIRROR;
+	NSString *note = ctx.extended ? (MSBDDispStoreOverscanTip(info) ? TX(@MSBD_DISP_TEXT_OVERSCAN) : nil) : TX(@MSBD_DISP_TEXT_MIRROR);
 	NSArray<NSArray *> *scales = MSBDDispStoreScaleChoices(all, info, NULL);
 	const MSBDDispRow *res = MSBDDispRowById("RESOLUTION");
 	BOOL tiles = res && MSBDDispRowShown(res, &ctx) && scales.count > 1;
@@ -585,14 +585,14 @@ static BOOL MSBDispTyping(PSListController *c) {
 	if (tiles) {
 		NSMutableArray *os = [NSMutableArray array];
 		for (NSUInteger i = 0; i < scales.count; i++) [os addObject:@{ @"value": scales[i][0], @"title": scales[i][1], @"font": @(17 - 7.5 * i / (scales.count - 1)) }];
-		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"RESOLUTION", @"Resolution", PSTitleValueCell, @selector(msb_setScale:specifier:), @selector(msb_scale:)), [MSBDisplaysTilesCell class], 168);
+		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"RESOLUTION", TX(@"Resolution"), PSTitleValueCell, @selector(msb_setScale:specifier:), @selector(msb_scale:)), [MSBDisplaysTilesCell class], 168);
 		[s setProperty:os forKey:kMSBDispOptions];
 		[s setProperty:@(MSBDDispRowEnabled(res, &ctx, connected, YES)) forKey:@"enabled"];
 		[out addObject:s];
 	}
 #if MSBD_TV_TURN
 	if (turns) {
-		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"ROTATION", @"Rotation", PSTitleValueCell, @selector(msb_setExtTurn:specifier:), @selector(msb_extTurn:)), [MSBDisplaysMenuCell class], 0);
+		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"ROTATION", TX(@"Rotation"), PSTitleValueCell, @selector(msb_setExtTurn:specifier:), @selector(msb_extTurn:)), [MSBDisplaysMenuCell class], 0);
 		[s setProperty:@YES forKey:kMSBDispAgain];
 		[s setProperty:@([info[@"rotates"] isKindOfClass:[NSNumber class]] && [info[@"rotates"] boolValue]) forKey:@"enabled"];   // (greyed out on an iPadOS SpringBoard's part does not fit)
 		[s setProperty:MSBDispTurns() forKey:kMSBDispOptions];
@@ -602,7 +602,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 #endif
 #if MSBD_EXT15 && MSBD_TV_ROTATION
 	if (!ctx.extended && connected) {   // (a mirrored copy, turned by iPadOS itself: statusbar/MirrorTurn.h)
-		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"MIRROR_ROTATION", @"Rotation", PSTitleValueCell, @selector(msb_setMirrorTurn:specifier:), @selector(msb_mirrorTurn:)), [MSBDisplaysMenuCell class], 0);
+		PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"MIRROR_ROTATION", TX(@"Rotation"), PSTitleValueCell, @selector(msb_setMirrorTurn:specifier:), @selector(msb_mirrorTurn:)), [MSBDisplaysMenuCell class], 0);
 		[s setProperty:MSBDispTurns() forKey:kMSBDispOptions];
 		[s setProperty:display forKey:@"msbdDisplay"];
 		[out addObject:s];
@@ -621,12 +621,12 @@ static BOOL MSBDispTyping(PSListController *c) {
 		}
 		if (!rows.count) continue;
 		const char *footer = MSBDPageGroupFooterWith(g, words, icons);
-		[out addObject:MSBDispGroup([NSString stringWithFormat:@"%s_GROUP", MSBDPageGroupFooterRow(g)], @(MSBDPageGroupTitle(g)), footer ? @(footer) : nil)];
+		[out addObject:MSBDispGroup([NSString stringWithFormat:@"%s_GROUP", MSBDPageGroupFooterRow(g)], TX(@(MSBDPageGroupTitle(g))), footer ? TX(@(footer)) : nil)];
 		[out addObjectsFromArray:rows];
 	}
 	BOOL own = MSBDDispStoreHasOwn(all, display);
-	[out addObject:MSBDispGroup(@"USE_IPAD_GROUP", nil, own ? @MSBD_PAGE_TEXT_FOLLOWS : nil)];
-	PSSpecifier *use = MSBDispRow(self, @"USE_IPAD", @MSBD_DISP_TEXT_USE_IPAD, PSButtonCell, NULL, NULL);
+	[out addObject:MSBDispGroup(@"USE_IPAD_GROUP", nil, own ? TX(@MSBD_PAGE_TEXT_FOLLOWS) : nil)];
+	PSSpecifier *use = MSBDispRow(self, @"USE_IPAD", TX(@MSBD_DISP_TEXT_USE_IPAD), PSButtonCell, NULL, NULL);
 	use.buttonAction = @selector(msb_useIPad:);
 	[use setProperty:@(own) forKey:@"enabled"];
 	[out addObject:use];
@@ -635,13 +635,13 @@ static BOOL MSBDispTyping(PSListController *c) {
 - (PSSpecifier *)msb_row:(const MSBDDispRow *)r title:(const char *)title display:(NSString *)display all:(NSDictionary *)all ctx:(const MSBDDispCtx *)ctx connected:(BOOL)connected {
 	BOOL enabled = MSBDDispRowEnabled(r, ctx, connected, YES);
 	if (enabled && r->dependsOn) { const MSBDDispRow *dep = MSBDDispRowFor(r->part, r->dependsOn); if (dep && ![MSBDDispRowShownValue(all, display, dep, NULL) boolValue]) enabled = NO; }
-	PSSpecifier *s = MSBDispRow(self, @(r->rowId), @(title), r->kind == kMSBDRowSwitch ? PSSwitchCell : PSTitleValueCell, @selector(msb_set:specifier:), @selector(msb_get:));
+	PSSpecifier *s = MSBDispRow(self, @(r->rowId), TX(@(title)), r->kind == kMSBDRowSwitch ? PSSwitchCell : PSTitleValueCell, @selector(msb_set:specifier:), @selector(msb_get:));
 	[s setProperty:@(enabled) forKey:@"enabled"];
 	if (r->kind == kMSBDRowSwitch) return s;
 	MSBDispCustom(s, [MSBDisplaysSliderCell class], 0);
 	if (r->kind == kMSBDRowSlider) { [s setProperty:@(r->lo) forKey:@"min"]; [s setProperty:@(r->hi) forKey:@"max"]; return s; }
 	NSMutableArray *names = [NSMutableArray array];
-	for (int k = 0; k < r->choices; k++) [names addObject:@(r->choiceTitles[k])];
+	for (int k = 0; k < r->choices; k++) [names addObject:TX(@(r->choiceTitles[k]))];
 	[s setProperty:names forKey:kMSBDispChoices];
 	return s;
 }
@@ -675,7 +675,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 	NSDictionary *all = MSBDDispStoreAll();
 	if (!r || r->kind == kMSBDRowScale || !MSBDDispRowShownValue(all, _chosen, r, &from) || from != kMSBDDispFromOverride) return [UISwipeActionsConfiguration configurationWithActions:@[]];
 	NSString *display = _chosen;
-	UIContextualAction *a = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@MSBD_DISP_TEXT_RESET handler:^(UIContextualAction *x, UIView *v, void (^done)(BOOL)) {
+	UIContextualAction *a = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:TX(@MSBD_DISP_TEXT_RESET) handler:^(UIContextualAction *x, UIView *v, void (^done)(BOOL)) {
 		BOOL was = r->kind == kMSBDRowSwitch && [MSBDDispRowShownValue(MSBDDispStoreAll(), display, r, NULL) boolValue];
 		MSBDDispStoreWrite(display, r->part, r->key, nil, was, @(r->title));
 		done(YES);
@@ -685,9 +685,9 @@ static BOOL MSBDispTyping(PSListController *c) {
 }
 - (void)msb_useIPad:(PSSpecifier *)spec {
 	NSString *display = _chosen;
-	UIAlertController *a = [UIAlertController alertControllerWithTitle:@MSBD_DISP_TEXT_USE_IPAD message:@MSBD_DISP_TEXT_USE_IPAD_ASK preferredStyle:UIAlertControllerStyleAlert];
-	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[a addAction:[UIAlertAction actionWithTitle:@MSBD_DISP_TEXT_USE_IPAD style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { MSBDDispStoreUseIPad(display); }]];
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:TX(@MSBD_DISP_TEXT_USE_IPAD) message:TX(@MSBD_DISP_TEXT_USE_IPAD_ASK) preferredStyle:UIAlertControllerStyleAlert];
+	[a addAction:[UIAlertAction actionWithTitle:TX(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+	[a addAction:[UIAlertAction actionWithTitle:TX(@MSBD_DISP_TEXT_USE_IPAD) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { MSBDDispStoreUseIPad(display); }]];
 	[self presentViewController:a animated:YES completion:nil];
 }
 
@@ -711,7 +711,7 @@ static BOOL MSBDispTyping(PSListController *c) {
 	UINavigationController *nav = self.navigationController;
 	if (!c || !nav) return;
 	PSViewController *page = [c new];
-	PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:@"Display & Brightness" target:nil set:NULL get:NULL detail:c cell:PSLinkListCell edit:Nil];
+	PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:TX(@"Display & Brightness") target:nil set:NULL get:NULL detail:c cell:PSLinkListCell edit:Nil];
 	[spec setProperty:@"DISPLAY" forKey:@"id"];
 	page.specifier = spec;
 	[page setRootController:self.rootController];
@@ -724,6 +724,6 @@ static BOOL MSBDispTyping(PSListController *c) {
 	NSString *key = [spec propertyForKey:@"msbdSwitch"];
 	BOOL was = MSBDDispStoreSwitchOn(MSBDDispStoreAll(), key.UTF8String), on = [value boolValue];
 	if (!MSBDDispStoreSetSwitch(key.UTF8String, on)) return;
-	MSBDNoteSwitch(@MSBD_DISP_DOMAIN, key, spec.name, was, on);
+	MSBDNoteSwitch(@MSBD_DISP_DOMAIN, key, TXENGLISH(spec, spec.name), was, on);
 }
 @end

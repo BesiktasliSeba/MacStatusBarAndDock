@@ -5,6 +5,9 @@ INSTALL_TARGET_PROCESSES = SpringBoard Preferences
 
 include $(THEOS)/makefiles/common.mk
 include common/ext15.mk
+# The translated texts of our pages in Settings (common/Texts.h): the tables are made while packaging (internal-stage below, tools/make-texts.py).
+MSBD_TEXTS_ROOT = .
+include $(MSBD_TEXTS_ROOT)/common/texts.mk
 
 # The two lines Choicy / iCleaner Pro show: small loaders (loader/Loader.c) for the parts ("payloads") built by the subprojects below.
 TWEAK_NAME = MacStatusBar MacDock
@@ -114,6 +117,8 @@ internal-stage::
 	[ -x "$$T/usr/libexec/msbdwebapp" ] || { echo "the web app tool is missing (webapps/helper; a held build needs it too, to delete web apps)"; exit 1; }; \
 	if [ "$(MSBD_WA)" = 1 ]; then rm -rf "$$P/WebApps"; python3 -I tools/stage-webapps.py webapps/applayer "$$P/WebApps"; \
 	else [ ! -e "$$P/WebApps" ] || { echo "Web Apps is held: the web app share is in the package"; exit 1; }; fi; \
+	if [ "$(MSBD_TEXTS)" = 1 ]; then python3 -I tools/make-texts.py "$$P/Texts" $(MSBD_TEXT_LANGUAGES); \
+	else [ ! -e "$$P/Texts" ] || { echo "MSBD_TEXTS=0, but a table of translated texts is in the package"; exit 1; }; fi; \
 	{ echo "commit $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "dirty $$(if [ -n "$$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then echo 1; else echo 0; fi)"; \
 	  echo "debug $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),1,0)"; echo "version $(MSBD_BUILD_VERSION)"; } > "$$P/BuildInfo.txt"$(ECHO_END)

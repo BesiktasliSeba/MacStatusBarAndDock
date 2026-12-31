@@ -15,6 +15,10 @@
 //  - A Reynard update or reinstall takes the claims away again (links fall back by themselves): the root helper hears of it and the claims go into
 //    the NEW file. Reynard deleted, too old, or no longer TrollStore's: the option turns itself off and its row says why.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -158,25 +162,25 @@ static inline MSBDRLNeed MSBDRLNeedFor(NSDictionary *rec, NSData *installed, dou
 }
 
 // ---- the texts (Settings > Web Apps) ----------------------------------------------------------------------------------------------------------
-#define kMSBDRLRowTitle      @"Open Links in Reynard"
-#define kMSBDRLChooserTitle  @"Default Browser App"
-#define kMSBDRLStillSafari   @"To install a profile, add a Wallet pass or use Apple Pay on a website, open that page in Safari."
+#define kMSBDRLRowTitle      TX(@"Open Links in Reynard")
+#define kMSBDRLChooserTitle  TX(@"Default Browser App")
+#define kMSBDRLStillSafari   TX(@"To install a profile, add a Wallet pass or use Apple Pay on a website, open that page in Safari.")
 static inline NSString *MSBDRLNoteLine(NSString *note) {
-    if ([note isEqual:@"removed"]) return @"This was turned off because Reynard was deleted.";
-    if ([note isEqual:@"old"]) return @"This was turned off because the installed Reynard is older than version " kMSBDReynardLinksMinVersion ".";
-    if ([note isEqual:@"other"]) return @"This was turned off because Reynard is no longer installed with TrollStore.";
-    if ([note isEqual:@"failed"]) return @"This was turned off because it could not be set up again after Reynard changed. Turn it on to try again.";
+    if ([note isEqual:@"removed"]) return TX(@"This was turned off because Reynard was deleted.");
+    if ([note isEqual:@"old"]) return [TX(@"This was turned off because the installed Reynard is older than version ") stringByAppendingFormat:@"%@%@", @kMSBDReynardLinksMinVersion, TX(@".")];
+    if ([note isEqual:@"other"]) return TX(@"This was turned off because Reynard is no longer installed with TrollStore.");
+    if ([note isEqual:@"failed"]) return TX(@"This was turned off because it could not be set up again after Reynard changed. Turn it on to try again.");
     return nil;
 }
 // The group's footer. `installed`: Reynard is on the iPad; `major`: the iPadOS version.
 static inline NSString *MSBDRLFooter(NSDictionary *rec, BOOL installed, long major) {
     NSString *note = MSBDRLIsOn(rec) ? nil : MSBDRLNoteLine(rec[@"note"]);
     if (!installed)
-        return [NSString stringWithFormat:@"%@Reynard is a web browser with its own web engine, updated on its own. Install it with TrollStore to open links in it instead of Safari.",
-                note ? [note stringByAppendingString:@" "] : @""];
+        return [NSString stringWithFormat:TX(@"%@Reynard is a web browser with its own web engine, updated on its own. Install it with TrollStore to open links in it instead of Safari."),
+                note ? [note stringByAppendingString:TX(@" ")] : @""];
     NSString *what = major >= 18
-        ? (MSBDRLIsOn(rec) ? @"Now choose Reynard in Default Browser App. Links from any app then open in Reynard. To go back, choose Safari there first, then turn this off."
-                           : @"Turn this on, then choose Reynard as your default browser app. Links from any app then open in Reynard.")
-        : @"Links you tap in any app open in Reynard instead of Safari. If Reynard is open, it closes once when you change this.";
-    return [NSString stringWithFormat:@"%@%@ Sign-in windows and web pages inside other apps still use Safari's engine. %@", note ? [note stringByAppendingString:@"\n\n"] : @"", what, kMSBDRLStillSafari];
+        ? (MSBDRLIsOn(rec) ? TX(@"Now choose Reynard in Default Browser App. Links from any app then open in Reynard. To go back, choose Safari there first, then turn this off.")
+                           : TX(@"Turn this on, then choose Reynard as your default browser app. Links from any app then open in Reynard."))
+        : TX(@"Links you tap in any app open in Reynard instead of Safari. If Reynard is open, it closes once when you change this.");
+    return [NSString stringWithFormat:TX(@"%@%@ Sign-in windows and web pages inside other apps still use Safari's engine. %@"), note ? [note stringByAppendingString:@"\n\n"] : @"", what, kMSBDRLStillSafari];
 }

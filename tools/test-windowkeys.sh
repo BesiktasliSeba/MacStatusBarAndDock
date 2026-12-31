@@ -102,10 +102,10 @@ check "Stage Manager: a window placed by the user leaves its Fit to Window tile 
    && fn 'static void DMArrangeWindows(const char *const *slots, int count, NSString *why) {' $K && grep -q 'if (ok) for (NSString \*k in plan) DMSMFitLetGo(k);' \$W/fn \
    && fn 'static void DMTitleTapSMWindow(NSString *key, NSString *why) {' $W/m07view.x && [ \$(grep -c 'if (ok) DMSMFitLetGo(key);' \$W/fn) = 3 ]"   # (Fill, Zoom -- its own place since 1.8.4.1 item 1 -- and back)
 check "the switch: Settings > Keyboard, on by default (1.8.7, new installs; updates keep theirs: test-defaultsrule.sh) in Settings and SpringBoard alike, posted to SpringBoard and read with the other preferences" \
-  "grep -q 'PSSpecifier \*keys = MSKeySwitchDefault(target, @\"Window Tiling Shortcuts\", @kMSBDWindowKeysDomain, @kMSBDWindowKeysKey, YES);' $KB \
+  "grep -q 'PSSpecifier \*keys = MSKeySwitchDefault(target, TXN(@\"Window Tiling Shortcuts\"), @kMSBDWindowKeysDomain, @kMSBDWindowKeysKey, YES);' $KB \
    && grep -q 'CFPropertyListRef kr = CFPreferencesCopyValue(CFSTR(kMSBDWindowKeysKey), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);' $S \
    && grep -q 'BOOL fill = NO, keys = YES;' $S && grep -q '\[s setProperty:@(on) forKey:@\"default\"\];' $KB"
 check "  ... at the top of our Keyboard page with your own shortcuts (before the Mac keys and Apple's rows: KT 12 Nov, test-keyboardorder.sh); on 18 the same at the top of Apple's page, Mac Keys after them" \
   "grep -q 'NSMutableArray \*s = \[NSMutableArray arrayWithArray:MSKeysShortcutSpecifiers(self)\];' $KB && awk '/if \(hw.count\) \[s addObjectsFromArray:hw\];/{a=NR} /arrayWithArray:MSKeysShortcutSpecifiers\(self\)\];/{b=NR} END{exit !(a && b && b < a)}' $KB \
-   && grep -q '\[MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, @\"Mac Keys\", apple, prefs)\]' $G"
+   && grep -q '\[MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, TX(@\"Mac Keys\"), apple, prefs)\]' $G"
 exit $fails

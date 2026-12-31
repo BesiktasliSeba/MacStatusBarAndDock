@@ -29,8 +29,8 @@ check "with another battery health tweak too: no step-aside, the page is ours (K
 check "the Settings search finds Sleep Guard: our index lists the row (its title and identifier as the page has them) on Battery > Battery Health (Battery Health & Charging from 16, Apple's BATTERY_HEALTH string read on 15.6.1, 16.7.7, 17.5.1, 18.5), opened at its group by the battery menu's own link" \
   "grep -q '@\"pane\": @\"BATTERY_USAGE\", @\"paneTitle\": @\"Battery\", @\"page\": @\"BATTERY_HEALTH\", @\"pageTitle\": os >= 16 ? @\"Battery Health & Charging\" : @\"Battery Health\",' ../common/TweakSpotlight.h \
    && grep -q '@\"row\": @\"MSBD_SLEEP_GUARD\", @\"title\": @\"Sleep Guard\", @\"group\": @\"Battery Use\", @\"link\": @\"BATTERY_HEALTH/MSBD_BATTERY_USE_GROUP\"' ../common/TweakSpotlight.h \
-   && $F | grep -q '\\[sw setIdentifier:@\"MSBD_SLEEP_GUARD\"\\];' && $F | grep -q 'PSSpecifier \\*sw = \\[PSSpecifier preferenceSpecifierNamed:@\"Sleep Guard\"' \
-   && $F | grep -q 'groupSpecifierWithName:@\"Battery Use\"\\];' && grep -q '#define MSBD_BH_PAGE \"BATTERY_HEALTH\"' ../common/BatteryHealthLink.h \
+   && $F | grep -q '\\[sw setIdentifier:@\"MSBD_SLEEP_GUARD\"\\];' && $F | grep -q 'PSSpecifier \\*sw = \\[PSSpecifier preferenceSpecifierNamed:TX(@\"Sleep Guard\")' \
+   && $F | grep -q 'groupSpecifierWithName:TX(@\"Battery Use\")\\];' && grep -q '#define MSBD_BH_PAGE \"BATTERY_HEALTH\"' ../common/BatteryHealthLink.h \
    && grep -q 'return \\[@\"prefs:root=BATTERY_USAGE&path=\" MSBD_BH_PAGE' ../common/BatteryHealthLink.h"
 check "the helper and Settings use the same names (the state file, the check and update notifications)" \
   "grep -q '#define MSBD_SG_CHECK   \"com.besiktasliseba.sleepguard.check\"' $U && grep -q '#define MSBD_SG_CHECK   \"com.besiktasliseba.sleepguard.check\"' ../macsettings/sshtoggled/SleepGuardDaemon.h && grep -q '#define MSBD_SG_UPDATED \"com.besiktasliseba.sleepguard.updated\"' $U && grep -q '#define MSBD_SG_UPDATED \"com.besiktasliseba.sleepguard.updated\"' ../macsettings/sshtoggled/SleepGuardDaemon.h"

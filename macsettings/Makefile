@@ -24,7 +24,10 @@ MacSettings_FILES = MacSettings.x PointerSettings.x KeyboardSettings.x CustomSho
 ifneq ($(FINALPACKAGE),1)
 MacSettings_FILES += SpecDump.x
 endif
-MacSettings_CFLAGS = -fobjc-arc
+# (the translated texts of our pages in Settings: common/texts.mk)
+MSBD_TEXTS_ROOT = ..
+include $(MSBD_TEXTS_ROOT)/common/texts.mk
+MacSettings_CFLAGS = -fobjc-arc $(MSBD_TEXTS_CFLAGS)
 MacSettings_PRIVATE_FRAMEWORKS = Preferences
 MacSettings_FRAMEWORKS = CoreSpotlight
 

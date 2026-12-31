@@ -97,7 +97,7 @@ static NSArray *G18Rows(PSListController *page, G18Kind kind, NSArray *apple) {
     if (!prefs) { prefs = [MSG18Prefs new]; prefs.page = page; objc_setAssociatedObject(page, kG18PrefsKey, prefs, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     // (the keyboard's, one block at the top of Apple's page as on our own page, KT 12 Nov: your own shortcuts -- KeyPilot first --, Window Tiling Keys,
     //  then Mac Keys)
-    return kind == G18Keyboard ? [MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, @"Mac Keys", apple, prefs)] : MSPointerOwnSpecifiers(prefs, YES);
+    return kind == G18Keyboard ? [MSKeysShortcutSpecifiers(prefs) arrayByAddingObjectsFromArray:MSKeysGroupSpecifiers(prefs, TX(@"Mac Keys"), apple, prefs)] : MSPointerOwnSpecifiers(prefs, YES);
 }
 // What our rows show, as a string: each row's id (or name) and cell type, and each group's footer. Equal: nothing to put in again.
 static NSString *G18Signature(NSArray *rows) {

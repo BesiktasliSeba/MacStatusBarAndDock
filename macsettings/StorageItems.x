@@ -569,7 +569,7 @@ static UIImage *SICellIcon(id cell, UIImage *icon) {
 
 static NSString *(*oSIName)(NSString *);
 static NSString *h_SIName(NSString *k) {
-    if (gSIOn && [k isKindOfClass:NSString.class] && [k isEqualToString:kSICategory]) return @"Jailbreak";
+    if (gSIOn && [k isKindOfClass:NSString.class] && [k isEqualToString:kSICategory]) return TX(@"Jailbreak");
     return oSIName ? oSIName(k) : k;
 }
 static id (*oSIColor)(id);

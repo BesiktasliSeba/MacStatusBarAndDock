@@ -39,11 +39,11 @@ sites() {   # $1 TweakSearch.x, $2 AppleAppRows.x, $3 MSBRootListController.m, $
   site "a start asks the guard first, hears of the Home Screen from then on, and builds only through its first build" \
     "awk '/^%ctor/{f=1} f' $T | awk '/^    MTSGuardAtStart\(\);/{a=NR} /MTSGuardLeft\(\[note.name isEqualToString:UIApplicationDidEnterBackgroundNotification\]\)/{b=NR} /^    MTSFirstBuild\(\);/{c=NR} END{exit !(a && a < b && b < c)}' && [ \$(grep -c 'MTSRebuild(@\"Settings started\")' $T) = 1 ]"
   site "the General page says it first in its Settings Search group, and what is not true then is not said" \
-    "fn $A 'static NSString *AARSearchFooter(void) {' | grep -q 'MSBDIndexGuardOff(kMSBDIndexSearch) ? \[@MSBD_INDEX_SEARCH_TEXT' && fn $A 'static NSString *AARSearchFooter(void) {' | grep -q 'if (!ownOut) says = \[says stringByAppendingString:@\" MacStatusBar&Dock.s own settings are always found.\"\];' && grep -q 'AARGroup(@\"MSBD_SETTINGS_SEARCH_GROUP\", @\"Settings Search\", AARSearchFooter())' $A"
+    "fn $A 'static NSString *AARSearchFooter(void) {' | grep -q 'MSBDIndexGuardOff(kMSBDIndexSearch) ? \[TX(@MSBD_INDEX_SEARCH_TEXT)' && fn $A 'static NSString *AARSearchFooter(void) {' | grep -q 'if (!ownOut) says = \[says stringByAppendingString:TX(@\" MacStatusBar&Dock.s own settings are always found.\")\];' && grep -q 'AARGroup(@\"MSBD_SETTINGS_SEARCH_GROUP\", TX(@\"Settings Search\"), AARSearchFooter())' $A"
   site "  ... an open page follows, and Search Field in Settings switched on tries our own rows again" \
     "[ \$(grep -c 'AARSearchFooterFollows(' $A) = 5 ] && grep -q '^        notify_register_dispatch(MSBD_INDEX_PAGE_NOTE, .*AARSearchFooterFollows(gAARGeneralPage);' $A && grep -q 'if (\[key isEqualToString:@\"sidebarSearch\"\] && on) MTSGuardOwnAgain();' $A"
   site "the Status Bar page says it first in the Spotlight group's footer, only then" \
-    "grep -A3 'if (\[self msb_rootPage\] && MSBDIndexGuardOff(kMSBDIndexSpotlight)) for (PSSpecifier \*spec in _specifiers) if (\[spec.identifier isEqualToString:@\"SPOTLIGHT_GROUP\"\]) {' $P | grep -q 'setProperty:\[@MSBD_INDEX_SPOT_TEXT stringByAppendingString:'"
+    "grep -A3 'if (\[self msb_rootPage\] && MSBDIndexGuardOff(kMSBDIndexSpotlight)) for (PSSpecifier \*spec in _specifiers) if (\[spec.identifier isEqualToString:@\"SPOTLIGHT_GROUP\"\]) {' $P | grep -q 'setProperty:\[TX(@MSBD_INDEX_SPOT_TEXT) stringByAppendingString:'"
   site "  ... and the line goes as soon as the switch is on again" \
     "grep -A4 'if (indexSaid && !MSBDIndexGuardOff(kMSBDIndexSpotlight)) {' $P | grep -q 'reloadSpecifiers'"
   return $n
@@ -53,7 +53,7 @@ site1() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
 text() { sed -n "s/^#define MSBD_INDEX_$1 *\"\(.*\)\"\$/\1/p" "$HDR"; }
 row=$(plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Root.plist | python3 -I -c 'import json, sys; print([i["label"] for i in json.load(sys.stdin)["items"] if i.get("key") == "spotlightTweakSettings"][0])')
 site1 "the lines name the switches as Settings does ($row, Show Tweak Settings in Search, Search Field in Settings)" \
-  "[ -n '$row' ] && case \"\$(text SPOT_TEXT)\" in \"$row is off because \"*) true;; *) false;; esac && case \"\$(text SEARCH_TEXT)\" in 'Show Tweak Settings in Search is off because '*) true;; *) false;; esac && grep -q '@\"Show Tweak Settings in Search\", @\"SEARCH_TWEAK_SETTINGS\"' $ROWS && case \"\$(text OWN_TEXT)\" in *'turn Search Field in Settings off and on.') true;; *) false;; esac && grep -q '@\"Search Field in Settings\", @\"MSBD_SIDEBAR_SEARCH\"' $ROWS"
+  "[ -n '$row' ] && case \"\$(text SPOT_TEXT)\" in \"$row is off because \"*) true;; *) false;; esac && case \"\$(text SEARCH_TEXT)\" in 'Show Tweak Settings in Search is off because '*) true;; *) false;; esac && grep -q 'TXN(@\"Show Tweak Settings in Search\"), @\"SEARCH_TWEAK_SETTINGS\"' $ROWS && case \"\$(text OWN_TEXT)\" in *'turn Search Field in Settings off and on.') true;; *) false;; esac && grep -q 'TXN(@\"Search Field in Settings\"), @\"MSBD_SIDEBAR_SEARCH\"' $ROWS"
 site1 "an open Status Bar page is told by the note it listens to" \
   "[ \"\$(sed -n 's/^#define MSBD_INDEX_PAGE_NOTE *\"\([^\"]*\)\".*/\1/p' $HDR)\" = \"\$(sed -n 's/^#define MSBD_SPOT_GUARD_NOTIFY *\"\([^\"]*\)\".*/\1/p' ../common/SpotlightGuard.h)\" ]"
 site1 "the reports are looked for where Settings' own Recent Crashes page reads them" \
@@ -108,10 +108,10 @@ msite() {   # $1 name, $2 t, a or p (the file), $3 a sed command: a site check m
 msite "S1 a build while the guard waits" t '/^    if (gMTSGuardWaits) {.* return; }/d'
 msite "S2 the mark goes before the hand-over" t 's/^            CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();/&MTSGuardMark(0);/;s/^            MTSGuardMark(0);$//'
 msite "S3 the Home Screen is not heard of" t '/MTSGuardLeft(\[note.name/d'
-msite "S4 the General page never says it" a 's/AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", AARSearchFooter())/AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", nil)/'
+msite "S4 the General page never says it" a 's/AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", TX(@"Settings Search"), AARSearchFooter())/AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", nil)/'
 msite "S5 no way back on the General page" a '/MTSGuardOwnAgain();$/d;/ && on) MTSGuardOwnAgain();/d'
 msite "S8 an open General page is not told" a '/^        notify_register_dispatch(MSBD_INDEX_PAGE_NOTE/d'
-msite "S6 the Status Bar page never says it" p '/setProperty:\[@MSBD_INDEX_SPOT_TEXT/d'
+msite "S6 the Status Bar page never says it" p '/setProperty:\[TX(@MSBD_INDEX_SPOT_TEXT/d'
 msite "S7 the line stays with the switch on again" p 's/if (indexSaid && !MSBDIndexGuardOff(kMSBDIndexSpotlight)) {/if (0) {/'
 [ $rc = 0 ] && echo "test-indexguard: all pass" || echo "test-indexguard: FAILED"
 exit $rc

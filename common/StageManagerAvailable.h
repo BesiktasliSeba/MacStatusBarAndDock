@@ -2,6 +2,10 @@
 // One test for Settings (the engine picker), the root helper (Stage Manager as the default engine on a first install) and SpringBoard (the one-time
 // "Stage Manager is now a window engine" notice). Objective-C (Foundation).
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #include <sys/sysctl.h>
 #include <stdio.h>
@@ -117,10 +121,10 @@ static inline BOOL MSBDStageManagerUntested(NSArray **paths) { return MSBDStageM
 // MSBDStageManagerVerdict; os: the iPadOS version shown.
 // verdict 2 = passed through an untested way (MSBDStageManagerUntested): offered, with this note.
 static inline NSString *MSBDStageManagerWhyText(int unavailable, int verdict, NSString *os) {
-    if (unavailable == 2) return @"This iPad doesn't have Stage Manager (TrollPad can add it).";
-    if (verdict == -1) return @"Respring once to check Stage Manager on this iPadOS version.";
-    if (verdict == 0) return [NSString stringWithFormat:@"Stage Manager isn't supported on iPadOS %@ yet.", os.length ? os : @"(this version)"];
-    if (verdict == 2) return [NSString stringWithFormat:@"Stage Manager hasn't been tested on iPadOS %@ yet. If you try it, Report a Problem helps.", os.length ? os : @"(this version)"];
+    if (unavailable == 2) return TX(@"This iPad doesn't have Stage Manager (TrollPad can add it).");
+    if (verdict == -1) return TX(@"Respring once to check Stage Manager on this iPadOS version.");
+    if (verdict == 0) return [NSString stringWithFormat:TX(@"Stage Manager isn't supported on iPadOS %@ yet."), os.length ? os : TX(@"(this version)")];
+    if (verdict == 2) return [NSString stringWithFormat:TX(@"Stage Manager hasn't been tested on iPadOS %@ yet. If you try it, Report a Problem helps."), os.length ? os : TX(@"(this version)")];
     return nil;
 }
 // The footer for a given state and check record (verdict 1 + an untested way in the record = the untested note), so it can be tested.

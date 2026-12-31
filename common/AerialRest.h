@@ -6,6 +6,10 @@
 #ifndef MSBD_AERIAL_REST_H
 #define MSBD_AERIAL_REST_H
 #import <Foundation/Foundation.h>
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #include "VersionGate.h"   // (MSBDGatePublish, MSBDGateReadState)
 
 #ifndef MSBD_AERIAL_REST_STATE   // (a test's own)
@@ -20,7 +24,7 @@ static inline BOOL MSBDAerialRests(id engine) {
 }
 // The group's footer with that line first.
 static inline NSString *MSBDAerialRestFooter(NSString *footer) {
-    return [footer isKindOfClass:[NSString class]] && footer.length ? [@MSBD_AERIAL_REST_TEXT "\n\n" stringByAppendingString:footer] : @MSBD_AERIAL_REST_TEXT;
+    return [footer isKindOfClass:[NSString class]] && footer.length ? [TX(@MSBD_AERIAL_REST_TEXT) stringByAppendingFormat:@"\n\n%@", footer] : TX(@MSBD_AERIAL_REST_TEXT);
 }
 
 #endif

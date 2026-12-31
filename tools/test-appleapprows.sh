@@ -47,5 +47,5 @@ static BOOL MSBDLineEnabled(NSString *line) { return [line isEqualToString:@"Mac
 static void MSBDNoteSwitch(NSString *domain, NSString *key, NSString *title, BOOL was, BOOL on) {}
 EOF
 cp ../common/IndexGuard.h ../common/CrashReports.h "$W/common/"   # (1.9.5: what the search's guard switched off, said in the Settings Search footer)
-clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -I "$W/inc" -I "$W" -o "$W/t" test-appleapprows.m
+clang -fobjc-arc -include ../common/Texts.h -Wall -Wno-unused-function -framework Foundation -I "$W/inc" -I "$W" -o "$W/t" test-appleapprows.m
 "$W/t"

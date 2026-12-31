@@ -19,7 +19,7 @@ check "the battery menu: Charge Limit opens the page at the Charging group, Slee
    && fn $B 'static NSArray *DMBattMenuItems(' | grep -q 'DMBattOpenSettings(nil, @\"battery settings\")' \
    && grep -qF 'DMOpenURL(MSBDBatteryHealthLink(group), why);' $B && ! grep -q 'prefs:root=BATTERY_USAGE' $B"
 check "the groups the link names are the ones the page has (BatteryUse.x's Battery Use group; BatteryHealth.x's Charging group where the job is in the tree)" \
-  "grep -q 'groupSpecifierWithName:@\"Battery Use\"\\];' ../macsettings/BatteryUse.x && grep -q '\\[g setIdentifier:@\"MSBD_BATTERY_USE_GROUP\"\\];' ../macsettings/BatteryUse.x \
+  "grep -q 'groupSpecifierWithName:TX(@\"Battery Use\")\\];' ../macsettings/BatteryUse.x && grep -q '\\[g setIdentifier:@\"MSBD_BATTERY_USE_GROUP\"\\];' ../macsettings/BatteryUse.x \
    && grep -q '#define MSBD_BH_BATTERY_USE_GROUP \"MSBD_BATTERY_USE_GROUP\"' ../common/BatteryHealthLink.h \
    && { ! grep -q 'MSBD_CHARGING_GROUP' ../macsettings/BatteryHealth.x || grep -q 'groupSpecifierWithID:@\"MSBD_CHARGING_GROUP\"\\]' ../macsettings/BatteryHealth.x; } \
    && grep -q '#define MSBD_BH_CHARGING_GROUP \"MSBD_CHARGING_GROUP\"' ../common/BatteryHealthLink.h"

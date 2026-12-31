@@ -73,7 +73,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FWK="$SDK/System/iOSSupport/System/Library/Frameworks"
 if [ -d "$FWK/UIKit.framework" ]; then
     if clang -fsyntax-only -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FWK" -F "$FWK" \
-         -fobjc-arc -Wall -Wextra -Werror -I../common ../macsettings/StorageDrives.m > "$W/cc-ui" 2>&1; then
+         -fobjc-arc -Wall -Wextra -Werror -I../common -include ../common/Texts.h ../macsettings/StorageDrives.m > "$W/cc-ui" 2>&1; then
         echo "PASS  Settings UI: StorageDrives.m compiles cleanly under Mac Catalyst UIKit (-Wall -Wextra -Werror)"
     else
         echo "FAIL  Settings UI: StorageDrives.m failed Mac Catalyst UIKit compile"; cat "$W/cc-ui"; fails=1

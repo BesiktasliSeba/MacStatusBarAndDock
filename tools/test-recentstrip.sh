@@ -365,7 +365,7 @@ f=g[\"footerText\"]
 ok = ids[i-1]==\"STRIP_SWIPE\" and s[\"key\"]==\"recentStrip\" and s[\"default\"] is False and s[\"cell\"]==\"PSSwitchCell\" and s[\"label\"]==\"Recent Windows Strip\" and g.get(\"id\")==\"MSW_GROUP\"
 p=[x for x in f.split(\"\\n\\n\") if x.startswith(\"Recent Windows Strip:\")]
 w=open(\"$P\").read()
-ok = ok and len(p)==1 and (\"@\\\"recentStrip\\\": @\\\"\" + p[0] + \"\\\",\") in w and all(c not in f for c in \"\\u2014\\u2013\")
+ok = ok and len(p)==1 and (\"@\\\"recentStrip\\\": TX(@\\\"\" + p[0] + \"\\\"),\") in w and all(c not in f for c in \"\\u2014\\u2013\")
 sys.exit(0 if ok else 1)'"
 ck "  ... its sentence tells what it does now: the minimized windows, a swap, a drag out and in, the Home Screen's room, the ways out (KT's short style, no dash)" \
    "plutil -convert json -o - $PL | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; g=[x for x in it if x.get(\"id\")==\"MSW_GROUP\"][0]

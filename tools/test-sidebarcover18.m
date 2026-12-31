@@ -70,6 +70,7 @@ static BOOL gNoPicture;              // (UIKit gives none)
 @interface UIViewController : NSObject
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic) double cost;                                    // (s it needs to build its rows when it first comes on screen)
+@property (nonatomic) double flat;                                    // (s its view has no height yet once it is on screen)
 @property (nonatomic) int emptyFor;                                   // (a host: commits in which SwiftUI has not put its page into it yet)
 @property (nonatomic, weak) UIViewController *parentViewController;
 @property (nonatomic, strong) NSMutableArray<UIViewController *> *kids;
@@ -140,6 +141,7 @@ static void InWindow(UIViewController *host, BOOL on) { host.view.window = on ? 
         _shown = top;
         InWindow(top, YES);
         UIViewController *page = top.kids.firstObject;
+        if (page.view.window && page.flat > 0) { double s = page.flat; page.flat = 0; page.view.frame = CGRectMake(0, 0, 700, 0); VAfter(s, ^{ page.view.frame = CGRectMake(0, 0, 700, 1000); }); }
         if (page.view.window) { gNow += page.cost; page.cost = 0; }   // (its rows are built while the glass still shows what it did)
         else VAfter(0.02, ^{});   // (SwiftUI goes on with it in a moment)
         if (_popped >= 0) {   // (appeared: SwiftUI's record takes the pop in)
@@ -153,7 +155,7 @@ static void InWindow(UIViewController *host, BOOL on) { host.view.window = on ? 
     for (UIView *v in self.view.subviews) if (v.shows) over = v;
     if (over) return over.shows;
     UIViewController *page = _shown.kids.firstObject;
-    return page.view.window ? page.name : @"(empty)";
+    return !page.view.window ? @"(empty)" : page.view.bounds.size.height < 1 ? @"(flat)" : page.name;
 }
 @end
 
@@ -232,6 +234,14 @@ static void SRLog(NSString *line) { [gLog addObject:line]; }
 - (void)uncover:(NSString *)why;
 @end
 static MSBDSR18Sidebar *gSR;
+static double gFlat;   // (s a page of ours has no height yet when it comes on screen)
+static NSString *gHandsOn; static double gHandedAt; static int gTurnsThen;   // (the page of ours that takes the rest of a link further, to a page of its own; when it did)
+@interface PSListController : UIViewController
+- (void)handleURL:(NSDictionary *)link withCompletion:(id)done;
+@end
+@implementation PSListController
+- (void)handleURL:(NSDictionary *)link withCompletion:(id)done { if (![link[@"path"] length]) return; gHandedAt = gNow; gHostTurns = gTurnsThen; [self.navigationController pushViewController:Page(link[@"path"], 0.02) animated:NO]; }
+@end
 __attribute__((unused)) static int gSRLive = 1;
 #include "sidebarcover-fns.inc"
 @implementation MSBDSR18Sidebar
@@ -239,10 +249,10 @@ __attribute__((unused)) static int gSRLive = 1;
 - (UINavigationController *)pageNav { return gNav; }
 - (void)syncHighlight {}
 - (void)dress:(MSBDSR18Visit *)v {}
-- (void)forwardLink:(NSDictionary *)link rest:(NSString *)rest to:(UIViewController *)page attempt:(int)attempt {}
 - (void)endVisit:(MSBDSR18Visit *)v back:(BOOL)back { if (v && v == self.visit) self.visit = nil; }
 - (UIViewController *)pageFor:(PSSpecifier *)row over:(UINavigationController *)nav {
-    UIViewController *p = Page(row.identifier, row.cost);
+    UIViewController *p = [gHandsOn isEqualToString:row.identifier] ? [PSListController new] : [UIViewController new];
+    p.flat = gFlat; p.name = row.identifier; p.cost = row.cost;
     objc_setAssociatedObject(p, kSRPage, row.identifier, OBJC_ASSOCIATION_COPY_NONATOMIC);
     return p;
 }
@@ -254,7 +264,7 @@ __attribute__((unused)) static int gSRLive = 1;
 static PSSpecifier *Row(NSString *name, double cost) { PSSpecifier *s = [PSSpecifier new]; s.identifier = name; s.cost = cost; return s; }
 static NSString *gWay = @"";
 static void Fresh(NSArray<UIViewController *> *pages) {
-    gQueue = [NSMutableArray array]; gFilm = [NSMutableArray array]; gLog = [NSMutableArray array]; gPictures = 0; gNoPicture = NO; gNow += 10; gGlass = @"";
+    gQueue = [NSMutableArray array]; gFilm = [NSMutableArray array]; gLog = [NSMutableArray array]; gPictures = 0; gNoPicture = NO; gNow += 10; gGlass = @""; gFlat = 0;
     gNav = [UINavigationController new];
     gSR = [MSBDSR18Sidebar new]; gSR.two = YES;
     [gNav start:pages];
@@ -334,6 +344,28 @@ static void Rows(void) {
     Tap(@"Dock", 0.05); RunFor(4);
     double gone = [gFilm.lastObject[0] doubleValue] - at;
     ok(!gNav.view.subviews.count && [gGlass isEqualToString:@"General"] && gone < 1.5, [NSString stringWithFormat:@"a page that never comes%@: the picture goes by itself after %.2f s (%@)", gWay, gone, Seen()]);
+    // a link that goes on to a further page inside ours before a look has seen ours (1117, 8): the page comes on screen between two looks, just as the rest
+    // of the link is due. So the time it comes at is swept, in steps of a turn of SwiftUI's
+    double worst = 0; int general = 0, over = 0, wrong = 0, flat = 0, was = gHostTurns;
+    for (int turns = was; turns <= was + 28; turns++) for (int c = 0; c < 3; c++) {
+        Fresh(@[Page(@"General", 0)]);
+        Tap(@"Status Bar", 0.05); RunFor(2); FilmFromHere(); gHandsOn = @"Dock"; gHandedAt = 0; gTurnsThen = was; gHostTurns = turns;
+        PSSpecifier *dock = Row(@"Dock", (double[]){0.001, 0.005, 0.02}[c]);
+        VAfter(0, ^{ [gSR ask:dock rest:@"Stack Style" link:@{@"path": @"DOCK/Stack Style"} under:nil else:nil]; });
+        RunFor(4); gHandsOn = nil; gHostTurns = was;
+        worst = MAX(worst, gHandedAt > 0 ? [gFilm.lastObject[0] doubleValue] - gHandedAt : 9); general += Pictures(@"General"); over += (int)gNav.view.subviews.count; wrong += ![gGlass isEqualToString:@"Stack Style"];
+    }
+    ok(worst < 0.25 && !general && !over && !wrong, [NSString stringWithFormat:@"a link that goes on to a further page%@: on the glass %.2f s after the link went on at the latest, General in %d pictures, %d pictures left over the column, %d ended elsewhere", gWay, worst, general, over, wrong]);
+    // a link without a rest: a page that is on screen before it has its height is not seen so, at whatever moment the end of the link reaches it
+    for (int turns = was; turns <= was + 28; turns++) {
+        Fresh(@[Page(@"General", 0)]);
+        Tap(@"Status Bar", 0.05); RunFor(2); FilmFromHere(); gHostTurns = turns; gFlat = 0.05; gHandsOn = @"Dock";
+        PSSpecifier *dock = Row(@"Dock", 0.02);
+        VAfter(0, ^{ [gSR ask:dock rest:nil link:@{@"path": @"DOCK"} under:nil else:nil]; });
+        RunFor(3); gHostTurns = was; gHandsOn = nil;
+        flat += [Seen() containsString:@"flat"] || ![gGlass isEqualToString:@"Dock"];
+    }
+    ok(!flat, [NSString stringWithFormat:@"a page without its height yet%@: seen so in %d of 29 moments", gWay, flat]);
     // UIKit gives no picture: as before
     Fresh(@[Page(@"General", 0)]);
     Tap(@"Status Bar", 0.05); RunFor(2); gNoPicture = YES; Tap(@"Dock", 0.05); RunFor(2);

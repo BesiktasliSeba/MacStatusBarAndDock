@@ -42,9 +42,9 @@ check "  ... the exclusivity from the real files, never in safe mode or on an un
 check "  ... the group: the size slider with BigSurCenter (our status bar) and Mac (KT 3 Nov; greyed on 18, its footer says so; never set it shows each one's own size), Hide Grabber with iPadOS, the footer \"Only the chosen Control Center is loaded.\"" \
   "grep -q 'BOOL sizeSlider = MSBDCCSizeRowShown(ccStyle, MSBStockBarStored()), grabber = ccStyle == kMSBDCCStyleStock;' $P \
    && grep -q 'BOOL sizeGreyed = sizeSlider && MSBDCCSizeRowGreyed(ccStyle, \[NSProcessInfo processInfo\].operatingSystemVersion.majorVersion);' $P && grep -q 'isEqual:kMSBDCCScaleKey\] && sizeGreyed) \[spec setProperty:@NO forKey:@\"enabled\"\];' $P \
-   && grep -qF 'if (sizeSlider && style == kMSBDCCStyleBigSurCenter) [s appendString:@\" The slider sets how large BigSurCenter appears when you open it from the status bar.\"];' $P \
-   && grep -qF 'else if (sizeSlider) [s appendString:@\" The slider sets how large Control Center appears.\"];' $P && grep -qF 'if ([[specifier propertyForKey:@\"key\"] isEqual:kMSBDCCScaleKey]) return @(MSBCCSizeShown());' $P \
-   && grep -q '(\\[spec.identifier isEqualToString:kMSBDCCGrabberRowID\\] && !grabber)' $P && grep -q 'stringWithString:@\"Only the chosen Control Center is loaded.\"' $P"
+   && grep -qF 'if (sizeSlider && style == kMSBDCCStyleBigSurCenter) [s appendString:TX(@\" The slider sets how large BigSurCenter appears when you open it from the status bar.\")];' $P \
+   && grep -qF 'else if (sizeSlider) [s appendString:TX(@\" The slider sets how large Control Center appears.\")];' $P && grep -qF 'if ([[specifier propertyForKey:@\"key\"] isEqual:kMSBDCCScaleKey]) return @(MSBCCSizeShown());' $P \
+   && grep -q '(\\[spec.identifier isEqualToString:kMSBDCCGrabberRowID\\] && !grabber)' $P && grep -q 'stringWithString:TX(@\"Only the chosen Control Center is loaded.\")' $P"
 # (1.9.5.3.1, GitHub 15) with iPadOS's own Control Center chosen the group says that a Mac one is built in, only where it can be picked: the page's own function on a pretended iPadOS
 ccfoot() {   # $1 the page's code, $2 dir (9: not built)
   mkdir -p "$2" && { printf '#import <Foundation/Foundation.h>\n#include "CCStyleNow.h"\n#include "ChoicePage.h"\nstatic int gOS, gVerdict, gStock; static int MSBCCStyleSpringBoard(void) { return 0; }\n'
@@ -58,7 +58,7 @@ EOM
   } > "$2/f.m" && clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -I "$PWD/../common" -o "$2/f" "$2/f.m" || return 9; "$2/f"
 }
 check "  ... iPadOS's own chosen: that the Mac one is built in and where to pick it, only where it can be picked (15 to 18, checked, Mac status bar)" 'ccfoot "$P" "$W/cf"'
-sed 's/^\t\t\[s appendString:@" The Mac Control Center is built in\..*$/\t\t;/' "$P" > "$W/cf-none.m"; check "  ... made to fail: not said, as up to 1.9.5.3" '! cmp -s "$P" "$W/cf-none.m" && { ccfoot "$W/cf-none.m" "$W/cf1"; [ $? = 1 ]; }'
+sed 's/^\t\t\[s appendString:TX(@" The Mac Control Center is built in\..*$/\t\t;/' "$P" > "$W/cf-none.m"; check "  ... made to fail: not said, as up to 1.9.5.3" '! cmp -s "$P" "$W/cf-none.m" && { ccfoot "$W/cf-none.m" "$W/cf1"; [ $? = 1 ]; }'
 sed '/MSBCCGroupFooter(int style/,/^}/s/ && !MSBDChoiceCCStyleNativeFooter(.*$/)/' "$P" > "$W/cf-all.m"; check "  ... made to fail: said where Mac is greyed" '! cmp -s "$P" "$W/cf-all.m" && { ccfoot "$W/cf-all.m" "$W/cf2"; [ $? = 1 ]; }'
 check "Root.plist: Control Center Style first in the Control Center group (mac / stock / bigsurcenter, the shared choice page, no default), Hide Grabber by its id" \
   "plutil -convert json -o - $R | python3 -c '

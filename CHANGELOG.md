@@ -2,6 +2,13 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.3.3
+
+### New
+- **Settings in Simplified Chinese (简体中文).** On an iPad set to Simplified Chinese, the tweak's pages in Settings are now in Chinese: their names, switches, choices, explanations and most alerts (some reasons inside an alert are still in English). On iPadOS 18, the search in Settings does not always find these pages in Chinese yet. Every other language is as before.
+- The menu bar, the Dock, Finder and all menu commands are still in English. Where a page in Settings names one of these commands, it uses the Chinese name: “窗口”>“显示最近窗口” is **Window > Show Recent Windows**.
+- This is a first version of the wording. About half of it was drafted by a machine and has not been read by anybody who uses an iPad in Chinese. Translated by tuq28 and HYWmdev; corrections are welcome in the file `texts/zh-Hans.tsv`.
+
 ## 1.9.5.3.2
 
 ### Fixes

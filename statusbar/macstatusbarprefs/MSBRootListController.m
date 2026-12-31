@@ -225,7 +225,7 @@ static int MSBEngineState(NSString *engine) { return MSBDEngineState(engine); }
 // doesn't drive its windows, but it never keeps it from loading either. Greyed and unselectable until 1.4.5, so an engine update (Aerial 5.1)
 // could not be picked, our exclusivity kept it out of SpringBoard, and its license (checked in SpringBoard) could not be activated (24 Oct).
 static NSString *MSBEngineName(NSString *engine) {
-	return @{@"aerial": @"Aerial", @"milkyway": @"MilkyWay4", @"zetsu": @"Zetsu", @"stagemanager": @"Stage Manager"}[engine] ?: engine;
+	return @{@"aerial": @"Aerial", @"milkyway": @"MilkyWay4", @"zetsu": @"Zetsu", @"stagemanager": TX(@"Stage Manager")}[engine] ?: engine;
 }
 static NSString *MSBEngineNameVersion(NSString *engine) {   // ("Aerial 5.1": the installed package's version)
 	NSString *pkg = @{@"aerial": @"jp.uzra.aerial", @"milkyway": @"jp.akusio.milkyway4", @"zetsu": @"jp.dcsyhi.zetsu"}[engine];
@@ -233,7 +233,7 @@ static NSString *MSBEngineNameVersion(NSString *engine) {   // ("Aerial 5.1": th
 	return v.length ? [NSString stringWithFormat:@"%@ %@", MSBEngineName(engine), v] : MSBEngineName(engine);
 }
 // The Window Engine page's footer: a license is checked in SpringBoard, and only the picked engine loads there.
-static NSString *const kMSBLicenseHint = @"Activating an engine's license? Pick it here and respring first: only the picked engine loads, and its license is checked in SpringBoard.";
+#define kMSBLicenseHint TX(@"Activating an engine's license? Pick it here and respring first: only the picked engine loads, and its license is checked in SpringBoard.")
 // The value a row of a choice page stands for (an engine, a style): PSListItemsController gives each row specifier its value as its only value (-itemsFromParent).
 static NSString *MSBEngineValueOf(PSSpecifier *s) {
 	SEL vs = NSSelectorFromString(@"values");
@@ -308,7 +308,7 @@ static NSString *MSBEngineShownWithoutRow(void) { return MSBDEngineShownWithoutR
 			NSMutableArray *grouped = [NSMutableArray array];
 			if (native.count) {
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MSB_ENGINE_NATIVE"];   // (the engine page's identifiers, kept)
-				g.name = @"Native";
+				g.name = TX(@"Native");
 				NSString *why = [self msb_footer:YES];
 				if (why) [g setProperty:why forKey:@"footerText"];
 				[grouped addObject:g];
@@ -316,7 +316,7 @@ static NSString *MSBEngineShownWithoutRow(void) { return MSBDEngineShownWithoutR
 			}
 			if (thirdParty.count) {
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MSB_ENGINE_THIRD_PARTY"];
-				g.name = @"Third-Party";
+				g.name = TX(@"Third-Party");
 				NSString *hint = [self msb_footer:NO];
 				if (hint) [g setProperty:hint forKey:@"footerText"];
 				[grouped addObject:g];
@@ -348,7 +348,7 @@ static NSString *MSBEngineShownWithoutRow(void) { return MSBDEngineShownWithoutR
 	NSString *url = [row[@"url"] isKindOfClass:[NSString class]] ? row[@"url"] : nil, *reason = [row[@"reason"] isKindOfClass:[NSString class]] ? row[@"reason"] : nil;
 	if (state == 0 && url) {
 		UIButton *get = [UIButton buttonWithType:UIButtonTypeSystem];
-		[get setTitle:@"GET" forState:UIControlStateNormal];
+		[get setTitle:TX(@"GET") forState:UIControlStateNormal];
 		get.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
 		[get setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
 		get.backgroundColor = [UIColor tertiarySystemFillColor];
@@ -425,7 +425,7 @@ static void MSBSaveBarColor(UIColor *c) {
 	if (!self) return nil;
 	_well = [[UIColorWell alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
 	_well.supportsAlpha = NO;
-	_well.title = @"Color";
+	_well.title = TX(@"Color");
 	_well.selectedColor = MSBStoredBarColor();
 	[_well addTarget:self action:@selector(msb_colorChanged) forControlEvents:UIControlEventValueChanged];
 	self.accessoryView = _well;
@@ -467,16 +467,16 @@ static uint64_t MSBCCStyleSpringBoard(void) {   // (SpringBoard's word: its styl
 	return v;
 }
 static NSString *MSBCCGroupFooter(int style, BOOL sizeSlider, BOOL sizeGreyed) {
-	NSMutableString *s = [NSMutableString stringWithString:@"Only the chosen Control Center is loaded."];
+	NSMutableString *s = [NSMutableString stringWithString:TX(@"Only the chosen Control Center is loaded.")];
 	// (GitHub 15: with iPadOS's own chosen nothing said that a Mac one is built in -- said only where Mac can be picked: no footer of its own on the picker page)
 	if (style == kMSBDCCStyleStock && MSBD_CC_MAC_BUILT && !MSBDChoiceCCStyleNativeFooter((int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion, MSBDCCMacVerdictNow(NULL), MSBD_CC_MAC_BUILT, MSBDOSVersionString(), MSBDStockBarStored()))
-		[s appendString:@" The Mac Control Center is built in. Set Control Center Style to Mac to use it."];
-	if (sizeSlider && style == kMSBDCCStyleBigSurCenter) [s appendString:@" The slider sets how large BigSurCenter appears when you open it from the status bar."];
-	else if (sizeSlider && sizeGreyed) [s appendString:@" The slider doesn't resize Control Center on iPadOS 18 yet."];
-	else if (sizeSlider) [s appendString:@" The slider sets how large Control Center appears."];
+		[s appendString:TX(@" The Mac Control Center is built in. Set Control Center Style to Mac to use it.")];
+	if (sizeSlider && style == kMSBDCCStyleBigSurCenter) [s appendString:TX(@" The slider sets how large BigSurCenter appears when you open it from the status bar.")];
+	else if (sizeSlider && sizeGreyed) [s appendString:TX(@" The slider doesn't resize Control Center on iPadOS 18 yet.")];
+	else if (sizeSlider) [s appendString:TX(@" The slider sets how large Control Center appears.")];
 	int note = MSBDCCStyleRespringNote(style, MSBDCCBigSurCenterInstalled(YES), MSBCCStyleSpringBoard());
-	if (note == 1) [s appendString:@" BigSurCenter stays loaded until you respring."];
-	else if (note == 2) [s appendString:@" BigSurCenter loads after a respring."];
+	if (note == 1) [s appendString:TX(@" BigSurCenter stays loaded until you respring.")];
+	else if (note == 2) [s appendString:TX(@" BigSurCenter loads after a respring.")];
 	return s;
 }
 
@@ -687,23 +687,23 @@ MSBD_LINE_SWITCH_METHODS
 	dispatch_async(dispatch_get_main_queue(), ^{   // (after the picker's own callback)
 		_specifiers = nil;
 		[self reloadSpecifiers];
-		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:on ? @"The stock status bar turns on after a respring." : @"The Mac status bar comes back after a respring." preferredStyle:UIAlertControllerStyleAlert];
-		[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:TX(@"Respring to Finish") message:on ? TX(@"The stock status bar turns on after a respring.") : TX(@"The Mac status bar comes back after a respring.") preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 			MSBRespringAfterEngines(0.4, nil);   // (SpringBoard gives the engine its settings back first, and the helper is through)
 		}]];
-		[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+		[alert addAction:[UIAlertAction actionWithTitle:TX(@"Later") style:UIAlertActionStyleCancel handler:nil]];
 		[self presentViewController:alert animated:YES completion:nil];
 	});
 }
 
 - (void)msb_menuBarSizeChanged:(int)size {
 	dispatch_async(dispatch_get_main_queue(), ^{   // (after the picker's own callback)
-		NSString *name = size == MSBDMenuBarLarge ? @"Large" : size == MSBDMenuBarMedium ? @"Medium" : @"Small";
-		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:[NSString stringWithFormat:@"The menu bar changes to %@ after a respring.", name] preferredStyle:UIAlertControllerStyleAlert];
-		[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		NSString *name = size == MSBDMenuBarLarge ? TX(@"Large") : size == MSBDMenuBarMedium ? TX(@"Medium") : TX(@"Small");
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:TX(@"Respring to Finish") message:[NSString stringWithFormat:TX(@"The menu bar changes to %@ after a respring."), name] preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBRespring(); });
 		}]];
-		[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+		[alert addAction:[UIAlertAction actionWithTitle:TX(@"Later") style:UIAlertActionStyleCancel handler:nil]];
 		[self presentViewController:alert animated:YES completion:nil];
 	});
 }
@@ -718,39 +718,39 @@ MSBD_LINE_SWITCH_METHODS
 	BOOL want = MSBDCCStyleLoadsBigSurCenter(style);
 	uint64_t sb = MSBCCStyleSpringBoard();
 	BOOL loaded = sb ? MSBDCCStyleStateBSCLoaded(sb) : before == kMSBDCCStyleBigSurCenter;
-	NSString *name = @(MSBDCCStyleName(style)), *title = nil, *message = nil;
+	NSString *name = TX(@(MSBDCCStyleName(style))), *title = nil, *message = nil;
 	BOOL offerRespring = NO, offerICleaner = NO, viaHelper = NO;
 	if (MSBChoicyInstalled()) {
 		BOOL changed = MSBChoicyApplyChoice(@kMSBDCCStyleKey, @(MSBDCCStyleValue(style)));
 		if (want != loaded) {
-			title = @"Respring to Switch Control Center";
-			message = want ? (changed ? @"Choicy loads BigSurCenter again, and it takes over Control Center after a respring." : @"BigSurCenter takes over Control Center after a respring.")
-			        : changed ? [NSString stringWithFormat:@"Choicy now keeps BigSurCenter from loading, so the %@ Control Center is used after a respring.", name]
-			                  : [NSString stringWithFormat:@"BigSurCenter stops loading after a respring, and the %@ Control Center is used.", name];
+			title = TX(@"Respring to Switch Control Center");
+			message = want ? (changed ? TX(@"Choicy loads BigSurCenter again, and it takes over Control Center after a respring.") : TX(@"BigSurCenter takes over Control Center after a respring."))
+			        : changed ? [NSString stringWithFormat:TX(@"Choicy now keeps BigSurCenter from loading, so the %@ Control Center is used after a respring."), name]
+			                  : [NSString stringWithFormat:TX(@"BigSurCenter stops loading after a respring, and the %@ Control Center is used."), name];
 			offerRespring = YES;
 		}
 	} else if (MSBiCleanerInstalled() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) {
 		// MacSettings' root helper does iCleaner's renaming (it reads the style from our preferences itself; see sshtoggled/main.m)
 		MSBAskEngines();
 		if (want != loaded) {
-			title = @"Respring to Switch Control Center";
-			message = want ? @"BigSurCenter loads again after a respring." : [NSString stringWithFormat:@"BigSurCenter stops loading after a respring, and the %@ Control Center is used.", name];
+			title = TX(@"Respring to Switch Control Center");
+			message = want ? TX(@"BigSurCenter loads again after a respring.") : [NSString stringWithFormat:TX(@"BigSurCenter stops loading after a respring, and the %@ Control Center is used."), name];
 			offerRespring = viaHelper = YES;
 		}
 	} else if (MSBiCleanerInstalled()) {
 		BOOL on = MSBLibraryPresent(@"BigSurCenter", @"dylib");
 		if (on != want) {
-			title = @"Switch BigSurCenter in iCleaner Pro";
-			message = [NSString stringWithFormat:@"iCleaner Pro manages which tweaks load. In iCleaner Pro > Tweaks, switch %@ BigSurCenter. Then respring.", want ? @"ON" : @"OFF"];
+			title = TX(@"Switch BigSurCenter in iCleaner Pro");
+			message = [NSString stringWithFormat:TX(@"iCleaner Pro manages which tweaks load. In iCleaner Pro > Tweaks, switch %@ BigSurCenter. Then respring."), want ? TX(@"ON") : TX(@"OFF")];
 			offerICleaner = YES;
 		}
 	} else if (!want && loaded) {
-		title = @"Choicy is needed";
-		message = @"Install Choicy (or iCleaner Pro) so MacStatusBar&Dock can stop BigSurCenter from loading. Until then BigSurCenter keeps Control Center.";
+		title = TX(@"Choicy is needed");
+		message = TX(@"Install Choicy (or iCleaner Pro) so MacStatusBar&Dock can stop BigSurCenter from loading. Until then BigSurCenter keeps Control Center.");
 	}
 	if (!title) return;
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		if (!viaHelper) { MSBRespring(); return; }
 		MSBEnginesPost();
 		// (iCleaner Pro: the helper renames within a moment; wait for it, at most 3 s, before the respring -- off the main thread, as LineSwitch.h)
@@ -759,10 +759,10 @@ MSBD_LINE_SWITCH_METHODS
 			dispatch_async(dispatch_get_main_queue(), ^{ MSBRespring(); });
 		});
 	}]];
-	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:@"Open iCleaner Pro" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Open iCleaner Pro") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"icleaner://"] options:@{} completionHandler:nil];
 	}]];
-	[alert addAction:[UIAlertAction actionWithTitle:offerRespring ? @"Later" : @"OK" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:offerRespring ? TX(@"Later") : TX(@"OK") style:UIAlertActionStyleCancel handler:nil]];
 	[self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -776,42 +776,42 @@ MSBD_LINE_SWITCH_METHODS
 	BOOL want = MSBDBannerLoadsDestra(style), destraOn = MSBDDestraOwnOn();   // (Destra off in its own settings shows nothing: the alert says so)
 	uint64_t sb = MSBBannerStyleSpringBoard();
 	BOOL loaded = sb ? MSBDBannerStateDestraLoaded(sb) : before == kMSBDBannerDestra;
-	NSString *name = @(MSBDBannerStyleName(style)), *title = nil, *message = nil;
-	NSString *destraOff = @" It is turned off in its own settings: turn on Enabled in Settings > Destra to see its banners.";
+	NSString *name = TX(@(MSBDBannerStyleName(style))), *title = nil, *message = nil;
+	NSString *destraOff = TX(@" It is turned off in its own settings: turn on Enabled in Settings > Destra to see its banners.");
 	BOOL offerRespring = NO, offerICleaner = NO, viaHelper = NO;
 	if (MSBChoicyInstalled()) {
 		BOOL changed = MSBChoicyApplyChoice(@kMSBDBannerStyleKey, @(MSBDBannerStyleValue(style)));
 		if (want != loaded) {
-			title = @"Respring to Switch Banners";
-			message = want ? (destraOn ? (changed ? @"Choicy loads Destra again, and it shows the banners after a respring." : @"Destra shows the banners after a respring.")
-			                           : [(changed ? @"Choicy loads Destra again after a respring." : @"Destra loads after a respring.") stringByAppendingString:destraOff])
-			        : changed ? [NSString stringWithFormat:@"Choicy now keeps Destra from loading, so the %@ banners are shown after a respring.", name]
-			                  : [NSString stringWithFormat:@"Destra stops loading after a respring, and the %@ banners are shown.", name];
+			title = TX(@"Respring to Switch Banners");
+			message = want ? (destraOn ? (changed ? TX(@"Choicy loads Destra again, and it shows the banners after a respring.") : TX(@"Destra shows the banners after a respring."))
+			                           : [(changed ? TX(@"Choicy loads Destra again after a respring.") : TX(@"Destra loads after a respring.")) stringByAppendingString:destraOff])
+			        : changed ? [NSString stringWithFormat:TX(@"Choicy now keeps Destra from loading, so the %@ banners are shown after a respring."), name]
+			                  : [NSString stringWithFormat:TX(@"Destra stops loading after a respring, and the %@ banners are shown."), name];
 			offerRespring = YES;
 		}
 	} else if (MSBiCleanerInstalled() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) {
 		// MacSettings' root helper does iCleaner's renaming (it reads the style from our preferences itself; see sshtoggled/main.m)
 		MSBAskEngines();
 		if (want != loaded) {
-			title = @"Respring to Switch Banners";
-			message = want ? [@"Destra loads again after a respring." stringByAppendingString:destraOn ? @"" : destraOff]
-			               : [NSString stringWithFormat:@"Destra stops loading after a respring, and the %@ banners are shown.", name];
+			title = TX(@"Respring to Switch Banners");
+			message = want ? [TX(@"Destra loads again after a respring.") stringByAppendingString:destraOn ? @"" : destraOff]
+			               : [NSString stringWithFormat:TX(@"Destra stops loading after a respring, and the %@ banners are shown."), name];
 			offerRespring = viaHelper = YES;
 		}
 	} else if (MSBiCleanerInstalled()) {
 		BOOL on = MSBLibraryPresent(kMSBDDestraLib, @"dylib");
 		if (on != want) {
-			title = @"Switch Destra in iCleaner Pro";
-			message = [NSString stringWithFormat:@"iCleaner Pro manages which tweaks load. In iCleaner Pro > Tweaks, switch %@ MacOSNotifications (Destra). Then respring.", want ? @"ON" : @"OFF"];
+			title = TX(@"Switch Destra in iCleaner Pro");
+			message = [NSString stringWithFormat:TX(@"iCleaner Pro manages which tweaks load. In iCleaner Pro > Tweaks, switch %@ MacOSNotifications (Destra). Then respring."), want ? TX(@"ON") : TX(@"OFF")];
 			offerICleaner = YES;
 		}
 	} else if (!want && loaded) {
-		title = @"Choicy is needed";
-		message = @"Install Choicy (or iCleaner Pro) so MacStatusBar&Dock can stop Destra from loading. Until then Destra keeps showing the banners.";
+		title = TX(@"Choicy is needed");
+		message = TX(@"Install Choicy (or iCleaner Pro) so MacStatusBar&Dock can stop Destra from loading. Until then Destra keeps showing the banners.");
 	}
 	if (!title) return;
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		if (!viaHelper) { MSBRespring(); return; }
 		MSBEnginesPost();
 		// (iCleaner Pro: the helper renames within a moment; wait for it, at most 3 s, before the respring -- off the main thread, as LineSwitch.h)
@@ -820,10 +820,10 @@ MSBD_LINE_SWITCH_METHODS
 			dispatch_async(dispatch_get_main_queue(), ^{ MSBRespring(); });
 		});
 	}]];
-	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:@"Open iCleaner Pro" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Open iCleaner Pro") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"icleaner://"] options:@{} completionHandler:nil];
 	}]];
-	[alert addAction:[UIAlertAction actionWithTitle:offerRespring ? @"Later" : @"OK" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:offerRespring ? TX(@"Later") : TX(@"OK") style:UIAlertActionStyleCancel handler:nil]];
 	[self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1012,7 +1012,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		else MSBURLLog(@"MAC_DISPLAYS: the page did not settle: the Displays page not shown");
 		return;
 	}
-	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Displays" target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
+	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Displays") target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
 	link.identifier = @"MAC_DISPLAYS";
 	SEL make = NSSelectorFromString(@"controllerForSpecifier:");
 	UIViewController *page = [self respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)(self, make, link) : nil;
@@ -1035,7 +1035,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		else MSBURLLog(@"WEB_APPS: the page did not settle: the Web Apps page not shown");
 		return;
 	}
-	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
+	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Web Apps") target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
 	link.identifier = @"WEB_APPS";
 	SEL make = NSSelectorFromString(@"controllerForSpecifier:");
 	UIViewController *page = [self respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)(self, make, link) : nil;
@@ -1049,7 +1049,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 - (void)msb_openWindowsPageForPath:(NSString *)path {
 	Class c = NSClassFromString(@"MSBWindowsListController");
 	if (!c) return;
-	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Windows & Multitasking" target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
+	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Windows & Multitasking") target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
 	link.identifier = @"MAC_WINDOWS";
 	SEL make = NSSelectorFromString(@"controllerForSpecifier:");
 	UIViewController *page = [self respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)(self, make, link) : nil;
@@ -1142,7 +1142,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 
 - (NSArray *)specifiers {
 	if (!_specifiers) {
-		_specifiers = [self loadSpecifiersFromPlistName:[self msb_plistName] target:self];
+		_specifiers = TXPAGE(self, [self loadSpecifiersFromPlistName:[self msb_plistName] target:self]);
 		if ([self msb_rootPage]) {
 			// (305: where the main list has no row of ours, the link rows go right after the Go Menu group -- the place of the Finder group they followed
 			//  until 1.9.0, before Finder, Activity Monitor, Diagnostics and Report a Problem left this page -- in the main list's order: Desktop,
@@ -1164,7 +1164,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			if (!MSBWindowsRowListed()) {   // (where the Windows & Multitasking row is not in Settings' list: a link to its page, where its rows were)
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"WINDOWS_LINK_GROUP"];
 				[g setProperty:@YES forKey:@"stockHides"];   // (in stock mode that page has only its note: the link goes with the other window rows)
-				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Windows & Multitasking" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBWindowsListController") cell:PSLinkCell edit:Nil];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Windows & Multitasking") target:self set:NULL get:NULL detail:NSClassFromString(@"MSBWindowsListController") cell:PSLinkCell edit:Nil];
 				link.identifier = @"MAC_WINDOWS";
 				UIImage *icon = MSBWindowsIcon();
 				if (icon) [link setProperty:icon forKey:@"iconImage"];
@@ -1174,7 +1174,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				_specifiers = all;
 			}
 			if (!MSBDesktopRowListed()) {   // (the same for the Desktop page, Finder's page since 305: a link of its own, where the Finder group was)
-				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Desktop" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBDesktopListController") cell:PSLinkCell edit:Nil];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Desktop") target:self set:NULL get:NULL detail:NSClassFromString(@"MSBDesktopListController") cell:PSLinkCell edit:Nil];
 				link.identifier = @"MAC_DESKTOP";
 				UIImage *icon = MSBDesktopIcon();
 				if (icon) [link setProperty:icon forKey:@"iconImage"];
@@ -1185,7 +1185,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			}
 			if (!MSBLockScreenRowListed()) {
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"LOCK_LINK_GROUP"];
-				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Lock Screen" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBMacLockScreenController") cell:PSLinkCell edit:Nil];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Lock Screen") target:self set:NULL get:NULL detail:NSClassFromString(@"MSBMacLockScreenController") cell:PSLinkCell edit:Nil];
 				link.identifier = @"MAC_LOCK_SCREEN";
 				UIImage *icon = MSBLockScreenIcon();
 				if (icon) [link setProperty:icon forKey:@"iconImage"];
@@ -1198,7 +1198,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			if (!MSBWebAppsRowListed()) {   // (1.9.0 WA3: Settings > Web Apps, where the Finder group was (305: after Go Menu); only while the hold switch is
 				// on -- held, no row at all; 291e: only while Settings' list has no Web Apps row of its own -- no row twice)
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"WEB_APPS_GROUP"];
-				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBWebAppsController") cell:PSLinkCell edit:Nil];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Web Apps") target:self set:NULL get:NULL detail:NSClassFromString(@"MSBWebAppsController") cell:PSLinkCell edit:Nil];
 				link.identifier = @"WEB_APPS";
 				NSUInteger at = afterGoMenu(_specifiers, nil);
 				NSMutableArray *all = [_specifiers mutableCopy];
@@ -1208,7 +1208,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 #endif
 			if (!MSBOptimizePerformanceRowListed()) {
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"OPTPERF_LINK_GROUP"];
-				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Optimize Performance" target:self set:NULL get:NULL detail:[MSBOptimizePerformanceController class] cell:PSLinkCell edit:Nil];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:TX(@"Optimize Performance") target:self set:NULL get:NULL detail:[MSBOptimizePerformanceController class] cell:PSLinkCell edit:Nil];
 				link.identifier = @"MAC_OPTIMIZE_PERFORMANCE";
 				NSMutableArray *all = [_specifiers mutableCopy];
 				[all addObject:g];
@@ -1270,7 +1270,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			int custom = 0;
 			if ([spec.identifier isEqualToString:@"DESKTOP_CORNER_GROUP"] && MSBDDesktopThemeCornerFromState(MSBDesktopThemeCornerNow(), &custom) >= 0 && custom) {
 				NSString *footer = [spec propertyForKey:@"footerText"];
-				if ([footer isKindOfClass:[NSString class]]) [spec setProperty:[footer stringByAppendingString:@"\n\nYour icon theme gives app icons a shape of its own. Moving the slider gives desktop app icons rounded corners instead."] forKey:@"footerText"];
+				if ([footer isKindOfClass:[NSString class]]) [spec setProperty:[footer stringByAppendingString:TX(@"\n\nYour icon theme gives app icons a shape of its own. Moving the slider gives desktop app icons rounded corners instead.")] forKey:@"footerText"];
 			}
 		}
 		// The desktop's icons on iPadOS 17+: offered, unless SpringBoard's check of the Home Screen parts they use failed on this iPadOS build
@@ -1285,7 +1285,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			for (PSSpecifier *spec in _specifiers) if ((desktopFailed && MSBDDesktopCheckRow([spec propertyForKey:@"key"], spec.identifier))
 			                                           || (noFocus18 && [[spec propertyForKey:@"key"] isEqual:kMSBDMacSwitcherKey])) [kept removeObject:spec];
 			if (desktopFailed && [self msb_desktopPage]) for (PSSpecifier *spec in kept) if ([spec.identifier isEqualToString:@"DESKTOP_GROUP"])   // (the page with nothing else: says why)
-				[spec setProperty:@"The desktop isn't available on this iPadOS version." forKey:@"footerText"];
+				[spec setProperty:TX(@"The desktop isn't available on this iPadOS version.") forKey:@"footerText"];
 			if (noFocus18) {   // (and its group's rows: Go to the App's Desktop, 1.7.1, and Swipe Up to Quit, 1.8.6, are the Mac Switcher's; Recent Apps
 				               //  with Left-Edge Swipe, grouped there since 1.8.6, is Stage Manager's strip and stays; an empty group goes, msb_composeFooters)
 				BOOL inGroup = NO;
@@ -1328,7 +1328,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 					//  sshtoggled FreezeOldDefaults; Aerial lost its "Recommended")
 					// (sm-160: where the engine's check passed through a way Settings offers as untested -- iPadOS 16.0 -- the row says so; 16.1 is offered normally)
 					BOOL untested = [v[i] isEqual:@"stagemanager"] && MSBDStageManagerUntested(NULL);
-					[titles addObject:untested ? @"Stage Manager (Untested)" : (td[v[i]] ?: v[i])];
+					[titles addObject:untested ? TX(@"Stage Manager (Untested)") : (td[v[i]] ?: v[i])];
 					[shorts addObject:sd[v[i]] ?: td[v[i]] ?: v[i]];
 				}
 				((void (*)(id, SEL, id, id, id))objc_msgSend)(spec, NSSelectorFromString(@"setValues:titles:shortTitles:"), values, titles, shorts);
@@ -1351,7 +1351,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			NSDictionary *oldTitles = [spec respondsToSelector:NSSelectorFromString(@"titleDictionary")] ? ((id (*)(id, SEL))objc_msgSend)(spec, NSSelectorFromString(@"titleDictionary")) : nil;
 			NSMutableDictionary *sd = [oldShort isKindOfClass:[NSDictionary class]] ? [oldShort mutableCopy] : [NSMutableDictionary dictionary];
 			NSMutableDictionary *td = [oldTitles isKindOfClass:[NSDictionary class]] ? [oldTitles mutableCopy] : [NSMutableDictionary dictionary];
-			sd[@"notset"] = @"Not Set"; td[@"notset"] = @"Not Set";
+			sd[@"notset"] = TX(@"Not Set"); td[@"notset"] = TX(@"Not Set");
 			((void (*)(id, SEL, id))objc_msgSend)(spec, setShort, sd);
 			((void (*)(id, SEL, id))objc_msgSend)(spec, setTitles, td);
 			break;
@@ -1371,11 +1371,11 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				NSDictionary *oldShort = [spec respondsToSelector:NSSelectorFromString(@"shortTitleDictionary")] ? ((id (*)(id, SEL))objc_msgSend)(spec, NSSelectorFromString(@"shortTitleDictionary")) : nil;
 				NSDictionary *oldTitles = [spec respondsToSelector:NSSelectorFromString(@"titleDictionary")] ? ((id (*)(id, SEL))objc_msgSend)(spec, NSSelectorFromString(@"titleDictionary")) : nil;
 				if ([oldShort isKindOfClass:[NSDictionary class]]) [sd addEntriesFromDictionary:oldShort];
-				sd[engine] = onItsOwn ? [NSString stringWithFormat:@"%@ (On Its Own)", MSBEngineNameVersion(engine)] : @"None";   // (the row only: the picker's own rows say "Untested, Runs on Its Own")
+				sd[engine] = onItsOwn ? [NSString stringWithFormat:TX(@"%@ (On Its Own)"), MSBEngineNameVersion(engine)] : TX(@"None");   // (the row only: the picker's own rows say "Untested, Runs on Its Own")
 				((void (*)(id, SEL, id))objc_msgSend)(spec, setShort, sd);
 				if ([engine isEqualToString:@"none"]) {
 					NSMutableDictionary *td = [oldTitles isKindOfClass:[NSDictionary class]] ? [oldTitles mutableCopy] : [NSMutableDictionary dictionary];
-					td[@"none"] = @"None";
+					td[@"none"] = TX(@"None");
 					((void (*)(id, SEL, id))objc_msgSend)(spec, setTitles, td);
 				}
 			}
@@ -1389,10 +1389,10 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				if ([sp.identifier isEqualToString:kMSBDTileEdgesRowID] || [sp.identifier isEqualToString:kMSBDTileMenuBarRowID]) continue;   // (a window dragged to the screen's edge or into the menu bar, 572: the engines' windows)
 				if ([sp.identifier isEqualToString:kMSBDRecentStripRowID]) continue;   // (Recent Windows Strip: the engines' windows, 1.8.8.2 F29)
 				if ([sp.identifier isEqualToString:kMSBDCornerGrabRowID]) continue;   // (Drag a Corner into a Window: Aerial, Zetsu and MilkyWay4 only)
-				if ([sp.identifier isEqualToString:@"ENGINE_GROUP"]) [sp setProperty:onItsOwn ? [NSString stringWithFormat:@"%@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own and the window features are off.", MSBEngineNameVersion(engine)]
-				                                                                               : @"No tested window engine is installed, so the window features are off." forKey:@"footerText"];
+				if ([sp.identifier isEqualToString:@"ENGINE_GROUP"]) [sp setProperty:onItsOwn ? [NSString stringWithFormat:TX(@"%@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own and the window features are off."), MSBEngineNameVersion(engine)]
+				                                                                               : TX(@"No tested window engine is installed, so the window features are off.") forKey:@"footerText"];
 				BOOL windowsGroup = sp.cellType == PSGroupCell && [sp.identifier isEqualToString:kMSBDWindowsGroupID];
-				if (windowsGroup) [sp setProperty:@"Finder and TextEdit windows still use this setting." forKey:@"footerText"];
+				if (windowsGroup) [sp setProperty:TX(@"Finder and TextEdit windows still use this setting.") forKey:@"footerText"];
 				if (!hiding || windowsGroup || MSBDNoEngineKeepsRow(MSBDRowRuleKey([sp propertyForKey:@"key"], sp.identifier))) [kept addObject:sp];
 			}
 			_specifiers = kept;
@@ -1411,8 +1411,8 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				if ([sp.identifier isEqualToString:kMSBDKeepCoveredRowID]) continue;   // (Keep Covered Windows in Front: not on Stage Manager for now, statusbar/KeepCovered.h)
 				if ([sp.identifier isEqualToString:kMSBDCornerGrabRowID]) continue;   // (Drag a Corner into a Window: Aerial, Zetsu and MilkyWay4 only)
 				if ([sp.identifier isEqualToString:@"ENGINE_GROUP"])
-					[sp setProperty:MSBStageManagerOnState() == 2 ? @"Stage Manager is off, so apps open full screen. Tap Turn On Stage Manager, or turn it on in Control Center."
-					                                               : @"Apple's Stage Manager does the windowing, with the Mac look on top. Other engines are not loaded." forKey:@"footerText"];
+					[sp setProperty:MSBStageManagerOnState() == 2 ? TX(@"Stage Manager is off, so apps open full screen. Tap Turn On Stage Manager, or turn it on in Control Center.")
+					                                               : TX(@"Apple's Stage Manager does the windowing, with the Mac look on top. Other engines are not loaded.") forKey:@"footerText"];
 				// (the window handles, Window Size and Double-Tap a Title Bar to are Stage Manager's own windows' too: their style and tint, the size new
 				//  windows open at and what a double tap on a title bar does stay -- the last was left out until 1.8.3.1, GitHub #11)
 				BOOL itsToo = MSBDStageManagerKeepsRow(MSBDRowRuleKey([sp propertyForKey:@"key"], sp.identifier));   // (common/OwnPageRows.h; App Window Sizes with Window Size)
@@ -1421,7 +1421,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				// (Stage Manager off -- the user said Not Now, declined Apple's introduction, or switched it off: nothing is written for them; this button is
 				//  their yes, and SpringBoard turns it on -- 1.5.1, consent)
 				if (sp == spec && MSBStageManagerOnState() == 2) {
-					PSSpecifier *b = [PSSpecifier preferenceSpecifierNamed:@"Turn On Stage Manager" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+					PSSpecifier *b = [PSSpecifier preferenceSpecifierNamed:TX(@"Turn On Stage Manager") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 					[b setIdentifier:@"MSB_SM_TURN_ON"];
 					b.buttonAction = @selector(msb_turnOnStageManager:);
 					[kept addObject:b];
@@ -1437,7 +1437,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			NSString *os = nil;
 			if (![stored isKindOfClass:[NSString class]] || ![stored isEqualToString:@"stagemanager"] || !MSBStageManagerUnsupported(&os)) break;
 			for (PSSpecifier *sp in _specifiers) if ([sp.identifier isEqualToString:@"ENGINE_GROUP"])
-				[sp setProperty:[NSString stringWithFormat:@"Stage Manager isn't supported as a window engine on iPadOS %@ yet, so the default engine is used.", os ?: @"(this version)"] forKey:@"footerText"];
+				[sp setProperty:[NSString stringWithFormat:TX(@"Stage Manager isn't supported as a window engine on iPadOS %@ yet, so the default engine is used."), os ?: TX(@"(this version)")] forKey:@"footerText"];
 			break;
 		}
 		// A third-party engine on an iPad with Stage Manager (1.6.0, the Windows & Multitasking page: one explanation of how the two go together): the
@@ -1449,7 +1449,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			NSString *engine = [self readPreferenceValue:spec];
 			if (!MSBStageManagerAvailable() || ![engine isKindOfClass:[NSString class]] || !MSBEngineLibraries()[engine] || MSBEngineState(engine) != 2) break;
 			for (PSSpecifier *sp in _specifiers) if ([sp.identifier isEqualToString:@"ENGINE_GROUP"])
-				[sp setProperty:[NSString stringWithFormat:@"Only the chosen engine is loaded. Stage Manager stays off while %@ runs, and comes back as you had it when you turn off windowing.", MSBEngineName(engine)] forKey:@"footerText"];
+				[sp setProperty:[NSString stringWithFormat:TX(@"Only the chosen engine is loaded. Stage Manager stays off while %@ runs, and comes back as you had it when you turn off windowing."), MSBEngineName(engine)] forKey:@"footerText"];
 			break;
 		}
 		// "Resize Handles" (ours or Stage Manager's) is only a choice with Stage Manager as the engine: the other engines always have ours.
@@ -1539,16 +1539,16 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		// Single Mute installed and switched on: it shows the mute icon and ours steps aside (OtherTweaks.h), so the switch says who does it.
 		NSString *muteBy = MSBDOtherTweakDoing(kMSBDDupMuteIcon, NO);
 		if (muteBy) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"AUDIO_GROUP"])
-			[spec setProperty:[NSString stringWithFormat:@"%@ is showing the mute icon.", muteBy] forKey:@"footerText"];
+			[spec setProperty:[NSString stringWithFormat:TX(@"%@ is showing the mute icon."), muteBy] forKey:@"footerText"];
 		// The Spotlight group (1.9.5): SpringBoard's guard switched its three additions off (SpotlightGuard.h): said first in its footer, until one is on again.
 		if ([self msb_rootPage] && MSBDSpotGuardSays(kMSBBarDomain)) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"SPOTLIGHT_GROUP"]) {
 			NSString *footer = [spec propertyForKey:@"footerText"];
-			[spec setProperty:[@MSBD_SPOT_GUARD_TEXT stringByAppendingString:[footer isKindOfClass:[NSString class]] ? [@"\n\n" stringByAppendingString:footer] : @""] forKey:@"footerText"];
+			[spec setProperty:[TX(@MSBD_SPOT_GUARD_TEXT) stringByAppendingString:[footer isKindOfClass:[NSString class]] ? [@"\n\n" stringByAppendingString:footer] : @""] forKey:@"footerText"];
 		}
 		// ... and Tweak Settings Pages switched off by Settings' own guard (IndexGuard.h), until it is on again.
 		if ([self msb_rootPage] && MSBDIndexGuardOff(kMSBDIndexSpotlight)) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"SPOTLIGHT_GROUP"]) {
 			NSString *footer = [spec propertyForKey:@"footerText"];
-			[spec setProperty:[@MSBD_INDEX_SPOT_TEXT stringByAppendingString:[footer isKindOfClass:[NSString class]] ? [@"\n\n" stringByAppendingString:footer] : @""] forKey:@"footerText"];
+			[spec setProperty:[TX(@MSBD_INDEX_SPOT_TEXT) stringByAppendingString:[footer isKindOfClass:[NSString class]] ? [@"\n\n" stringByAppendingString:footer] : @""] forKey:@"footerText"];
 		}
 		if (MSBStockBarStored()) {   // stock status bar: what only our status bar and windows use is hidden (Report a Problem: on Optimize Performance since 305, never hidden)
 			NSMutableArray *kept = [NSMutableArray array];
@@ -1559,7 +1559,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			}
 			_specifiers = kept;
 		}
-		_specifiers = [self msbd_hideRowsWhenLineOff:_specifiers offFooter:@"Everything except the Dock is off. Turn it on to change its settings. Takes effect after a respring."];
+		_specifiers = [self msbd_hideRowsWhenLineOff:_specifiers offFooter:TX(@"Everything except the Dock is off. Turn it on to change its settings. Takes effect after a respring.")];
 		if ([self msb_windowsPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_resizeHandlesPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_windowsPage]) _specifiers = MSBComposeGroupFooters(_specifiers);   // (1.8.6: the grouped rows' footers, from the rows shown)
@@ -1578,7 +1578,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		// it lists other apps' activities -- this iPadOS version in common/LiveActivities.h's lists, filled by the device pass; Apps never on 15/16:
 		// no switch that does nothing (review 1.8.4 P2-L3). The search leaves them out the same way (OwnPageRows.h).
 		if ([self msb_rootPage]) for (PSSpecifier *sp in _specifiers) if ([sp.identifier isEqualToString:@"LIVE_ACTIVITIES_GROUP"])   // (its words: what this iPadOS shows)
-			[sp setProperty:@(MSBDLAGroupFooter(MSBDLATimersRowShown(), MSBDLAAppsRowShown())) forKey:@"footerText"];
+			[sp setProperty:TX(@(MSBDLAGroupFooter(MSBDLATimersRowShown(), MSBDLAAppsRowShown()))) forKey:@"footerText"];
 		if ([self msb_liveActivitiesPage] && (!MSBDLATimersRowShown() || !MSBDLAAppsRowShown())) {
 			BOOL timers = MSBDLATimersRowShown(), apps = MSBDLAAppsRowShown();
 			NSMutableArray *kept = [_specifiers mutableCopy];
@@ -1625,7 +1625,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		// Acknowledgements (1.8.5): at the very end of the Status Bar page, whatever is hidden above (the stock bar, the line off).
 		if ([self msb_rootPage]) {
 			PSSpecifier *ag = [PSSpecifier groupSpecifierWithID:@"ACK_GROUP"];
-			PSSpecifier *ack = [PSSpecifier preferenceSpecifierNamed:@"Acknowledgements" target:self set:NULL get:NULL detail:[MSBAcknowledgementsController class] cell:PSLinkCell edit:Nil];
+			PSSpecifier *ack = [PSSpecifier preferenceSpecifierNamed:TX(@"Acknowledgements") target:self set:NULL get:NULL detail:[MSBAcknowledgementsController class] cell:PSLinkCell edit:Nil];
 			ack.identifier = @"ACKNOWLEDGEMENTS";
 			_specifiers = [[_specifiers arrayByAddingObjectsFromArray:@[ag, ack]] mutableCopy];
 		}
@@ -1644,25 +1644,25 @@ static NSString *MSBGroupedRowSentence(NSString *rowKey) {
 	static NSDictionary<NSString *, NSString *> *words;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{ words = @{
-		@"goToAppDesktop": @"Go to the App's Desktop: opening an app whose window is on another desktop takes you there. When it's off, the window comes to the desktop you're on.",
-		@"mswSwipeUpQuit": @"Swipe Up to Quit: flicking a window up in the Mac Switcher, or swiping it up with two fingers on a trackpad, quits the app, as in the App Switcher. Drag a window to move it to another desktop.",
-		@"smStripSwipe": @"Recent Apps with Left-Edge Swipe: swiping in from the left edge shows Stage Manager's recent apps. With the Dock at Left, that swipe stays the Dock's.",
-		@"recentStrip": @"Recent Windows Strip: minimized windows wait at the side of the desktop as small pictures, as with Stage Manager on a Mac. Tap or click one to swap it with the window in front, or drag it out to where you want it. Drag a window to the strip to put it there. The Home Screen keeps room for it. When a window covers the strip, move the pointer to the edge, tap its handle, or choose Window > Show Recent Windows.",
-		@"newWindowsFill": @"New Windows Open at Fill: new windows fill the desktop, and Fit to Window doesn't tile them. Apps with their own size open at that size.",
-		@"snapWindowsToEdges": @"Snap Windows to Edges: a window you move or resize lines up with the screen's edges, the menu bar, the Dock and the windows next to it. When it's off, a window stays where you let go.",
-		@"tileByEdgeDrag": @"Drag Windows to Screen Edges to Tile: drag a window by its title bar to the left or right edge of the screen for half of the desktop, or to a corner for a quarter, and let go. Drag it out again and it gets its old size back.",
-		@"tileByMenuBarDrag": @"Drag Windows to Menu Bar to Fill Screen: drag a window into the menu bar and let go, and it fills the desktop.",
-		@"keepCoveredInFront": @"Keep Covered Windows in Front: when a window comes to the front, any smaller window it would cover completely stays in front of it, so it's never lost behind a bigger window.",
-		@"cornerDragToWindow": @"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.",
-		@"homeMinimizesWindows": @"Home Minimizes Windows: swiping up from the bottom or pressing the Home button minimizes the windows, so the Home Screen shows. Opening an app brings its window back.",
-		@"homeMinimizesAdapt": @"Adapt to Trackpad & Mouse: while a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count.",
-		@"escEndsTyping": @"Esc Ends Typing in Windows: Esc puts away the text cursor in a windowed app, like clicking the desktop. Terminal apps keep their Esc.",
-		@"flexResizeWindows": @"Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit.",
-		@"hideTrafficLights": @"Turn Off Traffic Lights: hides the window buttons in the status bar for full-screen apps.",
-		@"magnifyTrafficLights": @"Magnify Traffic Lights: touching a window's buttons with a finger makes them bigger, so you can pick one. Slide to another, lift to use it, or lift away to cancel. With a trackpad or mouse, the button under the pointer grows a little.",
-		@"tapEnlargesTrafficLights": @"Tap to Enlarge: a tap with a finger makes the buttons bigger and leaves them so. Tap one to use it, or tap anywhere else to put them back. When it's off, a tap uses the button at once. A click always does.",
-		@"prewarmApps": @"Prewarm Apps: iPadOS starts some apps in the background before you open them, so they open faster. Turn this off to keep that memory free on an iPad with little RAM.",
-		@"keepTailspinOff": @"Keep Tailspin Off: iPadOS turns on tailspin, a performance trace for Apple's diagnostics, for a few days at a time. It holds tens of MB of memory and samples the whole system many times a second.",
+		@"goToAppDesktop": TX(@"Go to the App's Desktop: opening an app whose window is on another desktop takes you there. When it's off, the window comes to the desktop you're on."),
+		@"mswSwipeUpQuit": TX(@"Swipe Up to Quit: flicking a window up in the Mac Switcher, or swiping it up with two fingers on a trackpad, quits the app, as in the App Switcher. Drag a window to move it to another desktop."),
+		@"smStripSwipe": TX(@"Recent Apps with Left-Edge Swipe: swiping in from the left edge shows Stage Manager's recent apps. With the Dock at Left, that swipe stays the Dock's."),
+		@"recentStrip": TX(@"Recent Windows Strip: minimized windows wait at the side of the desktop as small pictures, as with Stage Manager on a Mac. Tap or click one to swap it with the window in front, or drag it out to where you want it. Drag a window to the strip to put it there. The Home Screen keeps room for it. When a window covers the strip, move the pointer to the edge, tap its handle, or choose Window > Show Recent Windows."),
+		@"newWindowsFill": TX(@"New Windows Open at Fill: new windows fill the desktop, and Fit to Window doesn't tile them. Apps with their own size open at that size."),
+		@"snapWindowsToEdges": TX(@"Snap Windows to Edges: a window you move or resize lines up with the screen's edges, the menu bar, the Dock and the windows next to it. When it's off, a window stays where you let go."),
+		@"tileByEdgeDrag": TX(@"Drag Windows to Screen Edges to Tile: drag a window by its title bar to the left or right edge of the screen for half of the desktop, or to a corner for a quarter, and let go. Drag it out again and it gets its old size back."),
+		@"tileByMenuBarDrag": TX(@"Drag Windows to Menu Bar to Fill Screen: drag a window into the menu bar and let go, and it fills the desktop."),
+		@"keepCoveredInFront": TX(@"Keep Covered Windows in Front: when a window comes to the front, any smaller window it would cover completely stays in front of it, so it's never lost behind a bigger window."),
+		@"cornerDragToWindow": TX(@"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home."),
+		@"homeMinimizesWindows": TX(@"Home Minimizes Windows: swiping up from the bottom or pressing the Home button minimizes the windows, so the Home Screen shows. Opening an app brings its window back."),
+		@"homeMinimizesAdapt": TX(@"Adapt to Trackpad & Mouse: while a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count."),
+		@"escEndsTyping": TX(@"Esc Ends Typing in Windows: Esc puts away the text cursor in a windowed app, like clicking the desktop. Terminal apps keep their Esc."),
+		@"flexResizeWindows": TX(@"Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit."),
+		@"hideTrafficLights": TX(@"Turn Off Traffic Lights: hides the window buttons in the status bar for full-screen apps."),
+		@"magnifyTrafficLights": TX(@"Magnify Traffic Lights: touching a window's buttons with a finger makes them bigger, so you can pick one. Slide to another, lift to use it, or lift away to cancel. With a trackpad or mouse, the button under the pointer grows a little."),
+		@"tapEnlargesTrafficLights": TX(@"Tap to Enlarge: a tap with a finger makes the buttons bigger and leaves them so. Tap one to use it, or tap anywhere else to put them back. When it's off, a tap uses the button at once. A click always does."),
+		@"prewarmApps": TX(@"Prewarm Apps: iPadOS starts some apps in the background before you open them, so they open faster. Turn this off to keep that memory free on an iPad with little RAM."),
+		@"keepTailspinOff": TX(@"Keep Tailspin Off: iPadOS turns on tailspin, a performance trace for Apple's diagnostics, for a few days at a time. It holds tens of MB of memory and samples the whole system many times a second."),
 	}; });
 	return [rowKey isKindOfClass:[NSString class]] ? words[rowKey] : nil;
 }
@@ -1705,7 +1705,7 @@ static DMHomeAdaptRow MSBHomeAdaptRowNow(void) {
 }
 // Window Behavior's footer with the line that says why Home Minimizes Windows shows off (right after Adapt to Trackpad & Mouse's sentence, else
 // Home Minimizes Windows', else last), or without it.
-#define kMSBHomeAdaptedLine @"Home Minimizes Windows is off while a trackpad or mouse is connected, because Adapt to Trackpad & Mouse is on."
+#define kMSBHomeAdaptedLine TX(@"Home Minimizes Windows is off while a trackpad or mouse is connected, because Adapt to Trackpad & Mouse is on.")
 static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	NSMutableArray *paras = footer.length ? [[footer componentsSeparatedByString:@"\n\n"] mutableCopy] : [NSMutableArray array];
 	[paras removeObject:kMSBHomeAdaptedLine];
@@ -1721,9 +1721,9 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 // MacStatusBar&Dock not running on this iPadOS version or in safe mode -- the rows are greyed (msbd_hideRowsWhenLineOff), a note says where to look.
 - (NSMutableArray *)msb_windowsPageNotes:(NSArray *)specs {
 	NSString *why = nil;
-	if (!MSBDLineEnabled(@"MacStatusBar")) why = @"MacStatusBar is off, and with it the window features. Turn it on in Status Bar to change these settings. Takes effect after a respring.";
-	else if (MSBStockBarStored()) why = @"With the stock status bar, your window engine works on its own, with its own settings.";
-	else if (!MSBDGateWanted()) why = @"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar.";
+	if (!MSBDLineEnabled(@"MacStatusBar")) why = TX(@"MacStatusBar is off, and with it the window features. Turn it on in Status Bar to change these settings. Takes effect after a respring.");
+	else if (MSBStockBarStored()) why = TX(@"With the stock status bar, your window engine works on its own, with its own settings.");
+	else if (!MSBDGateWanted()) why = TX(@"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar.");
 	if (!why) return [specs mutableCopy];
 	PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MSB_WINDOWS_NOTE"];
 	[note setProperty:why forKey:@"footerText"];
@@ -1741,9 +1741,9 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 - (NSMutableArray *)msb_desktopPageNotes:(NSArray *)specs {
 	NSString *why = nil;
 	BOOL onlyNote = !MSBDLineEnabled(@"MacStatusBar"), finderOff = NO;
-	if (onlyNote) why = @"MacStatusBar is off, and with it the desktop. Turn it on in Status Bar to change these settings. Takes effect after a respring.";
-	else if (!MSBDGateWanted()) why = @"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar.";
-	else if (!MSBFinderStored()) { why = @"Finder is off, so the desktop is off too. Turn on Finder above to change these settings."; finderOff = YES; }
+	if (onlyNote) why = TX(@"MacStatusBar is off, and with it the desktop. Turn it on in Status Bar to change these settings. Takes effect after a respring.");
+	else if (!MSBDGateWanted()) why = TX(@"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar.");
+	else if (!MSBFinderStored()) { why = TX(@"Finder is off, so the desktop is off too. Turn on Finder above to change these settings."); finderOff = YES; }
 	if (!why) return [specs mutableCopy];
 	PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MSB_DESKTOP_NOTE"];
 	[note setProperty:why forKey:@"footerText"];
@@ -2099,12 +2099,12 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if ([[specifier propertyForKey:@"key"] isEqual:@"windowingEnabled"]) {
 		if (helper) MSBAskEngines();
 		BOOL on = [value boolValue];   // (the respring is offered like every other change that needs one)
-		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Respring to Finish" message:on ? @"Windowing turns on after a respring." : @"Windowing turns off after a respring." preferredStyle:UIAlertControllerStyleAlert];
-		[alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:TX(@"Respring to Finish") message:on ? TX(@"Windowing turns on after a respring.") : TX(@"Windowing turns off after a respring.") preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 			id stored = on ? CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("windowEngine"), kMSBBarDomain)) : @"";
 			MSBRespringAfterEngines(0.2, helper && !MSBChoicyInstalled() && MSBiCleanerInstalled() && [stored isKindOfClass:[NSString class]] ? stored : nil);
 		}]];
-		[alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+		[alert addAction:[UIAlertAction actionWithTitle:TX(@"Later") style:UIAlertActionStyleCancel handler:nil]];
 		[self presentViewController:alert animated:YES completion:nil];
 		return;
 	}
@@ -2116,24 +2116,24 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if (w) CFRelease(w);
 	if (windowingOff) return;
 	NSString *engine = value;
-	NSDictionary *names = @{@"aerial": @"Aerial", @"milkyway": @"MilkyWay4", @"zetsu": @"Zetsu", @"stagemanager": @"Stage Manager"};
+	NSDictionary *names = @{@"aerial": @"Aerial", @"milkyway": @"MilkyWay4", @"zetsu": @"Zetsu", @"stagemanager": TX(@"Stage Manager")};
 	NSString *title = nil, *message = nil; BOOL offerRespring = NO, offerICleaner = NO, viaHelper = NO;
 	if (MSBChoicyInstalled()) {
 		if (MSBChoicyApplyEngine(engine)) {
 			NSMutableOrderedSet *others = [NSMutableOrderedSet orderedSet];   // (engine names, not library names: MilkyWay3SubModule is part of MilkyWay4)
 			for (NSString *l in MSBOtherEngineLibraries(engine)) [others addObject:[l hasPrefix:@"MilkyWay"] ? @"MilkyWay4" : l];
-			title = @"Respring to Switch Engines";
-			message = others.count ? [NSString stringWithFormat:@"Choicy now stops loading %@, so only %@ runs. The change takes effect after a respring.", [others.array componentsJoinedByString:@", "], names[engine] ?: engine]
-			                       : [NSString stringWithFormat:@"Only %@ runs. The change takes effect after a respring.", names[engine] ?: engine];
-			if (MSBEngineState(engine) == 1) message = [message stringByAppendingFormat:@" %@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own.", MSBEngineNameVersion(engine)];
+			title = TX(@"Respring to Switch Engines");
+			message = others.count ? [NSString stringWithFormat:TX(@"Choicy now stops loading %@, so only %@ runs. The change takes effect after a respring."), [others.array componentsJoinedByString:TX(@", ")], names[engine] ?: engine]
+			                       : [NSString stringWithFormat:TX(@"Only %@ runs. The change takes effect after a respring."), names[engine] ?: engine];
+			if (MSBEngineState(engine) == 1) message = [message stringByAppendingFormat:TX(@" %@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own."), MSBEngineNameVersion(engine)];
 			offerRespring = YES;
 		}
 	} else if (MSBiCleanerInstalled() && access("/var/jb/usr/libexec/sshtoggled", X_OK) == 0) {
 		// MacSettings' root helper does iCleaner's renaming for us (it re-reads the choice from our preferences itself; see sshtoggled/main.m)
 		MSBAskEngines();
-		title = @"Respring to Switch Engines";
-		message = [NSString stringWithFormat:@"Only %@ will load after a respring.", names[engine] ?: engine];
-		if (MSBEngineState(engine) == 1) message = [message stringByAppendingFormat:@" %@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own.", MSBEngineNameVersion(engine)];
+		title = TX(@"Respring to Switch Engines");
+		message = [NSString stringWithFormat:TX(@"Only %@ will load after a respring."), names[engine] ?: engine];
+		if (MSBEngineState(engine) == 1) message = [message stringByAppendingFormat:TX(@" %@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own."), MSBEngineNameVersion(engine)];
 		offerRespring = viaHelper = YES;
 	} else if (MSBiCleanerInstalled()) {
 		NSMutableArray *on = [NSMutableArray array];
@@ -2141,16 +2141,16 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		NSMutableArray *off = [NSMutableArray array];
 		for (NSString *l in MSBEngineLibraries()[engine]) if (!MSBLibraryPresent(l, @"dylib") && MSBLibraryPresent(l, @"disabled")) [off addObject:l];
 		if (on.count || off.count) {
-			title = @"Switch engines in iCleaner Pro";
-			NSMutableString *m = [NSMutableString stringWithString:@"iCleaner Pro manages which tweaks load. In iCleaner Pro > Tweaks,"];
-			if (on.count) [m appendFormat:@" switch OFF: %@.", [on componentsJoinedByString:@", "]];
-			if (off.count) [m appendFormat:@"%@ switch ON: %@.", on.count ? @" Then" : @"", [off componentsJoinedByString:@", "]];
-			[m appendString:@" Then respring."];
+			title = TX(@"Switch engines in iCleaner Pro");
+			NSMutableString *m = [NSMutableString stringWithString:TX(@"iCleaner Pro manages which tweaks load. In iCleaner Pro > Tweaks,")];
+			if (on.count) [m appendFormat:TX(@" switch OFF: %@."), [on componentsJoinedByString:TX(@", ")]];
+			if (off.count) [m appendFormat:TX(@"%@ switch ON: %@."), on.count ? TX(@" Then") : @"", [off componentsJoinedByString:TX(@", ")]];
+			[m appendString:TX(@" Then respring.")];
 			message = m; offerICleaner = YES;
 		}
 	} else {
-		title = @"Choicy is needed";
-		message = @"Install Choicy (or iCleaner Pro) so MacStatusBar&Dock can stop the other window engines from loading. Until then every installed engine loads.";
+		title = TX(@"Choicy is needed");
+		message = TX(@"Install Choicy (or iCleaner Pro) so MacStatusBar&Dock can stop the other window engines from loading. Until then every installed engine loads.");
 	}
 	if (!title) return;
 	// (1.5.1, consent: Apple's Stage Manager setting is the user's. Picking another engine keeps it off while that engine runs -- said here, and this pick
@@ -2158,17 +2158,17 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if (MSBStageManagerAvailable()) {
 		if (![engine isEqualToString:@"stagemanager"]) {
 			MSBSetStageManagerConsent(CFSTR("smHoldConsent"), 1);
-			message = [message stringByAppendingFormat:@" Stage Manager stays off while %@ runs, and comes back on as you had it when you turn off windowing.", names[engine] ?: engine];
+			message = [message stringByAppendingFormat:TX(@" Stage Manager stays off while %@ runs, and comes back on as you had it when you turn off windowing."), names[engine] ?: engine];
 		} else {   // (Stage Manager picked: what happens to Apple's setting, by the stored answer -- logic test W3; on already or a yes: nothing to say)
 			int c = MSBStageManagerConsent(CFSTR("smConsentOn"));
 			if (c == DMSMConsentNo && MSBStageManagerOnState() != 1)
-				message = [message stringByAppendingString:@" Stage Manager is off, as you chose. To use it, tap Turn On Stage Manager or turn it on in Control Center."];
+				message = [message stringByAppendingString:TX(@" Stage Manager is off, as you chose. To use it, tap Turn On Stage Manager or turn it on in Control Center.")];
 			else if (c == DMSMConsentUnasked && MSBStageManagerOnState() != 1)
-				message = [message stringByAppendingString:@" MacStatusBar&Dock asks before it turns Stage Manager on."];
+				message = [message stringByAppendingString:TX(@" MacStatusBar&Dock asks before it turns Stage Manager on.")];
 		}
 	}
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:@"Respring Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (offerRespring) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Respring Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		if (!viaHelper) { MSBRespring(); return; }
 		MSBEnginesPost();
 		// (iCleaner Pro: as the Control Center Style's -- the helper is asked 0.4 s after the pick; a respring before it has renamed loads the old engine again)
@@ -2177,10 +2177,10 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 			dispatch_async(dispatch_get_main_queue(), ^{ MSBRespring(); });
 		});
 	}]];
-	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:@"Open iCleaner Pro" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+	if (offerICleaner) [alert addAction:[UIAlertAction actionWithTitle:TX(@"Open iCleaner Pro") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
 		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"icleaner://"] options:@{} completionHandler:nil];
 	}]];
-	[alert addAction:[UIAlertAction actionWithTitle:offerRespring ? @"Later" : @"OK" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:offerRespring ? TX(@"Later") : TX(@"OK") style:UIAlertActionStyleCancel handler:nil]];
 	[self presentViewController:alert animated:YES completion:nil];
 }
 // Turn On Stage Manager (shown while it is off with Stage Manager as the engine): the user's yes. SpringBoard turns it on (Apple's introduction first, if it

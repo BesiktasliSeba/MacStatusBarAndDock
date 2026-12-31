@@ -73,7 +73,7 @@ static NSString *SGIDAt(NSArray *ids, NSUInteger i) { id s = i < ids.count ? ids
 static NSString *SGTitle(int g, NSArray *members) {
     NSString *a = members.count == 2 ? [members[0] name] : nil, *b = members.count == 2 ? [members[1] name] : nil;
     if ([a isKindOfClass:[NSString class]] && [b isKindOfClass:[NSString class]] && a.length && b.length) return [NSString stringWithFormat:@"%@ & %@", a, b];
-    return @(kMSSGGroups[g].title);
+    return TX(@(kMSSGGroups[g].title));
 }
 // Our row: Apple's first row's place, its icon (the image, or the keys its cell loads it lazily by -- 17), a link to our page.
 static PSSpecifier *SGMakeRow(int g, NSArray *members) {

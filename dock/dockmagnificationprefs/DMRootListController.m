@@ -99,7 +99,7 @@ static void DMDockBackgroundRowAgain(id controller) {   // (Background now shows
 	if (!self) return nil;
 	_well = [[UIColorWell alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
 	_well.supportsAlpha = NO;   // (the opacity is the slider's)
-	_well.title = @"Color";
+	_well.title = TX(@"Color");
 	_well.selectedColor = DMDockShownColor();
 	[_well addTarget:self action:@selector(dm_colorChanged) forControlEvents:UIControlEventValueChanged];
 	self.accessoryView = _well;
@@ -165,28 +165,28 @@ MSBD_LINE_SWITCH_METHODS
 // shows it, see DockSettingsRow.x), first in the App Library group, whose footer says where the other Home Screen options are.
 - (NSArray *)specifiers {
 	if (!_specifiers) {
-		NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"Root" target:self] mutableCopy];
+		NSMutableArray *specs = [TXPAGE(self, [self loadSpecifiersFromPlistName:@"Root" target:self]) mutableCopy];
 		for (PSSpecifier *sp in specs) if ([sp.identifier isEqual:@"DOWNLOADS_FROM"]) [sp setProperty:MSBDPickerSections([sp propertyForKey:@"sections"]) forKey:@"sections"];
 		NSArray *untested = [self msbd_untestedSpecifiers];   // (on top: "Enable Anyway" on an untested iPadOS version, or the crash guard's note)
 		if (untested.count) [specs insertObjects:untested atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, untested.count)]];
 		if (MSBDMacDockActive()) {
 			if (!_msNativePages) _msNativePages = [NSMutableArray array];
-			NSArray *lib = MSNESpecifiers(self, @"DBSHomeScreenPadListController", @[], @"Home Screen", _msNativePages, @[@"SHOW_APP_LIBRARY"]);
+			NSArray *lib = MSNESpecifiers(self, @"DBSHomeScreenPadListController", @[], TX(@"Home Screen"), _msNativePages, @[@"SHOW_APP_LIBRARY"]);
 			for (NSUInteger i = 0; i < specs.count && lib.count; i++) {
 				PSSpecifier *g = specs[i];
 				if (g.cellType != PSGroupCell || ![g.identifier isEqual:@"APP_LIBRARY_GROUP"]) continue;
 				[specs insertObject:lib.firstObject atIndex:i + 1];
-				NSString *home = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16 ? @"Home Screen & Multitasking" : @"Home Screen";
+				NSString *home = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16 ? TX(@"Home Screen & Multitasking") : TX(@"Home Screen");
 				// (iPadOS 15: SpringBoard reads this setting at its start and its Dock doesn't follow a change: its own getter still gave the old value right after its own setter, M1 15.6.1, plans/regression-1.8.4.1-evidence/m1/applib-z03-2.txt)
 				BOOL respring = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16;
 				// (GitHub 15: Launchpad Icon on and no Launchpad in the Dock -- it is drawn in the App Library's place, so Apple's switch above must be on)
-				[g setProperty:[NSString stringWithFormat:@"Launchpad takes the App Library's place in the Dock, so it shows only while Show App Library in Dock is on. Home Screen options are in %@.%@", home, respring ? @" Show App Library in Dock takes effect after a respring." : @""] forKey:@"footerText"];
+				[g setProperty:[NSString stringWithFormat:TX(@"Launchpad takes the App Library's place in the Dock, so it shows only while Show App Library in Dock is on. Home Screen options are in %@.%@"), home, respring ? TX(@" Show App Library in Dock takes effect after a respring.") : @""] forKey:@"footerText"];
 				break;
 			}
 			// (17 and 18: Apple's Home Screen page gives no row to put here, so its switch stays on Apple's page: the group says where)
 			if (!lib.count && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17) for (PSSpecifier *group in specs) {
 				if (group.cellType != PSGroupCell || ![[group identifier] isEqualToString:@"APP_LIBRARY_GROUP"]) continue;
-				[group setProperty:@"Launchpad takes the App Library's place in the Dock. If it is missing, turn on Show App Library in Dock in Settings > Home Screen & App Library." forKey:@"footerText"];
+				[group setProperty:TX(@"Launchpad takes the App Library's place in the Dock. If it is missing, turn on Show App Library in Dock in Settings > Home Screen & App Library.") forKey:@"footerText"];
 				break;
 			}
 		}
@@ -205,7 +205,7 @@ MSBD_LINE_SWITCH_METHODS
 		if (!MSBDFinderStored()) for (PSSpecifier *sp in [specs copy]) if ([sp.identifier isEqual:kMSBDDockFinderRowID] || [sp.identifier isEqual:kMSBDDockFinderGroupID]) [specs removeObject:sp];
 		// (F64: with MacStatusBar off nothing moves a download: no row that does nothing; the search as above)
 		if (!MSBDLineEnabled(@"MacStatusBar")) for (PSSpecifier *sp in [specs copy]) if ([sp.identifier isEqual:kMSBDSaveDownloadsRowID] || [sp.identifier isEqual:kMSBDSaveDownloadsGroupID]) [specs removeObject:sp];
-		NSMutableArray *shown = [[self msbd_hideRowsWhenLineOff:specs offFooter:@"The Dock features are off. Turn them on to change their settings. Takes effect after a respring."] mutableCopy];
+		NSMutableArray *shown = [[self msbd_hideRowsWhenLineOff:specs offFooter:TX(@"The Dock features are off. Turn them on to change their settings. Takes effect after a respring.")] mutableCopy];
 		// (305, iPadOS 17+: App Menus, from the Status Bar page, right after our Home Screen group -- where Apple's Home Screen page has it on 15/16. Its
 		//  menus are MacStatusBar's, so it is put in after the rows below the MacDock switch are hidden: with MacDock off it stays, after the switch.
 		//  DockSettingsRow.x +msbdAppMenusSpecifiersForOwnPage; nil on 15/16 or while MacStatusBar does not run)

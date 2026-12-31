@@ -50,7 +50,7 @@ check("if (MSBDAskedWaiting(kMSBDAskWebApp)) return nil;" in ask
 check(wd.count("void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {}") == 1, "the held build (no Web Apps) has no MSBDWebAppSiteIconNoteEnded")
 
 # Settings: an icon changed while the app runs says when it shows
-check(re.search(r'else if \(\[line hasPrefix:@"ok later"\]\) MSBWAAlert\(me, @"The new icon is saved", .*once it has closed', st) is not None,
+check(re.search(r'else if \(\[line hasPrefix:@"ok later"\]\) MSBWAAlert\(me, TX\(@"The new icon is saved"\), .*once it has closed', st) is not None,
       "Settings: no note when the new icon waits for the app to close")
 
 # the record: the mark's name and the "pending" source

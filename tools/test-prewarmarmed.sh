@@ -27,7 +27,7 @@ id1=$("$W/tree/tools/prewarm-part-id.sh" "$W/tree/prewarmblock" d); echo '// a c
 check "the part's build ID counts the record's header (a change to it restarts dasd at the install)" "[ -n '$id1' ] && [ \"\$('$W/tree/tools/prewarm-part-id.sh' '$W/tree/prewarmblock' d)\" != '$id1' ]"
 P=../statusbar/macstatusbarprefs/MSBRootListController.m
 check "Settings: Windows & Multitasking leaves out the Prewarm Apps row (its sentence goes from Advanced's footer with it, 1.8.6) while the block is not armed, by the state read as the list is built" \
-  "grep -q '_msbPrewarmShown = MSBDPrewarmAppsShown() != 0;' $P && grep -qF 'for (PSSpecifier *sp in _specifiers) if (_msbPrewarmShown || ![sp.identifier isEqualToString:kMSBDPrewarmRowID]) [kept addObject:sp];' $P && grep -qF '@\"prewarmApps\": @\"Prewarm Apps:' $P"
+  "grep -q '_msbPrewarmShown = MSBDPrewarmAppsShown() != 0;' $P && grep -qF 'for (PSSpecifier *sp in _specifiers) if (_msbPrewarmShown || ![sp.identifier isEqualToString:kMSBDPrewarmRowID]) [kept addObject:sp];' $P && grep -qF '@\"prewarmApps\": TX(@\"Prewarm Apps:' $P"
 check "  ... back on the page, built again when the state changed since (a dasd started again)" \
   "awk '/^@implementation MSBWindowsListController/,/^@end/' $P | grep -q '\\[self msb_prewarmMaybeChanged\\];' && awk '/^- \\(void\\)msb_prewarmMaybeChanged \\{/,/^}/' $P | grep -q '(MSBDPrewarmAppsShown() != 0) == _msbPrewarmShown) return;'"
 check "Windows.plist: the switch is in Advanced (1.8.6) with Keep Tailspin Off, hidden on its own with the stock status bar (the row's stockHides; the group has none: Keep Tailspin Off stays)" \

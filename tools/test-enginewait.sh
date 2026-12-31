@@ -62,7 +62,7 @@ mtf "no wait" 's/i = 0; i < 30 && !MSBChoiceFilesStand\(\@"windowEngine", engine
 mtf "only the other engines are looked at" 's/if \(!MSBLibraryPresent\(l, \@"dylib"\) && MSBLibraryPresent\(l, \@"disabled"\)\) return NO;/(void)l;/'
 mtf "only the chosen one is looked at" 's/(MSBOtherChoiceLibraries\(choice, value\)\) if \()MSBLibraryPresent\(l, \@"dylib"\)\) return NO;/${1}0) return NO;/'
 mtf "it waits with Choicy too" 's/if \(!viaHelper\) \{ MSBRespring\(\); return; \}\n(\t\tMSBEnginesPost\(\);\n\t\t\/\/ \(iCleaner Pro: as the Control)/$1/'
-grep -q 'offerRespring = viaHelper = YES;' <(awk '/title = @"Respring to Switch Engines";/ { on = 1 } on { print } /Switch engines in iCleaner Pro/ { exit }' "$P") && echo "PASS  the pick through the helper says so" || { echo "FAIL  the pick through the helper does not say so"; bad=1; }
+grep -q 'offerRespring = viaHelper = YES;' <(awk '/title = TX\(@"Respring to Switch Engines"\);/ { on = 1 } on { print } /Switch engines in iCleaner Pro/ { exit }' "$P") && echo "PASS  the pick through the helper says so" || { echo "FAIL  the pick through the helper does not say so"; bad=1; }
 fi
 M="$R/macsettings/sshtoggled/main.m"   # (a package transaction runs: the helper puts the engines off for 2 s, and "done" was said all the same: Respring Now went at once, into the engine of before, 682)
 if grep -qF 'uint64_t began = MSBDEnginesNow(); ApplyEngines(@"request"); if (!(gPendingWork & kWorkEngines)) MSBDEnginesSayDone(began); } });' "$M"; then echo "PASS  put off for a package transaction: not said to be done"; else echo "FAIL  put off for a package transaction, and said to be done"; bad=1; fi

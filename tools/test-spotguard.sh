@@ -44,7 +44,7 @@ sites() {   # $1 MSBDSystemUtilities.m, $2 MSBRootListController.m, $3 quiet: th
   site "SpotlightUI's call that does not say why is no longer hooked, and nothing waits for a respring" \
     "! grep -q 'didInvalidateSceneWhenForeground\|gSpotGuardTripped' $M"
   site "the Status Bar page says it first in the Spotlight group's footer, only then" \
-    "grep -A3 'if (\[self msb_rootPage\] && MSBDSpotGuardSays(kMSBBarDomain)) for (PSSpecifier \*spec in _specifiers) if (\[spec.identifier isEqualToString:@\"SPOTLIGHT_GROUP\"\]) {' $P | grep -q 'setProperty:\[@MSBD_SPOT_GUARD_TEXT stringByAppendingString:'"
+    "grep -A3 'if (\[self msb_rootPage\] && MSBDSpotGuardSays(kMSBBarDomain)) for (PSSpecifier \*spec in _specifiers) if (\[spec.identifier isEqualToString:@\"SPOTLIGHT_GROUP\"\]) {' $P | grep -q 'setProperty:\[TX(@MSBD_SPOT_GUARD_TEXT) stringByAppendingString:'"
   site "  ... an open page follows the guard" \
     "fn $P '- (void)viewDidLoad {' | awk '/MSBD_SPOT_GUARD_NOTIFY, &_msbSpotGuardToken/{a=NR} /MSBStageManagerAvailable\(\)\) return;/{b=NR} END{exit !(a && b > a)}' && grep -q 'if (_msbSpotGuardToken) notify_cancel(_msbSpotGuardToken);' $P"
   site "  ... and the line goes as soon as one of the three is on again" \
@@ -116,7 +116,7 @@ msite "S1 no end reaches the guard" m '/^    if (\[bid isEqualToString:@"com.app
 msite "S2 every app's end reaches it" m 's/^    if (\[bid isEqualToString:@"com.apple.Spotlight"\]) DMSpotEnded/    DMSpotEnded/'
 msite "S6 the word is not heard" m '/^    DMSpotGuardInit();/d'
 msite "S7 the word is not passed on" m '/^    o_SpotIntent(self, _cmd, intent);/d'
-msite "S3 the page never says it" p '/setProperty:\[@MSBD_SPOT_GUARD_TEXT/d'
+msite "S3 the page never says it" p '/setProperty:\[TX(@MSBD_SPOT_GUARD_TEXT/d'
 msite "S4 the page follows only with Stage Manager" p '/MSBD_SPOT_GUARD_NOTIFY, &_msbSpotGuardToken/d'
 msite "S5 the line stays until the page is opened again" p '/if (spotSaid && /d'
 [ $rc = 0 ] && echo "PASS: test-spotguard" || echo "FAIL: test-spotguard"

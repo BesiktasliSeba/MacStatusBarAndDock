@@ -7,6 +7,10 @@
 // SpringBoard has PreferencesUI loaded (18.5 does), that framework without PSUIPrefsListController tells the same; else links as on 15-17.
 // Foundation only.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include <unistd.h>
@@ -271,7 +275,7 @@ static inline NSString *MSBDPageLink(uint32_t target) {
 // iPadOS 18 under General while our group is there (brief 428: in the sidebar as Settings last showed it -- a build with the sidebar held records
 // "not in it" --; not recorded, Settings not opened since the install: in the sidebar, where they go in this version, 708).
 static inline NSString *MSBDWindowsSettingsPathFor(BOOL swiftUIRoot, BOOL inSidebar) {
-    return swiftUIRoot && !inSidebar ? @"Settings > General > Windows & Multitasking" : @"Settings > Windows & Multitasking";
+    return swiftUIRoot && !inSidebar ? TX(@"Settings > General > Windows & Multitasking") : TX(@"Settings > Windows & Multitasking");
 }
 static inline NSString *MSBDWindowsSettingsPath(void) {
     BOOL swiftUI = MSBDSettingsRootSwiftUI();
@@ -280,5 +284,5 @@ static inline NSString *MSBDWindowsSettingsPath(void) {
 }
 // Where the Window Engine picker is, for notices that name it: on that page.
 static inline NSString *MSBDWindowEngineSettingsPath(void) {
-    return [MSBDWindowsSettingsPath() stringByAppendingString:@" > Window Engine"];
+    return [MSBDWindowsSettingsPath() stringByAppendingString:TX(@" > Window Engine")];
 }

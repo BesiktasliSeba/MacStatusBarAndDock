@@ -69,7 +69,7 @@ check "always on: the Apple app switches keep their four keys, now in their apps
   "python3 -I -c \"
 import re,sys,plistlib
 a=open('../macsettings/AppleAppRows.x',encoding='utf-8').read()
-keys=re.findall(r'AARSwitch\\(p, @\\\"[^\\\"]+\\\", @\\\"[A-Z_]+\\\", @\\\"[a-z.]+\\\", @\\\"([A-Za-z]+)\\\"', a)
+keys=re.findall(r'AARSwitch\\(p, TXN\\(@\\\"[^\\\"]+\\\"\\), @\\\"[A-Z_]+\\\", @\\\"[a-z.]+\\\", @\\\"([A-Za-z]+)\\\"', a)
 items=plistlib.load(open('$P','rb'))['items']
 sys.exit(0 if sorted(keys)==sorted(['appStoreUpdatesTab','enabled','sidebarSearch','sidebarTweaks']) and '@\\\"The Updates tab replaces the Arcade tab.\\\"' in a and 'storage' not in a.lower()
          and not [x for x in items if x.get('id')=='APPLE_APPS_GROUP' or x.get('key') in ('appStoreUpdatesTab','sidebarSearch','sidebarTweaks')] else 1)\""
@@ -88,7 +88,7 @@ check "Settings (1.8.9.9): the Preboot part only on 16 and later (SIOSPart), the
   "grep -q 'if (!MSBDSIPrebootInOS(major)) return 0;' $X && grep -q 'void \*fs = MSBDSIPrebootInOS(' $X && grep -q '|| !\[pre isKindOfClass:NSNumber.class\]) { bad = YES; break; }' $X \
    && grep -q '(v != 2 && v != 3);' $X && grep -q 'rows\[i\]\[@\"preboot\"\] = @(pre\[i\]);' $M && grep -q 'if (jbOnPreboot) memcpy(pre, bytes, sizeof pre);' $M"
 check "Settings: only our ids are answered by the record, icon and name stand-ins (every other id goes to Apple's code)" \
-  "[ \$(grep -c 'MSBDSIIsOurs(' $X) -ge 4 ] && grep -q 'isEqualToString:kSICategory\]) return @\"Jailbreak\";' $X"
+  "[ \$(grep -c 'MSBDSIIsOurs(' $X) -ge 4 ] && grep -q 'isEqualToString:kSICategory\]) return TX(@\"Jailbreak\");' $X"
 check "Settings: our rows can never be deleted or offloaded (Apple's pseudo-app answers)" \
   "grep -q '\"isDeletable\", \"isDemotable\", \"isDemoted\"' $X && grep -q '(IMP)pa_no);' $X"
 check "Settings: the row icons: the cells' own setIcon: (15-16) and ISBundleIdentifierIcon (17-18; ISIcon has no initWithBundleIdentifier:), our rows only" \

@@ -541,6 +541,32 @@ static NSArray<MTIEntry *> *MTIMatch(NSArray<MTIEntry *> *all, NSString *query, 
     return hits;
 }
 
+// Our own rows in the language Settings speaks (macsettings/TweakSearch.x; say: common/Texts.h, the English text without a translation). Copies: the
+// rows as built stay English -- the Spotlight donation, which SpringBoard makes too, goes by them. Their identifiers are the same, and the English
+// words go on finding them.
+static inline NSArray<MTIEntry *> *MTISpoken(NSArray<MTIEntry *> *rows, NSString *(^say)(NSString *)) {
+    NSMutableArray<MTIEntry *> *out = [NSMutableArray arrayWithCapacity:rows.count];
+    for (MTIEntry *e in rows) {
+        if (!e.ours) { [out addObject:e]; continue; }
+        MTIEntry *s = [MTIEntry new];
+        NSMutableArray *kw = [NSMutableArray array];
+        for (NSString *k in e.keywords) [kw addObject:MTIClean(say(k)) ?: k];
+        s.uid = e.uid; s.paneID = e.paneID; s.category = e.category; s.path = e.path; s.opensPage = e.opensPage; s.depth = e.depth; s.iconPath = e.iconPath;
+        s.ours = YES; s.groupID = e.groupID; s.stockHides = e.stockHides; s.key = e.key; s.belowLine = e.belowLine;
+        s.title = MTIClean(say(e.title)) ?: e.title; s.paneTitle = e.paneTitle ? MTIClean(say(e.paneTitle)) : nil; s.keywords = kw;
+        NSString *crumb = e.crumb;   // (the pages above the row, joined by the arrow)
+        if (crumb) for (NSString *arrow in @[@" → ", @" ← "]) if ([crumb containsString:arrow] || [arrow isEqualToString:@" → "]) {
+            NSMutableArray *parts = [NSMutableArray array];
+            for (NSString *p in [e.crumb componentsSeparatedByString:arrow]) [parts addObject:MTIClean(say(p)) ?: p];
+            crumb = [parts componentsJoinedByString:arrow];
+        }
+        s.crumb = crumb;
+        s.tokens = [e.tokens stringByAppendingString:MTITokens(s.title, kw)];
+        [out addObject:s];
+    }
+    return out;
+}
+
 // The rows without one row of one page, by the page's identifier and the row's (the last of its path): a row its page leaves out now is not listed
 // either (common/TweakSpotlight.h MTSShownRows, 1.7.7).
 static NSArray<MTIEntry *> *MTIWithout(NSArray<MTIEntry *> *rows, NSString *pane, NSString *rowID) {

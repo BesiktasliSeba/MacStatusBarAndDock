@@ -34,6 +34,7 @@ if xcrun clang -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recove
 {
   cat <<'OBJC_HEAD'
 #import <Foundation/Foundation.h>
+#import "Texts.h"
 typedef NSInteger PSCellType;
 enum { PSGroupCell = 0, PSSwitchCell = 6 };
 @interface PSSpecifier : NSObject
@@ -126,7 +127,7 @@ check "Settings: the row, default off, its key the rules' key" \
 check "Settings: the row sits in the Window Behavior group" \
   "python3 -I -c \"import plistlib,sys; it=plistlib.load(open('$PL','rb'))['items']; i=[n for n,x in enumerate(it) if x.get('key')=='cornerDragToWindow'][0]; g=[x for x in it[:i] if x.get('cell')=='PSGroupCell'][-1]; sys.exit(0 if g.get('id')=='WINDOW_BEHAVIOR_GROUP' else 1)\""
 check "Settings: identical ADD 3 + 237 S9 plain Screenshot, Quick Note or going Home sentence in MSBRootListController.m and Windows.plist (no hold, no em dash, no we)" \
-  "grep -qF '@\"cornerDragToWindow\": @\"Drag a Corner into a Window: drag a full-screen app'\''s bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.\"' $RL && grep -qF \"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.\" $PL"
+  "grep -qF '@\"cornerDragToWindow\": TX(@\"Drag a Corner into a Window: drag a full-screen app'\''s bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.\")' $RL && grep -qF \"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.\" $PL"
 check "SpringBoard reads the key, off unless switched on" \
   "grep -q 'CFPreferencesCopyValue(CFSTR(\"cornerDragToWindow\")' $CI && grep -A3 'CFSTR(\"cornerDragToWindow\")' $CI | grep -q 'DMCornerGrabApply(cg);' && grep -B2 'CFSTR(\"cornerDragToWindow\")' $CI | grep -q 'BOOL cg = NO;'"
 check "crash map: the switch is a target and the section is mapped to it" \

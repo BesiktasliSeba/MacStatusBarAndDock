@@ -115,7 +115,7 @@ static NSBundle *PrefsBundle(void) {
 @interface MSBStatusBarRowValue : NSObject
 @end
 @implementation MSBStatusBarRowValue
-- (id)msbdLineValue:(id)specifier { return MSBDLineRuns(@"MacStatusBar") ? @"On" : @"Off"; }
+- (id)msbdLineValue:(id)specifier { return MSBDLineRuns(@"MacStatusBar") ? TX(@"On") : TX(@"Off"); }
 @end
 static MSBStatusBarRowValue *gRowValue;
 static __weak PSListController *gRowList;   // (the list our row is in: Settings' main list; on iPadOS 18 General's page)
@@ -145,7 +145,7 @@ static void WatchRowValue(PSListController *list) {
 
 static PSSpecifier *MakeRow(Class detail, NSString *ident) {
     if (!gRowValue) gRowValue = [MSBStatusBarRowValue new];
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Status Bar" target:gRowValue set:NULL get:@selector(msbdLineValue:)
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Status Bar") target:gRowValue set:NULL get:@selector(msbdLineValue:)
                                                       detail:detail cell:kPSLinkListCell edit:nil];
     row.identifier = ident;
     [row setProperty:ident forKey:@"id"];
@@ -156,7 +156,7 @@ static PSSpecifier *MakeRow(Class detail, NSString *ident) {
 }
 // The Windows & Multitasking row (1.6.0, KT: the window settings out of the Status Bar page): between Status Bar and Dock, a plain link to its page.
 static PSSpecifier *MakeWindowsRow(Class detail) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Windows & Multitasking" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Windows & Multitasking") target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
     row.identifier = kWindowsRowID;
     [row setProperty:kWindowsRowID forKey:@"id"];
     [row setProperty:@YES forKey:@"hasSelectionStyle"];
@@ -166,7 +166,7 @@ static PSSpecifier *MakeWindowsRow(Class detail) {
 }
 // The Desktop row (1.7.5, KT 31 Oct: the desktop's rows out of the Status Bar page): right after Status Bar, a plain link to its page.
 static PSSpecifier *MakeDesktopRow(Class detail) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Desktop" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Desktop") target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
     row.identifier = kDesktopRowID;
     [row setProperty:kDesktopRowID forKey:@"id"];
     [row setProperty:@YES forKey:@"hasSelectionStyle"];
@@ -187,7 +187,7 @@ static UIImage *MakeOptPerfIcon(void) {
     return cached;
 }
 static PSSpecifier *MakeOptPerfRow(Class detail) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Optimize Performance" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Optimize Performance") target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
     row.identifier = kOptPerfRowID;
     [row setProperty:kOptPerfRowID forKey:@"id"];
     [row setProperty:@YES forKey:@"hasSelectionStyle"];
@@ -214,8 +214,9 @@ static UIImage *MakeWebAppsIcon(void) {
     return cached;
 }
 static PSSpecifier *MakeWebAppsRow(Class detail) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Web Apps") target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
     row.identifier = kWebAppsRowID;
+    TXKEEPNAME(row, @"Web Apps");   // (four English texts have this translation: looked for backwards it was "The web app")
     [row setProperty:kWebAppsRowID forKey:@"id"];
     [row setProperty:@YES forKey:@"hasSelectionStyle"];
     UIImage *icon = MakeWebAppsIcon();
@@ -253,7 +254,7 @@ static UIImage *MakeDisplaysIcon(void) {
     return cached;
 }
 static PSSpecifier *MakeDisplaysRow(Class detail) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Displays" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Displays") target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
     row.identifier = kDisplaysRowID;
     [row setProperty:kDisplaysRowID forKey:@"id"];
     [row setProperty:@YES forKey:@"hasSelectionStyle"];
@@ -265,7 +266,7 @@ static Class DisplaysPage(void) { return PrefsBundle() ? NSClassFromString(@"MSB
 // The Mac Lock Screen row (1.8.9.5: directly above iPadOS's Home Screen row in Settings' sidebar on 15-17, our group in General on 18):
 // a plain link to its page (MSBMacLockScreenController).
 static PSSpecifier *MakeLockScreenRow(Class detail) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Lock Screen" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Lock Screen") target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
     row.identifier = kLockScreenRowID;
     [row setProperty:kLockScreenRowID forKey:@"id"];
     [row setProperty:@YES forKey:@"hasSelectionStyle"];

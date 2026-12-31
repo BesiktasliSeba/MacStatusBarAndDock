@@ -36,7 +36,7 @@ check('#define kWebAppsRowID @"MAC_WEB_APPS"' in sr and "[identifier isEqualToSt
       "a link asking for the row before the list appeared does not put the rows in (specifierForID)")
 check("- (void)viewDidAppear:(BOOL)animated {\n    %orig;\n    InsertRow((PSListController *)self);" in sr, "GitHub #27's guard missing: no second insert once the list has its rows (-viewDidAppear:)")
 mk = body(sr, "static PSSpecifier *MakeWebAppsRow(Class detail) {", "\n}")
-check('preferenceSpecifierNamed:@"Web Apps"' in mk and "cell:kPSLinkCell" in mk and "MakeWebAppsIcon()" in mk, "the row: not a link row named Web Apps with its icon")
+check('preferenceSpecifierNamed:TX(@"Web Apps")' in mk and "cell:kPSLinkCell" in mk and "MakeWebAppsIcon()" in mk, "the row: not a link row named Web Apps with its icon")
 check("MSBDDrawWebAppsIcon(ctx.CGContext, 29.0);" in body(sr, "static UIImage *MakeWebAppsIcon(void) {", "\n}"), "the icon: not common/WebAppsIcon.h's at 29 pt")
 check('NSClassFromString(@"MSBWebAppsController")' in body(sr, "static Class WebAppsPage(void) {", "\n"), "the row's page: not the Web Apps page (held: none)")
 

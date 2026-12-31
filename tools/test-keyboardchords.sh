@@ -76,8 +76,8 @@ check "Settings: the recorder takes a built-in one's keys and says which feature
    && fn 'NSString *MSKeysBuiltinNote(long usage, NSString *key, unsigned long long mods) {' $KB && grep -q 'Your shortcut takes its place.' \$W/fn \
    && grep -q 'Your shortcut keeps the key as it is.' \$W/fn && grep -q 'which then act only when pressed and let go alone.' \$W/fn"
 check "  ... the Keyboard page's three groups say which feature has shared keys (Mac keys, Window Tiling, Custom Shortcuts), built again when a switch changes that" \
-  "grep -q 'text = MSKCAppend(text, MSKCFooterLines(0));' $KB && grep -q 'R for its size before. Add Shift to arrange it with the window behind it, or Option-Shift for three windows.\", MSKCFooterLines(1)));' $KB \
-   && grep -q ': @\"Make your own keyboard shortcuts for apps, URLs, window layouts and Home.\", MSKCFooterLines(2)));' $KB \
+  "grep -q 'text = MSKCAppend(text, MSKCFooterLines(0));' $KB && grep -q 'R for its size before. Add Shift to arrange it with the window behind it, or Option-Shift for three windows.\"), MSKCFooterLines(1)));' $KB \
+   && grep -q ': TX(@\"Make your own keyboard shortcuts for apps, URLs, window layouts and Home.\"), MSKCFooterLines(2)));' $KB \
    && grep -q \"Window Tiling's Globe-Control keys start with the %@ keys, so those act only when pressed and let go alone.\" $KB && ! grep -q 'Globe-Control shortcuts belong to' $KB && grep -q 'A shortcut of yours wins over a built-in one with the same keys, which is then off for those keys.' $KB \
    && grep -q 'NSString \*now = MSKCSignature();' $KB && grep -q '\[me reloadSpecifiers\];' $KB \
    && grep -q '@\"com.besiktasliseba.tabmutetweak/prefsChanged\", @\"com.besiktasliseba.customshortcuts/prefsChanged\",' $G18"

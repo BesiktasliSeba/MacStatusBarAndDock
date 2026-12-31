@@ -25,6 +25,10 @@
 // (the full text: third_party/KeyPilot/LICENSE, in the package at /usr/lib/MacStatusBarAndDock/third_party/KeyPilot/LICENSE)
 #ifndef MSBD_CUSTOM_SHORTCUTS_RULE_H
 #define MSBD_CUSTOM_SHORTCUTS_RULE_H
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -360,7 +364,7 @@ static inline NSString *MSBDCSKeyName(long usage, NSString *key) {
     if (usage >= kMSBDCSHIDA && usage <= kMSBDCSHIDZ) return [NSString stringWithFormat:@"%c", (char)('A' + usage - kMSBDCSHIDA)];
     if (usage >= kMSBDCSHID1 && usage < kMSBDCSHID0) return [NSString stringWithFormat:@"%c", (char)('1' + usage - kMSBDCSHID1)];
     if (usage == kMSBDCSHID0) return @"0";
-    return [NSString stringWithFormat:@"Key %ld", usage];
+    return [NSString stringWithFormat:TX(@"Key %ld"), usage];
 }
 // The shortcut as a Mac menu shows it: Globe, Control, Option, Shift, Command, then the key (KeyPilot's order, Globe added first as on a Mac).
 static inline NSString *MSBDCSShortcutText(long usage, NSString *key, unsigned long long flags) {

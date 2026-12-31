@@ -27,7 +27,7 @@
 #pragma clang diagnostic pop
 
 // ---- the "Handled by another tweak" line under a row (grey, no name) ----
-static NSString *const kMLSHandledText = @"Handled by another tweak";
+#define kMLSHandledText TX(@"Handled by another tweak")
 static void MLSLayoutHandled(PSTableCell *cell) {
 	static const void *kLabel = &kLabel;
 	UILabel *l = objc_getAssociatedObject(cell, kLabel);
@@ -106,12 +106,12 @@ static BOOL MLSDesktopPictureSet(void) {
 }
 // (17/18: the depth-effect line names only the Backgrounds this page offers -- review of the black backdrop fix, 1)
 static NSString *MLSDepthLine(BOOL blurred, BOOL desktop) {
-	if (blurred && desktop) return @"Blurred Wallpaper and Desktop Picture hide your Lock Screen's depth effect while they show. Wallpaper keeps it.";
-	return blurred ? @"Blurred Wallpaper hides your Lock Screen's depth effect while it shows. Wallpaper keeps it."
-	               : @"Desktop Picture hides your Lock Screen's depth effect while it shows. Wallpaper keeps it.";
+	if (blurred && desktop) return TX(@"Blurred Wallpaper and Desktop Picture hide your Lock Screen's depth effect while they show. Wallpaper keeps it.");
+	return blurred ? TX(@"Blurred Wallpaper hides your Lock Screen's depth effect while it shows. Wallpaper keeps it.")
+	               : TX(@"Desktop Picture hides your Lock Screen's depth effect while it shows. Wallpaper keeps it.");
 }
 // The Status Bar page's row: "On" / "Off" (read as SpringBoard reads the switch)
-NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOSMajor()).enabled ? @"On" : @"Off"; }
+NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOSMajor()).enabled ? TX(@"On") : TX(@"Off"); }
 
 @interface MSBMacLockScreenController : PSListController <PHPickerViewControllerDelegate> {
 	int _capToken;
@@ -136,14 +136,14 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 - (NSArray *)specifiers {
 	if (_specifiers) return _specifiers;
 	if (!MSBDLineEnabled(@"MacStatusBar")) {
-		self.title = @"Lock Screen";
+		self.title = TX(@"Lock Screen");
 		PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MLS_NOTE_GROUP"];
-		[note setProperty:@"MacStatusBar is off, and with it the Lock Screen features. Turn it on in Status Bar to change these settings. Takes effect after a respring." forKey:@"footerText"];
+		[note setProperty:TX(@"MacStatusBar is off, and with it the Lock Screen features. Turn it on in Status Bar to change these settings. Takes effect after a respring.") forKey:@"footerText"];
 		_specifiers = [NSMutableArray arrayWithObject:note];
 		return _specifiers;
 	}
 	BOOL gateOff = !MSBDGateWanted();
-	NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"MacLockScreen" target:self] mutableCopy];
+	NSMutableArray *specs = [TXPAGE(self, [self loadSpecifiersFromPlistName:@"MacLockScreen" target:self]) mutableCopy];
 	int os = MLSOSMajor();
 	NSDictionary *stored = MLSStored(), *state = MLSState();
 	MLSettings s = MLSettingsFrom(stored, os);
@@ -162,15 +162,15 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 		BOOL mlsSubRow = [i hasPrefix:@"MLS_"] && ![i isEqualToString:@"MLS_MASTER_GROUP"] && ![i isEqualToString:@"MLS_ENABLED"];
 		if ((gateOff || (mlsSubRow && !s.enabled)) && sp.cellType != PSGroupCell) [sp setProperty:@NO forKey:@"enabled"];   // (greyed, their values kept; Hide Status Bar & Skip Lock stay usable when Mac Lock Screen is off)
 		if (lockBy && [i isEqualToString:@"LOCK_GROUP"])
-			[sp setProperty:[NSString stringWithFormat:@"%@ is hiding the Lock Screen status bar. %@", lockBy, [sp propertyForKey:@"footerText"] ?: @""] forKey:@"footerText"];
+			[sp setProperty:[NSString stringWithFormat:TX(@"%@ is hiding the Lock Screen status bar. %@"), lockBy, [sp propertyForKey:@"footerText"] ?: @""] forKey:@"footerText"];
 		// (rev 2, 12.8: each footer true on its iPadOS with every pick, from the same version table SpringBoard uses)
 		if ([i isEqualToString:@"MLS_MASTER_GROUP"])
-			[sp setProperty:[NSString stringWithFormat:@"A Mac lock screen: the Mac clock, your picture and name, and Mac-style cards%@. Each part can go back to iPadOS's own, and your widgets and notifications always stay where iPadOS puts them.",
-			                 blurred && MLDefaultBackground(os) == kMLBackBlurred ? @", on a blurred wallpaper" : @""] forKey:@"footerText"];
+			[sp setProperty:[NSString stringWithFormat:TX(@"A Mac lock screen: the Mac clock, your picture and name, and Mac-style cards%@. Each part can go back to iPadOS's own, and your widgets and notifications always stay where iPadOS puts them."),
+			                 blurred && MLDefaultBackground(os) == kMLBackBlurred ? TX(@", on a blurred wallpaper") : @""] forKey:@"footerText"];
 		if ([i isEqualToString:@"MLS_STYLE_GROUP"]) {
-			NSString *clock = os >= 17 ? @"Mac shows the date above a large time, like on a Mac. iPadOS keeps the clock you set for your Lock Screen."
-			                           : @"Mac shows the date above a large time, like on a Mac. iPadOS shows iPadOS's own clock.";
-			if (os >= 17 && (blurred || desktop)) clock = [clock stringByAppendingFormat:@" %@", MLSDepthLine(blurred, desktop)];
+			NSString *clock = os >= 17 ? TX(@"Mac shows the date above a large time, like on a Mac. iPadOS keeps the clock you set for your Lock Screen.")
+			                           : TX(@"Mac shows the date above a large time, like on a Mac. iPadOS shows iPadOS's own clock.");
+			if (os >= 17 && (blurred || desktop)) clock = [clock stringByAppendingFormat:@"%@%@", TX(@" "), MLSDepthLine(blurred, desktop)];
 			[sp setProperty:clock forKey:@"footerText"];
 		}
 		if ([i isEqualToString:@"MLS_CLOCK"]) [sp setProperty:MLClockStyleString(MLDefaultClockStyle(os)) forKey:@"default"];
@@ -178,20 +178,20 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 			// (the default: the version's (Blurred on 15/16, Wallpaper on 17/18: 1.8.9 pass: the black backdrop) where this iPadOS gives a still, else Wallpaper --
 			//  what SpringBoard draws, 12.8)
 			[sp setProperty:MLBackgroundString(blurred ? MLDefaultBackground(os) : kMLBackWallpaper) forKey:@"default"];
-			NSMutableArray *v = [NSMutableArray arrayWithObject:@"wallpaper"], *t = [NSMutableArray arrayWithObject:@"Wallpaper"];
-			if (blurred) { [v addObject:@"blurred"]; [t addObject:@"Blurred Wallpaper"]; }
-			if (desktop) { [v addObject:@"desktop"]; [t addObject:@"Desktop Picture"]; }
+			NSMutableArray *v = [NSMutableArray arrayWithObject:@"wallpaper"], *t = [NSMutableArray arrayWithObject:TX(@"Wallpaper")];
+			if (blurred) { [v addObject:@"blurred"]; [t addObject:TX(@"Blurred Wallpaper")]; }
+			if (desktop) { [v addObject:@"desktop"]; [t addObject:TX(@"Desktop Picture")]; }
 			MLSSetValues(sp, v, t);
 			NSMutableArray *foot = [NSMutableArray array];
-			if (!blurred) [foot addObject:os >= 17 ? @"Blurred Wallpaper needs a still picture of your current Lock Screen wallpaper; switch from an animated wallpaper to a photo wallpaper to use it." : @"Blurred needs a still picture of your Lock Screen, which this iPadOS doesn't give."];
+			if (!blurred) [foot addObject:os >= 17 ? TX(@"Blurred Wallpaper needs a still picture of your current Lock Screen wallpaper; switch from an animated wallpaper to a photo wallpaper to use it.") : TX(@"Blurred needs a still picture of your Lock Screen, which this iPadOS doesn't give.")];
 			if (os >= 17 && (blurred || desktop)) [foot addObject:MLSDepthLine(blurred, desktop)];
-			if (foot.count) [sp setProperty:[foot componentsJoinedByString:@" "] forKey:@"staticTextMessage"];
+			if (foot.count) [sp setProperty:[foot componentsJoinedByString:TX(@" ")] forKey:@"staticTextMessage"];
 		}
 		if (([i isEqualToString:@"MLS_PICTURE"] || [i isEqualToString:@"MLS_PICK"] || [i isEqualToString:@"MLS_NAME"]) && !s.showUser) [sp setProperty:@NO forKey:@"enabled"];
-		if ([i isEqualToString:@"MLS_PICTURE"] && access(MLS_PICTURE_FILE, R_OK) != 0) MLSSetValues(sp, @[ @"initials" ], @[ @"Initials" ]);
+		if ([i isEqualToString:@"MLS_PICTURE"] && access(MLS_PICTURE_FILE, R_OK) != 0) MLSSetValues(sp, @[ @"initials" ], @[ TX(@"Initials") ]);
 		if ([i isEqualToString:@"MLS_NAME"]) [sp setProperty:MLAutomaticNameIn([UIDevice currentDevice].name, [NSLocale preferredLanguages]) forKey:@"placeholder"];
 		if ([i isEqualToString:@"MLS_MESSAGE"]) {
-			[sp setProperty:@"If found, please contact..." forKey:@"placeholder"];
+			[sp setProperty:TX(@"If found, please contact...") forKey:@"placeholder"];
 			if (!s.showLockMessage) [sp setProperty:@NO forKey:@"enabled"];
 		}
 		// a part SpringBoard found another modification changing (only while the master is on and that part set to a Mac value)
@@ -208,17 +208,17 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 	}
 	if (gateOff) {
 		PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MLS_NOTE_GROUP"];
-		[note setProperty:@"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar." forKey:@"footerText"];
+		[note setProperty:TX(@"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar.") forKey:@"footerText"];
 		[specs insertObject:note atIndex:0];
 	}
 	if (anyUnavailable) {
 		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MLS_UNAVAILABLE_GROUP"];
-		[g setProperty:@"Group Notifications by App could not be shown on this iPad, so notifications appear as usual until the next respring." forKey:@"footerText"];
+		[g setProperty:TX(@"Group Notifications by App could not be shown on this iPad, so notifications appear as usual until the next respring.") forKey:@"footerText"];
 		[specs addObject:g];
 	}
 	if (anyHandled) {
 		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MLS_HANDLED_GROUP"];
-		[g setProperty:@"A part another tweak already changes stays off here, so the two never draw over each other." forKey:@"footerText"];
+		[g setProperty:TX(@"A part another tweak already changes stays off here, so the two never draw over each other.") forKey:@"footerText"];
 		[specs addObject:g];
 	}
 	_specifiers = specs;
@@ -228,7 +228,7 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
 	if (spec.cellType == PSSwitchCell) {
 		NSString *noteTitle = ([spec.identifier hasPrefix:@"MLS_"] && ![spec.identifier isEqualToString:@"MLS_ENABLED"])
-			? [@"Mac Lock Screen: " stringByAppendingString:spec.name ?: @""] : (spec.name ?: @"");
+			? [@"Mac Lock Screen: " stringByAppendingString:TXENGLISH(spec, spec.name) ?: @""] : (TXENGLISH(spec, spec.name) ?: @"");
 		MSBDNoteSwitch([spec propertyForKey:@"defaults"], [spec propertyForKey:@"key"], noteTitle, [[self readPreferenceValue:spec] boolValue], [value boolValue]);
 	}
 	[super setPreferenceValue:value specifier:spec];

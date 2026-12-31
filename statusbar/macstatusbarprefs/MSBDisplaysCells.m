@@ -264,7 +264,7 @@ static void MSBDispPicture(NSString *path, void (^done)(UIImage *)) {
 - (NSArray *)msb_sideActions {
 	NSMutableArray *out = [NSMutableArray array];
 	__weak MSBDisplaysPictureCell *weakSelf = self;
-	for (int s = 0; s < 4; s++) [out addObject:[[UIAccessibilityCustomAction alloc] initWithName:[NSString stringWithFormat:@"Arrangement: %s", MSBDCrossSideTitle(s)] actionHandler:^BOOL(UIAccessibilityCustomAction *a) { [weakSelf msb_take:s]; return YES; }]];
+	for (int s = 0; s < 4; s++) [out addObject:[[UIAccessibilityCustomAction alloc] initWithName:[NSString stringWithFormat:TX(@"Arrangement: %@"), TX(@(MSBDCrossSideTitle(s)))] actionHandler:^BOOL(UIAccessibilityCustomAction *a) { [weakSelf msb_take:s]; return YES; }]];
 	return out;
 }
 - (void)layoutSubviews {
@@ -399,8 +399,8 @@ static void MSBDispPicture(NSString *path, void (^done)(UIImage *)) {
 	_option = o;
 	CGFloat f = [o[@"font"] doubleValue] ?: 12;
 	NSMutableParagraphStyle *p = [NSMutableParagraphStyle new]; p.lineSpacing = 1;
-	NSMutableAttributedString *t = [[NSMutableAttributedString alloc] initWithString:@"Good morning\n" attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:f weight:UIFontWeightBold], NSParagraphStyleAttributeName: p }];
-	[t appendAttributedString:[[NSAttributedString alloc] initWithString:@"The quick brown fox jumps\nover the lazy dog and runs\nalong the river to the old\nmill behind the hill where\nthe miller keeps his cat" attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:f], NSParagraphStyleAttributeName: p }]];
+	NSMutableAttributedString *t = [[NSMutableAttributedString alloc] initWithString:TX(@"Good morning\n") attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:f weight:UIFontWeightBold], NSParagraphStyleAttributeName: p }];
+	[t appendAttributedString:[[NSAttributedString alloc] initWithString:TX(@"The quick brown fox jumps\nover the lazy dog and runs\nalong the river to the old\nmill behind the hill where\nthe miller keeps his cat") attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:f], NSParagraphStyleAttributeName: p }]];
 	_text.attributedText = t;
 	_title.text = o[@"title"]; _sub.text = o[@"sub"];
 	_title.font = [UIFont systemFontOfSize:13 weight:on ? UIFontWeightSemibold : UIFontWeightRegular];

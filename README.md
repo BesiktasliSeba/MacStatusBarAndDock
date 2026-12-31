@@ -430,7 +430,7 @@ Finder opens and makes archives with [libarchive](https://github.com/libarchive/
 
 Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https://github.com/ryan-helou/MacMemoryMonitor) by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.
 
-Thanks to [tuq28](https://github.com/tuq28) and [HYWmdev](https://github.com/HYWmdev) for translating into Simplified Chinese ([texts/](./texts/)). The languages come into the tweak in a later version.
+Thanks to [tuq28](https://github.com/tuq28) and [HYWmdev](https://github.com/HYWmdev) for translating into Simplified Chinese ([texts/](./texts/)). Settings is in Simplified Chinese since 1.9.5.3.3.
 
 Thanks to Poyrik for the time until full in the battery menu ([pull request #25](https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25)).
 

@@ -55,11 +55,12 @@ static UIImage *MSKeyboardIcon(void) {   // a 29 pt rounded square with the keyb
 }
 
 static PSSpecifier *MSKeySwitchDefault(id target, NSString *label, NSString *domain, NSString *key, BOOL on) {
-    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:label target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:TX(label) target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
     [s setProperty:key forKey:@"key"];
     [s setProperty:domain forKey:@"defaults"];
     [s setProperty:@(on) forKey:@"default"];
     [s setProperty:[domain stringByAppendingString:@"/prefsChanged"] forKey:@"PostNotification"];
+    TXKEEPID(s, label);
     return s;
 }
 static PSSpecifier *MSKeySwitch(id target, NSString *label, NSString *domain, NSString *key) { return MSKeySwitchDefault(target, label, domain, key, NO); }   // (off unless switched on)
@@ -120,8 +121,8 @@ static NSString *MSKCList(NSArray<NSString *> *items) {
     NSUInteger n = items.count;
     if (!n) return @"";
     if (n == 1) return items[0];
-    if (n <= 4) return [NSString stringWithFormat:@"%@ and %@", [[items subarrayWithRange:NSMakeRange(0, n - 1)] componentsJoinedByString:@", "], items[n - 1]];
-    return [NSString stringWithFormat:@"%@ and %lu more", [[items subarrayWithRange:NSMakeRange(0, 4)] componentsJoinedByString:@", "], (unsigned long)(n - 4)];
+    if (n <= 4) return [NSString stringWithFormat:TX(@"%@ and %@"), [[items subarrayWithRange:NSMakeRange(0, n - 1)] componentsJoinedByString:TX(@", ")], items[n - 1]];
+    return [NSString stringWithFormat:TX(@"%@ and %lu more"), [[items subarrayWithRange:NSMakeRange(0, 4)] componentsJoinedByString:TX(@", ")], (unsigned long)(n - 4)];
 }
 static NSString *MSKCYoursText(const MSBDKCYoursSet *y, unsigned i) {
     return MSBDCSShortcutText(y->usage[i], @(y->key[i]), y->mods[i]);
@@ -134,7 +135,7 @@ static NSString *MSKCWinRowText(int row) {
     int k = kMSBDWinKeyRows[row].key;
     return MSBDCSShortcutText(usages[k], keys[k], kMSBDWinKeyRows[row].mods);
 }
-static NSString *MSKCTapKeys(BOOL volume, BOOL backlight) { return volume && backlight ? @"volume and backlight" : volume ? @"volume" : @"backlight"; }
+static NSString *MSKCTapKeys(BOOL volume, BOOL backlight) { return volume && backlight ? TX(@"volume and backlight") : volume ? TX(@"volume") : TX(@"backlight"); }
 // The footers' sentences about keys two features claim, for each group: 0 the Mac keys, 1 Window Tiling Shortcuts, 2 Custom Shortcuts.
 static NSString *MSKCFooterLines(int group) {
     MSBDKCYoursSet *y = (MSBDKCYoursSet *)calloc(1, sizeof(MSBDKCYoursSet));
@@ -146,7 +147,7 @@ static NSString *MSKCFooterLines(int group) {
     if (group == 0) {
         unsigned taps = MSBDKCYoursTaps(y);
         BOOL v = volume && (taps & (1u << kMSBDKCVolume)), b = backlight && (taps & (1u << kMSBDKCBacklight));
-        if (v || b) [out addObject:[NSString stringWithFormat:@"Some of your own shortcuts start with the %@ keys, so those keys act only when pressed and let go alone.", MSKCTapKeys(v, b)]];
+        if (v || b) [out addObject:[NSString stringWithFormat:TX(@"Some of your own shortcuts start with the %@ keys, so those keys act only when pressed and let go alone."), MSKCTapKeys(v, b)]];
         long tl = MSKCTopLeftUsage();
         if (tl && MSKeyOn(@"com.besiktasliseba.graveescapetweak", @"enabled")) {
             NSMutableArray *mine = [NSMutableArray array];
@@ -154,31 +155,31 @@ static NSString *MSKCFooterLines(int group) {
                 int t = MSBDKCTopLeftIndex(y->mods[i]);
                 if (y->usage[i] == tl && t >= 0 && MSBDKCYoursRuleStatic(y, i)) [mine addObject:MSKCYoursText(y, i)];   // (as the state: KeyboardChords.h)
             }
-            if (mine.count) [out addObject:[NSString stringWithFormat:@"The key left of 1 stays itself in your own shortcut%@ %@.", mine.count == 1 ? @"" : @"s", MSKCList(mine)]];
+            if (mine.count) [out addObject:[NSString stringWithFormat:TX(@"The key left of 1 stays itself in your own shortcut%@ %@."), mine.count == 1 ? @"" : MSBDTextS, MSKCList(mine)]];
         }
         uint64_t st = MSBDKCYoursState(y);
-        if ((st & kMSBDKCYoursTab) && MSKeyOn(@"com.besiktasliseba.tabmutetweak", @"enabled")) [out addObject:@"Tab is one of your own shortcuts, so it does not mute."];
+        if ((st & kMSBDKCYoursTab) && MSKeyOn(@"com.besiktasliseba.tabmutetweak", @"enabled")) [out addObject:TX(@"Tab is one of your own shortcuts, so it does not mute.")];
         if ((st & (kMSBDKCYoursScreenUp | kMSBDKCYoursScreenDown)) && MSKeyOn(@"com.besiktasliseba.brightnesskeytweak", @"screenKeysEnabled"))
-            [out addObject:@"Shift + = or - is one of your own shortcuts, so it does not change the brightness."];
+            [out addObject:TX(@"Shift + = or - is one of your own shortcuts, so it does not change the brightness.")];
     } else if (group == 1 && tiling) {
         if ((volume || backlight) && MSKCWindowKeysOffered())   // (as the taps: only while its keys can act)
-            [out addObject:[NSString stringWithFormat:@"Window Tiling's Globe-Control keys start with the %@ keys, so those act only when pressed and let go alone.", MSKCTapKeys(volume, backlight)]];
+            [out addObject:[NSString stringWithFormat:TX(@"Window Tiling's Globe-Control keys start with the %@ keys, so those act only when pressed and let go alone."), MSKCTapKeys(volume, backlight)]];
         NSMutableArray *rows = [NSMutableArray array];
         for (int r = 0; r < (int)kMSBDWinKeyRowCount; r++) if (MSBDKCYoursTakesWinRow(y, r)) [rows addObject:MSKCWinRowText(r)];
-        if (rows.count) [out addObject:[NSString stringWithFormat:@"Your own shortcuts take %@ instead.", MSKCList(rows)]];
+        if (rows.count) [out addObject:[NSString stringWithFormat:TX(@"Your own shortcuts take %@ instead."), MSKCList(rows)]];
     } else if (group == 2) {
-        [out addObject:@"A shortcut of yours wins over a built-in one with the same keys, which is then off for those keys."];
+        [out addObject:TX(@"A shortcut of yours wins over a built-in one with the same keys, which is then off for those keys.")];
         if (MSKCMacSwitcherOn()) {
             NSMutableArray *mine = [NSMutableArray array];
             static const long arrows[3] = { kMSBDCSHIDLeft, kMSBDCSHIDRight, kMSBDCSHIDUp };
             for (int i = 0; i < 3; i++) if (MSBDKCYoursTakes(y, arrows[i], kMSBDModControl)) [mine addObject:MSBDCSShortcutText(arrows[i], @"", kMSBDModControl)];
-            if (mine.count) [out addObject:[NSString stringWithFormat:@"Yours take %@ from the Mac Switcher.", MSKCList(mine)]];
+            if (mine.count) [out addObject:[NSString stringWithFormat:TX(@"Yours take %@ from the Mac Switcher."), MSKCList(mine)]];
         }
     }
     free(y);
-    return [out componentsJoinedByString:@" "];
+    return [out componentsJoinedByString:TX(@" ")];
 }
-static NSString *MSKCAppend(NSString *base, NSString *more) { return more.length ? [base stringByAppendingFormat:@" %@", more] : base; }
+static NSString *MSKCAppend(NSString *base, NSString *more) { return more.length ? [base stringByAppendingFormat:@"%@%@", TX(@" "), more] : base; }
 // What a shortcut being recorded shares with a built-in one that is on, as the recorder says it (CustomShortcuts.x), or nil. Yours wins on a
 // key shortcut; a tap it starts with then acts only alone.
 NSString *MSKeysBuiltinNote(long usage, NSString *key, unsigned long long mods) {
@@ -186,16 +187,16 @@ NSString *MSKeysBuiltinNote(long usage, NSString *key, unsigned long long mods) 
     NSMutableArray *out = [NSMutableArray array];
     int row = -1, owner = MSBDKCKeyOwner(usage, key.UTF8String, mods, MSKCTopLeftUsage(), &row);
     if (owner == kMSBDKCWindowTiling && MSKCWindowKeysOn() && row >= 0)
-        [out addObject:[NSString stringWithFormat:@"%@ is also Window Tiling's %s. Your shortcut takes its place.", keys, kMSBDWinKeyRows[row].act.title]];
+        [out addObject:[NSString stringWithFormat:TX(@"%@ is also Window Tiling's %@. Your shortcut takes its place."), keys, TX(@(kMSBDWinKeyRows[row].act.title))]];
     else if (owner == kMSBDKCMacSwitcher && MSKCMacSwitcherOn())
-        [out addObject:[NSString stringWithFormat:usage == kMSBDCSHIDUp ? @"%@ also opens the Mac Switcher. Your shortcut takes its place." : @"%@ also switches desktops in the Mac Switcher. Your shortcut takes its place.", keys]];
+        [out addObject:[NSString stringWithFormat:usage == kMSBDCSHIDUp ? TX(@"%@ also opens the Mac Switcher. Your shortcut takes its place.") : TX(@"%@ also switches desktops in the Mac Switcher. Your shortcut takes its place."), keys]];
     else if (owner == kMSBDKCTopLeftEscape && MSKeyOn(@"com.besiktasliseba.graveescapetweak", @"enabled"))
-        [out addObject:[NSString stringWithFormat:@"%@ is Escape while Top-Left Key as Escape is on. Your shortcut keeps the key as it is.", keys]];
+        [out addObject:[NSString stringWithFormat:TX(@"%@ is Escape while Top-Left Key as Escape is on. Your shortcut keeps the key as it is."), keys]];
     unsigned taps = MSBDKCTapsIn(mods);
     BOOL v = (taps & (1u << kMSBDKCVolume)) && MSKeyOn(@"com.besiktasliseba.volumeglobetweak", @"enabled");
     BOOL b = (taps & (1u << kMSBDKCBacklight)) && MSKeyOn(@"com.besiktasliseba.brightnesskeytweak", @"backlightKeysEnabled");
-    if (v || b) [out addObject:[NSString stringWithFormat:@"It starts with the %@ keys, which then act only when pressed and let go alone.", MSKCTapKeys(v, b)]];
-    return out.count ? [out componentsJoinedByString:@" "] : nil;
+    if (v || b) [out addObject:[NSString stringWithFormat:TX(@"It starts with the %@ keys, which then act only when pressed and let go alone."), MSKCTapKeys(v, b)]];
+    return out.count ? [out componentsJoinedByString:TX(@" ")] : nil;
 }
 // What the footers say about shared keys now, on every group (the page is built again when it changes: MSKeyboardListController).
 static NSString *MSKCSignature(void) {
@@ -210,11 +211,11 @@ NSArray *MSKeysGroupSpecifiers(id target, NSString *title, NSArray *native, id l
     PSSpecifier *g = MSKeyGroup(title, nil);
     [g setIdentifier:@"MAC_KEYS_GROUP"];
     [s addObject:g];
-    [s addObject:MSKeySwitch(target, @"Top-Left Key as Escape", @"com.besiktasliseba.graveescapetweak", @"enabled")];   // (KT, 25 Oct: named for the key it maps, the top-left one on every layout; the setting key stays "enabled")
-    [s addObject:MSKeySwitch(target, @"Tab Key Toggles Mute", @"com.besiktasliseba.tabmutetweak", @"enabled")];
-    [s addObject:MSKeySwitch(target, @"Globe + Option/Control for Volume", @"com.besiktasliseba.volumeglobetweak", @"enabled")];
-    [s addObject:MSKeySwitch(target, @"Shift + =/- for Screen Brightness", @"com.besiktasliseba.brightnesskeytweak", @"screenKeysEnabled")];
-    [s addObject:MSKeySwitch(target, @"Shift + Option/Control for Backlight", @"com.besiktasliseba.brightnesskeytweak", @"backlightKeysEnabled")];
+    [s addObject:MSKeySwitch(target, TXN(@"Top-Left Key as Escape"), @"com.besiktasliseba.graveescapetweak", @"enabled")];   // (KT, 25 Oct: named for the key it maps, the top-left one on every layout; the setting key stays "enabled")
+    [s addObject:MSKeySwitch(target, TXN(@"Tab Key Toggles Mute"), @"com.besiktasliseba.tabmutetweak", @"enabled")];
+    [s addObject:MSKeySwitch(target, TXN(@"Globe + Option/Control for Volume"), @"com.besiktasliseba.volumeglobetweak", @"enabled")];
+    [s addObject:MSKeySwitch(target, TXN(@"Shift + =/- for Screen Brightness"), @"com.besiktasliseba.brightnesskeytweak", @"screenKeysEnabled")];
+    [s addObject:MSKeySwitch(target, TXN(@"Shift + Option/Control for Backlight"), @"com.besiktasliseba.brightnesskeytweak", @"backlightKeysEnabled")];
     MSKeysSetFooter(g, native, linkTarget);
     return s;
 }
@@ -336,7 +337,7 @@ static void MSKPCellApply(UITableViewCell *cell) {
     b.frame = CGRectMake(0, 0, 74.0, 28.0);
     b.layer.cornerRadius = 14.0;
     b.clipsToBounds = YES;
-    b.accessibilityLabel = [NSString stringWithFormat:@"%@, KeyPilot", row[@"button"]];
+    b.accessibilityLabel = [NSString stringWithFormat:TX(@"%@, KeyPilot"), row[@"button"]];
     [b addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { MSKeyPilotAct(row); }] forControlEvents:UIControlEventTouchUpInside];
     cell.accessoryView = b;
     [cell setNeedsLayout];
@@ -386,16 +387,16 @@ static PSSpecifier *MSKeyPilotRowSpecifier(id target) {
 NSArray *MSKeysShortcutSpecifiers(id target) {
     NSMutableArray *s = [NSMutableArray array];
     BOOL kpInstalled = MSKeyPilotInstalled();
-    PSSpecifier *cg = MSKeyGroup(nil, MSKCAppend(kpInstalled ? @"Make your own keyboard shortcuts for apps, URLs, window layouts and Home. While KeyPilot is installed, its shortcuts work and Custom Shortcuts waits."
-                                                             : @"Make your own keyboard shortcuts for apps, URLs, window layouts and Home.", MSKCFooterLines(2)));
+    PSSpecifier *cg = MSKeyGroup(nil, MSKCAppend(kpInstalled ? TX(@"Make your own keyboard shortcuts for apps, URLs, window layouts and Home. While KeyPilot is installed, its shortcuts work and Custom Shortcuts waits.")
+                                                             : TX(@"Make your own keyboard shortcuts for apps, URLs, window layouts and Home."), MSKCFooterLines(2)));
     [cg setIdentifier:@"MAC_CUSTOM_SHORTCUTS_GROUP"];
     [s addObject:cg];
     if (kpInstalled) [s addObject:MSKeyPilotRowSpecifier(target)];
     [s addObject:MSCustomShortcutsRowSpecifier()];
-    PSSpecifier *g = MSKeyGroup(nil, MSKCAppend(@"Tile the front window as on a Mac: Globe-Control and an arrow key for half the screen, F to fill it, C to center it, R for its size before. Add Shift to arrange it with the window behind it, or Option-Shift for three windows.", MSKCFooterLines(1)));
+    PSSpecifier *g = MSKeyGroup(nil, MSKCAppend(TX(@"Tile the front window as on a Mac: Globe-Control and an arrow key for half the screen, F to fill it, C to center it, R for its size before. Add Shift to arrange it with the window behind it, or Option-Shift for three windows."), MSKCFooterLines(1)));
     [g setIdentifier:@"MAC_WINDOW_KEYS_GROUP"];
     [s addObject:g];
-    PSSpecifier *keys = MSKeySwitchDefault(target, @"Window Tiling Shortcuts", @kMSBDWindowKeysDomain, @kMSBDWindowKeysKey, YES);   // (on unless switched off: 1.8.7)
+    PSSpecifier *keys = MSKeySwitchDefault(target, TXN(@"Window Tiling Shortcuts"), @kMSBDWindowKeysDomain, @kMSBDWindowKeysKey, YES);   // (on unless switched off: 1.8.7)
     [keys setIdentifier:@"MAC_WINDOW_KEYS"];
     [s addObject:keys];
     return s;
@@ -422,7 +423,7 @@ NSArray *MSKeysShortcutSpecifiers(id target) {
 - (void)msOpenModifierKeys { MSKeysOpenModifierKeysOn(self); }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Keyboard";
+    self.title = TX(@"Keyboard");
     // (1.8.7: a switch on this page that changes which feature has some keys -- Window Tiling Shortcuts on, the volume keys on -- says so in the
     //  footers at once: looked at once the switch has finished moving, 0.4 s, and the page built again only when what they say changed)
     __weak typeof(self) weakSelf = self;
@@ -460,7 +461,7 @@ NSArray *MSKeysShortcutSpecifiers(id target) {
 @end
 // The group's footer: what the keys are for, plus (only when needed) the one condition that is not met.
 static void MSKeysSetFooter(PSSpecifier *g, NSArray *native, id linkTarget) {
-    NSString *base = @"For keyboards without a function row, like the original Magic Keyboard for iPad. The key at the top left, next to 1, becomes Escape; the others add volume and brightness keys.";
+    NSString *base = TX(@"For keyboards without a function row, like the original Magic Keyboard for iPad. The key at the top left, next to 1, becomes Escape; the others add volume and brightness keys.");
     NSDictionary *map = MSModifierMapping();
     NSNumber *(^dest)(long long) = ^NSNumber *(long long src) { return map[@(src)]; };
     // HID usages (page << 32 | usage, as Apple's Modifier Keys page stores them): Globe (consumer page 0x0C, usage 0x29D), left Control and
@@ -471,16 +472,16 @@ static void MSKeysSetFooter(PSSpecifier *g, NSArray *native, id linkTarget) {
     BOOL optCtrlOK = (!dest(kOption) || [dest(kOption) longLongValue] == kOption) && (!dest(kControl) || [dest(kControl) longLongValue] == kControl);
     BOOL hasBacklight = NO;
     for (PSSpecifier *sp in native) if ([[sp identifier] isEqualToString:@"Keyboard Brightness"]) hasBacklight = YES;
-    NSString *modifierKeys = @"Modifier Keys";   // (Apple's page as the hint names it, and the words the link lies on)
+    NSString *modifierKeys = TX(@"Modifier Keys");   // (Apple's page as the hint names it, and the words the link lies on)
     NSString *hint = nil; BOOL modifierHint = NO;
-    if (volume && !globeOK) { hint = [NSString stringWithFormat:@"Volume keys need the Globe key set to Globe in %@.", modifierKeys]; modifierHint = YES; }
-    else if ((volume || backlight) && !optCtrlOK) { hint = [NSString stringWithFormat:@"Volume and backlight keys need Option and Control unchanged in %@.", modifierKeys]; modifierHint = YES; }
-    else if (backlight && native.count && !hasBacklight) hint = @"Backlight keys need a keyboard with a backlight.";
+    if (volume && !globeOK) { hint = [NSString stringWithFormat:TX(@"Volume keys need the Globe key set to Globe in %@."), modifierKeys]; modifierHint = YES; }
+    else if ((volume || backlight) && !optCtrlOK) { hint = [NSString stringWithFormat:TX(@"Volume and backlight keys need Option and Control unchanged in %@."), modifierKeys]; modifierHint = YES; }
+    else if (backlight && native.count && !hasBacklight) hint = TX(@"Backlight keys need a keyboard with a backlight.");
     NSString *text = base;
     // The screen brightness keys reach whichever app has the keyboard, except a package manager or TrollStore, which never load our part.
-    if (MSKeyOn(@"com.besiktasliseba.brightnesskeytweak", @"screenKeysEnabled")) text = [text stringByAppendingString:@" Shift + =/- does not change the brightness while Sileo, Zebra, Filza or TrollStore is in front."];
+    if (MSKeyOn(@"com.besiktasliseba.brightnesskeytweak", @"screenKeysEnabled")) text = [text stringByAppendingString:TX(@" Shift + =/- does not change the brightness while Sileo, Zebra, Filza or TrollStore is in front.")];
     text = MSKCAppend(text, MSKCFooterLines(0));   // (keys these share with your own shortcuts: 1.8.7)
-    if (hint) text = [text stringByAppendingFormat:@" %@", hint];
+    text = MSKCAppend(text, hint);
     [g setProperty:text forKey:@"footerText"];
     NSRange r = modifierHint ? [text rangeOfString:modifierKeys options:NSBackwardsSearch] : NSMakeRange(NSNotFound, 0);
     if (r.location != NSNotFound && linkTarget) {   // "Modifier Keys" in the hint opens Apple's Modifier Keys page (no such words, no link)
@@ -538,7 +539,7 @@ NSDictionary *MSModifierMapping(void) {
 
 // The sidebar row, inserted by MacSettings.x's list hook right after the Pointer row.
 PSSpecifier *MSKeyboardRowSpecifier(id target) {
-    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Keyboard" target:target set:nil get:nil detail:[MSKeyboardListController class] cell:kCellLinkList edit:nil];
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:TX(@"Keyboard") target:target set:nil get:nil detail:[MSKeyboardListController class] cell:kCellLinkList edit:nil];
     [row setIdentifier:kKeyboardRowID];
     [row setProperty:MSKeyboardIcon() forKey:@"iconImage"];
     return row;

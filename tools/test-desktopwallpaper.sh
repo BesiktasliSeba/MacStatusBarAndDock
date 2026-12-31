@@ -48,7 +48,7 @@ check "crash guard: a crash in it sets Desktop Picture to None" \
 check "Settings: the Desktop page's Desktop Picture row opens the gallery" \
   "grep -q '<string>MSBWallpaperController</string>' ../statusbar/macstatusbarprefs/Resources/Desktop.plist && grep -q 'MSBWallpaperController.m' ../statusbar/macstatusbarprefs/Makefile"
 check "Settings: None first, then Photos, Mac Wallpapers (the folder, Add from Files), iPadOS's" \
-  "grep -q '@\"id\": @\"none\", @\"name\": @\"None\"' $P && grep -q '@\"Choose from Photos\"' $P && grep -q 'titles addObject:@\"Mac Wallpapers\"' $P && grep -q '@\"Add from Files\"' $P && grep -q 'titles addObject:@\"iPadOS\"' $P"
+  "grep -q '@\"id\": @\"none\", @\"name\": TX(@\"None\")' $P && grep -q '@\"Choose from Photos\"' $P && grep -q 'titles addObject:TX(@\"Mac Wallpapers\")' $P && grep -q '@\"Add from Files\"' $P && grep -q 'titles addObject:@\"iPadOS\"' $P"
 check "Settings: Photos through the system's picker only (no library access), the copy made smaller, the one before removed" \
   "grep -q 'PHPickerViewController alloc' $P && ! grep -q -E 'PHPhotoLibrary|PHAsset|requestAuthorization' $P && grep -q 'kCGImageSourceThumbnailMaxPixelSize: @(maxPixel)' $P && grep -q 'hasPrefix:kMSBDWallpaperPhotoPrefix\] && !\[f isEqualToString:keep.lastPathComponent\]' $P && grep -q 'maxPixel = MIN(maxPixel, 2.0 \* need);' $P"
 check "Settings: a Photos pick is written even when the page has gone, the copies before removed only after (review 1.8.6 L4)" \

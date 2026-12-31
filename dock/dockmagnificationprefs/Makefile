@@ -10,6 +10,9 @@ DockMagnificationPrefs_FILES = DMRootListController.m
 DockMagnificationPrefs_FRAMEWORKS = UIKit
 DockMagnificationPrefs_PRIVATE_FRAMEWORKS = Preferences
 DockMagnificationPrefs_INSTALL_PATH = /Library/PreferenceBundles
-DockMagnificationPrefs_CFLAGS = -fobjc-arc
+# (the translated texts of our pages in Settings: common/texts.mk)
+MSBD_TEXTS_ROOT = ../..
+include $(MSBD_TEXTS_ROOT)/common/texts.mk
+DockMagnificationPrefs_CFLAGS = -fobjc-arc $(MSBD_TEXTS_CFLAGS)
 
 include $(THEOS_MAKE_PATH)/bundle.mk

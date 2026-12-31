@@ -116,7 +116,7 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 }
 - (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
 	[super refreshCellContentsWithSpecifier:specifier];
-	self.detailTextLabel.text = @"Not Installed";
+	self.detailTextLabel.text = TX(@"Not Installed");
 	self.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 }
 @end
@@ -133,13 +133,13 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 		NSString *b = self.msbBundle;
 		int now = b ? MSBASChoiceIn(MSBASListed(), b) : MSBDAppSizeNone;   // (opened from Add App for an app with no size: nothing checked)
 		NSMutableArray *s = [NSMutableArray array];
-		PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Opens At"];
+		PSSpecifier *g = [PSSpecifier groupSpecifierWithName:TX(@"Opens At")]; TXKEEPID(g, @"Opens At");
 		const char *footer = MSBDAppSizeFooter(now);
-		if (footer) [g setProperty:@(footer) forKey:@"footerText"];
+		if (footer) [g setProperty:TX(@(footer)) forKey:@"footerText"];
 		[s addObject:g];
 		for (int i = 0; MSBDAppSizeChoiceAt(i) != MSBDAppSizeNone; i++) {
 			int c = MSBDAppSizeChoiceAt(i);
-			PSSpecifier *r = [PSSpecifier preferenceSpecifierNamed:@(MSBDAppSizeTitle(c)) target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+			PSSpecifier *r = [PSSpecifier preferenceSpecifierNamed:TX(@(MSBDAppSizeTitle(c))) target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 			r.buttonAction = @selector(msbPickSize:);
 			[r setProperty:@(c) forKey:@"msbSize"];
 			[r setProperty:@YES forKey:@"msbPlain"];
@@ -149,7 +149,7 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 		}
 		if (MSBDAppSizeValid(now)) {   // (only once the app has a size)
 			[s addObject:[PSSpecifier groupSpecifierWithName:nil]];
-			PSSpecifier *d = [PSSpecifier preferenceSpecifierNamed:@"Remove App" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+			PSSpecifier *d = [PSSpecifier preferenceSpecifierNamed:TX(@"Remove App") target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 			d.buttonAction = @selector(msbRemoveApp:);
 			[d setProperty:@YES forKey:@"msbDestructive"];
 			[d setIdentifier:@"APP_SIZE_REMOVE"];
@@ -207,8 +207,8 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 		NSDictionary *listed = MSBASListed(), *installed = MSBASInstalledApps();
 		NSMutableArray *s = [NSMutableArray array];
 		if (listed.count) {   // (the list's group only with apps in it: its footer points at them)
-			PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];
-			[g setProperty:@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them." forKey:@"footerText"];
+			PSSpecifier *g = [PSSpecifier groupSpecifierWithName:TX(@"Apps")]; TXKEEPID(g, @"Apps");
+			[g setProperty:TX(@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them.") forKey:@"footerText"];
 			[s addObject:g];
 		}
 		NSArray *bundles = [listed.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
@@ -233,11 +233,11 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 		if (picker) {
 			BOOL canAdd = MSBDAppSizesCanAdd((CFIndex)listed.count);
 			PSSpecifier *ag = [PSSpecifier groupSpecifierWithName:nil];
-			if (!listed.count) [ag setProperty:@"Apps you add here open at their own size instead of Window Size." forKey:@"footerText"];   // (an empty list: Add App's own line)
-			if (!canAdd) [ag setProperty:@"You can add up to 200 apps." forKey:@"footerText"];
+			if (!listed.count) [ag setProperty:TX(@"Apps you add here open at their own size instead of Window Size.") forKey:@"footerText"];   // (an empty list: Add App's own line)
+			if (!canAdd) [ag setProperty:TX(@"You can add up to 200 apps.") forKey:@"footerText"];
 			[s addObject:ag];
 			// (AltList's picker reads and writes through this row's getter and setter, the bundle id, as Custom Shortcuts' App row)
-			PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:@"Add App…" target:self set:@selector(msbPickedApp:specifier:) get:@selector(msbPickerApp:) detail:picker cell:PSLinkListCell edit:Nil];
+			PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:TX(@"Add App…") target:self set:@selector(msbPickedApp:specifier:) get:@selector(msbPickerApp:) detail:picker cell:PSLinkListCell edit:Nil];
 			[a setProperty:MSBDPickerSections(@[@{ @"sectionType": @"Visible" }]) forKey:@"sections"];   // (AltList: the apps on the Home Screen)
 			[a setProperty:@YES forKey:@"useSearchBar"];
 			[a setProperty:@YES forKey:@"hideSearchBarWhileScrolling"];
@@ -253,7 +253,7 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 	NSString *b = [spec propertyForKey:kMSBASBundleKey];
 	if ([spec propertyForKey:@"cellClass"]) return nil;
 	const char *t = MSBDAppSizeTitle(MSBASChoiceIn(MSBASListed(), b));
-	return t ? @(t) : nil;
+	return t ? TX(@(t)) : nil;
 }
 - (id)msbPickerApp:(PSSpecifier *)spec { return nil; }   // (no app checked: the picker opens clean every time)
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -365,7 +365,7 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 }
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = @"App Window Sizes";
+	self.title = TX(@"App Window Sizes");
 }
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];

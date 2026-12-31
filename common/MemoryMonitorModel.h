@@ -15,6 +15,10 @@
 #include <sys/sysctl.h>
 #include <mach/mach.h>
 #include "SystemStats.h"
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 
 #define MSBD_MEM_MENU_PREF_KEY     "memoryMenuBarEnabled"
 #define MSBD_MEM_STYLE_PREF_KEY    "memoryMenuBarStyle"
@@ -309,25 +313,25 @@ static inline NSString *MSBDJetsamReasonString(unsigned domain, unsigned long lo
         case kMSBDJetsamCodeIdleExit:
             return nil; // clean background idle-exit is normal housekeeping, never a reload failure
         case kMSBDJetsamCodePerProcessLimit:
-            return @"Exceeded app memory limit";
+            return TX(@"Exceeded app memory limit");
         case kMSBDJetsamCodeVMPageShortage:
         case kMSBDJetsamCodeVMCompShortage:
         case kMSBDJetsamCodeLowSwap:
-            return @"System low on memory";
+            return TX(@"System low on memory");
         case kMSBDJetsamCodeHighwater:
-            return @"Exceeded background memory budget";
+            return TX(@"Exceeded background memory budget");
         case kMSBDJetsamCodeProcThrashing:
         case kMSBDJetsamCodeFCThrashing:
         case kMSBDJetsamCodeVMCompThrashing:
-            return @"System memory pressure";
+            return TX(@"System memory pressure");
         case kMSBDJetsamCodeVnode:
-            return @"System file cache limit reached";
+            return TX(@"System file cache limit reached");
         case kMSBDJetsamCodeZoneExhaustion:
-            return @"System kernel memory full";
+            return TX(@"System kernel memory full");
         case kMSBDJetsamCodeDiskShortage:
-            return @"Low storage memory pressure";
+            return TX(@"Low storage memory pressure");
         default:
-            return @"Closed for low memory";
+            return TX(@"Closed for low memory");
     }
 }
 
@@ -336,7 +340,7 @@ static inline NSString *MSBDJetsamReasonString(unsigned domain, unsigned long lo
 static inline NSString *MSBDJetsamShownReason(NSDictionary *entry) {
     id code = entry[@"code"], stored = entry[@"reason"];
     NSString *now = [code isKindOfClass:[NSNumber class]] ? MSBDJetsamReasonString(kMSBDExitDomainJetsam, [code unsignedLongLongValue], NO, YES) : nil;
-    return now ?: ([stored isKindOfClass:[NSString class]] && [stored length] ? stored : @"Low memory");
+    return now ?: ([stored isKindOfClass:[NSString class]] && [stored length] ? TX(stored) : TX(@"Low memory"));
 }
 
 static inline NSArray<NSDictionary *> *MSBDJetsamAppendHistory(NSArray<NSDictionary *> *existing,

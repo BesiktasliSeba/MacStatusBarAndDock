@@ -15,6 +15,10 @@
 //    drawn (the app may have been locked since). Where iPadOS can lock apps and its lists can not be read, the answer is no for every app.
 // Any thread. The system's lists are asked at most once a second, AppHider's file at most every 5 s.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -167,7 +171,7 @@ static inline NSArray *MSBDPickerSections(NSArray *sections) {
         if (!visible && !hidden) { [out addObject:s]; continue; }
         NSMutableDictionary *m = [s mutableCopy];
         m[@"sectionType"] = @"Custom";
-        m[@"sectionName"] = visible ? @"Applications" : @"Hidden Applications";
+        m[@"sectionName"] = visible ? TX(@"Applications") : TX(@"Hidden Applications");
         m[@"sectionPredicate"] = [NSString stringWithFormat:@"atl_isHidden == %@ AND %@", visible ? @"NO" : @"YES", less];
         [out addObject:m];
     }

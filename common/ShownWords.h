@@ -5,6 +5,13 @@
 // number, and never changes with the iPad's language. What is drawn is made from it at the place that draws it, by the functions here. Today they
 // give the English word itself; a translation is looked up here and nowhere else.
 #pragma once
+// (common/Texts.h: a translation, only in the parts Settings loads; everywhere else the text itself)
+#ifndef TX
+#define TX(english) (english)
+#endif
+#ifndef TXFILLED
+#define TXFILLED(said) (said)
+#endif
 #import <Foundation/Foundation.h>
 #include "AppleWords.h"
 
@@ -55,14 +62,14 @@ static inline BOOL MSBDTypedFinds(NSString *word, NSString *typed) {
 // Root has no user's language: what a helper writes into its answer or state file is English and stays so, beginning ("ok", "error: ") and
 // sentence. Settings, Finder and the Home Screen show it through here, so the English sentence is the key of its translation. Never write a
 // translated sentence into such a file: the code that reads the file goes by its words.
-static inline NSString *MSBDShownHelperText(NSString *english) { return english; }
+static inline NSString *MSBDShownHelperText(NSString *english) { return TXFILLED(english); }
 
 // The crash guard's record names a switch by its domain and key and a part by its library, and keeps the English words of the day beside them
 // (tools/crashmap-rules.txt; a switch's row title). ident: "<domain> <key>" or the library's name; what: "title" or "where"; stored: those words,
 // shown when nothing better is known. Report a Problem keeps the stored words: it is read by us.
 static inline NSString *MSBDShownRecordWord(NSString *ident, NSString *what, NSString *stored) { (void)ident; (void)what; return stored; }
 
-// "A", "A and B", "A, B and C".
+// "A", "A and B", "A, B and C". Not TX: only the crash guard's sentences and Report a Problem use it, and those are English in every language.
 static inline NSString *MSBDAndList(NSArray<NSString *> *a) {
     if (a.count < 2) return a.firstObject ?: @"";
     return [NSString stringWithFormat:@"%1$@ and %2$@", [[a subarrayWithRange:NSMakeRange(0, a.count - 1)] componentsJoinedByString:@", "], a.lastObject];
