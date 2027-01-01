@@ -231,8 +231,8 @@ __attribute__((visibility("hidden"))) void MTSGuardOwnAgain(void) {
 static void MTSRequery(BOOL force);
 // The index (off the main thread): our own pages and rows (the Settings search always lists them), and other tweaks' pages while a switch lists
 // them (Include Tweak Settings, Spotlight's Tweak Settings) -- only then are their files read; then the Spotlight donation brought up to date
-// (also deleted when switched off). The Settings search also finds Pointer and Keyboard (our pages while a trackpad / keyboard is attached); the
-// donation never has them.
+// (also deleted when switched off). The Settings search also finds Pointer and Keyboard (our pages while a trackpad / keyboard is attached) and Web Apps
+// (1229: its row is in the list whenever the bundle has the page, and no plist of ours names it); the donation never has them.
 static void MTSRebuild(NSString *why) {
     if (gMTSGuardWaits) { MTSLog([NSString stringWithFormat:@"no index yet (%@): the guard looks again first", why]); return; }   // (%ctor builds it then)
     BOOL tweaks = atomic_load(&gMTSTweaksOn), spot = atomic_load(&gMTSSpotOn) && gMTSOpeningOK;
@@ -241,6 +241,7 @@ static void MTSRebuild(NSString *why) {
     NSMutableArray *x = [cfg.extras mutableCopy];
     if (MSPointerDeviceAttached()) [x addObject:@{@"id": @"MAC_POINTER", @"title": @"Pointer", @"page": @YES}];
     if (MSKeyboardAttached()) [x addObject:@{@"id": @"MAC_KEYBOARD", @"title": @"Keyboard", @"page": @YES}];
+    if (!MSBDG18Root()) [x addObject:@{@"id": @"MAC_WEB_APPS", @"title": @"Web Apps", @"page": @YES}];   // (18: SidebarRows18.x finds it)
     BOOL same = x.count == cfg.extras.count;
     cfg.extras = x;
     BOOL others = tweaks || spot;

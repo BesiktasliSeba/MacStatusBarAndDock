@@ -2,6 +2,12 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.3.5
+
+### Fixes
+- On iPadOS 18, the search in Settings finds the tweak's pages even when iPadOS itself finds nothing, in English and in Chinese.
+- Five Chinese lines corrected by tuq28. Thank you!
+
 ## 1.9.5.3.4
 
 ### Fixes

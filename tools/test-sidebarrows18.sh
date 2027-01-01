@@ -60,5 +60,10 @@ mutant "sent on for ever"             's/return times >= MSBD_SR18_SEND_ON_MAX \
 mutant "Apple's page taken from ours" 's/if \(!rowGone \|\| ours\) return MSBDSR18Stay;/if (!rowGone) return MSBDSR18Stay;/'
 mutant "a link by the start of a name" 's/\[p hasPrefix:\[t\[1\] stringByAppendingString:\@"\/"\]\]/[p hasPrefix:t[1]]/'
 mutant "Pointer Control on the wrong page" 's/\@"AccessibilitySettingsController", \@"POINTER_CONTROL"/\@"PSGGeneralController", \@"POINTER_CONTROL"/'
+mutant "alone over a list of Apple's"  's/\|\| !fits \|\| list\) return NO;/|| !fits) return NO;/'
+mutant "alone before the answer"       's/if \(seen && answered >= 0\) return answered >= MSBD_SR18_ALONE_AFTER;/if (seen) return YES;/'
+mutant "alone on the answer before"     's/if \(typed < MSBD_SR18_ALONE_TYPED\) return NO;\n//'
+mutant "alone only after a pause"      's/    if \(shown\) return YES;\n//'
+mutant "alone never without an answer" 's/return typed >= \(seen \? MSBD_SR18_ALONE_CAP : MSBD_SR18_ALONE_UNSEEN\);/return NO;/'
 python3 -I sidebarrows18-wiring.py ..
 echo "PASS test-sidebarrows18.sh"

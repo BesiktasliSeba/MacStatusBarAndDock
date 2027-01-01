@@ -168,6 +168,26 @@ static inline BOOL MSBDSR18Shows(NSString *title, NSString *searchText) {
     if (![title isKindOfClass:[NSString class]] || !title.length) return NO;
     return [title rangeOfString:t options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch].location != NSNotFound;
 }
+// ---- our rows where Apple's search finds nothing (1229) ----
+// Settings has no list of results then, only its "No Results", and ours stand alone in its place (SidebarRows18.x). Not at once: Settings asks its
+// index only when 0.5 s have gone by without a letter (18.5, a wait on the main run loop), says "No Results" from then until the answer is there, and a
+// list of Apple's may come yet. Before those 0.5 s are over the newest question is the one for the text before, answered long ago (1233).
+// Hold switch: 0 = our rows only after results of Apple's, as in 1.9.5.3.4.
+#define MSBD_SIDEBAR18_ALONE_SHIPPED 1
+#define MSBD_SR18_ALONE_TYPED 0.65    // (s after the last letter: Settings has asked for this text by then)
+#define MSBD_SR18_ALONE_AFTER 0.15    // (... after the answer: Settings' own list is there by then)
+#define MSBD_SR18_ALONE_UNSEEN 1.2    // (... after the last letter, when Settings' questions cannot be seen: 0.7 s for its index)
+#define MSBD_SR18_ALONE_CAP 2.0       // (... and at most, when no answer comes)
+#define MSBD_SR18_ALONE_WATCH 2.5     // (s the search is looked at again after a letter or an answer)
+// fits: some of ours have the text; list: a list of Apple's is there; shown: ours stand alone now (they stay while one types on); typed: s since the
+// text changed; seen: a question of Settings' to its index was seen; answered: s since the newest one was answered (< 0: not yet).
+static inline BOOL MSBDSR18StandsAlone(BOOL fits, BOOL list, BOOL shown, double typed, BOOL seen, double answered) {
+    if (!MSBD_SIDEBAR18_ALONE_SHIPPED || !fits || list) return NO;
+    if (shown) return YES;
+    if (typed < MSBD_SR18_ALONE_TYPED) return NO;
+    if (seen && answered >= 0) return answered >= MSBD_SR18_ALONE_AFTER;
+    return typed >= (seen ? MSBD_SR18_ALONE_CAP : MSBD_SR18_ALONE_UNSEEN);
+}
 // A link General's page is asked to follow (its "path": prefs:root=General&path=<this>) that is for one of our page rows: the row (`ident`) and
 // what follows it for that page (`rest`: after the row's "/", or the row's own "#<row on the page>" / "%23..." as it came). NO: not ours (Apple's
 // row, another tweak's entry, or nothing): General follows it itself.

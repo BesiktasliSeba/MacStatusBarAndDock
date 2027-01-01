@@ -37,7 +37,7 @@ gone = fn(S, 'static void SRHookGone(Class c) {')
 check('a page gone: the call ours took the place of comes first, on every path',
       before(gone, '*was)(self, sel, animated);', 'if (gSR') and 'return;' not in gone.split('^void(UIViewController')[-1])
 check('every hook keeps its own original (none looked up by the class of the object)',
-      S.count('SRHook(c, sel, ^id(IMP *was) {') == 4 and 'hook(c, rect, ^id(IMP *was) {' in rd('statusbar/macstatusbarsettings/SidebarHide18.m') and 'SROrigFor' not in S and 'object_getClass(self), _cmd' not in S)
+      S.count('SRHook(c, sel, ^id(IMP *was) {') == 5 and 'hook(c, rect, ^id(IMP *was) {' in rd('statusbar/macstatusbarsettings/SidebarHide18.m') and 'SROrigFor' not in S and 'object_getClass(self), _cmd' not in S)
 check("one column: the split view's compact column, and only its first page's list",
       'sp.collapsed ? [sp viewControllerForColumn:UISplitViewControllerColumnCompact]' in S and '.viewControllers.firstObject != below) return NO;' in S)
 check('the columns changed: looked at again, and only the newest series of looks decides',
@@ -115,6 +115,17 @@ check("Pointer and Keyboard: Apple's rows out of General, Keyboard and Accessibi
 check('... and a link to one of them opens our page', 'MSBDSR18NativeLinkFor(on, path, &ident, &rest)' in link and before(link, 'MSBDSR18NativeLinkFor(', '!MSBDSidebar18Active()'))
 N = rd('statusbar/macstatusbarsettings/SidebarModel18.m')
 check("the model is only read (no write, no other row data than its name)", 'mach_vm_write' not in N and 'swift_EnumCaseName' in N and 'primaryText' not in N and 'NSPointerFunctionsWeakMemory' in N)
+query, look, place18 = fn(S, 'static void SRHookQuery(void) {'), fn(S, '- (void)searchLook {'), fn(S, '- (void)placeAlone {')
+check("nothing found by Apple (1229): Settings' question watched only with the types expected, its answer to Settings first and as it came",
+      before(query, 'if (!MSBDG18Types(c, sel, "v", @[@"@?"])) return;', 'SRHook(c, sel,') and before(query, 'done(e);', '[gSR answered:number]') and '*was)(self, sel, then);' in query and 'if (done && [NSThread isMainThread])' in query)
+check('... ours by the rule, the same rows by the same names as after its results, and gone at once with a list of Apple\'s, a link or another list of Settings\'',
+      'MSBDSR18StandsAlone(page != nil, list, self.alone != nil,' in look and '[self rowsWith:t]' in look and 'self.found = [self rowsWith:self.search];' in S
+      and 'if (self.alone) [self searchLook];' in fn(S, '- (void)resultsLaidOut:(UICollectionView *)cv {').split('\n')[1] and 'sc.active = NO; [gSR searchLook]; }' in S and '[gSR dropAlone:@"another list"];' in fn(S, 'static void SRAttach(UICollectionView *cv) {'))
+check('... in the navigation\'s own view, on the page while pages move, and VoiceOver given back whichever way it goes',
+      '[all insertSubview:a aboveSubview:part]' in place18 and '[on addSubview:a]' in place18 and 'a.under.accessibilityElementsHidden = NO;' in fn(S, '- (void)dropAlone:(NSString *)why {'))
+check('... looked at in each layout pass of the sidebar too, not only placed: Cancel takes it away in the same pass', 'if (self.alone) [self searchLook];' in laid and 'placeAlone' not in laid)
+check('... with a hold switch, and nothing of it runs while the field is empty', '#define MSBD_SIDEBAR18_ALONE_SHIPPED 1' in H and 'if (MSBD_SIDEBAR18_ALONE_SHIPPED) SRHookQuery();' in S
+      and 'if (!t.length && !self.alone) return;' in look and 'if (!self.typed.length && !self.alone) return;' in fn(S, '- (void)searchEvent {'))
 check('no trial code left in it', 'sidebar18-way' not in S)
 check('the thanks in both headers and on the Acknowledgements page',
       all('github.com/yyyywaiwai/preferenceloader' in t for t in (S, H, A)) and 'none of its code' not in S + H)

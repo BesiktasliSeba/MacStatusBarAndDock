@@ -26,6 +26,9 @@
 //    our rows are in General while the window is narrow (SRLook: the list in use decides, looked at again each time the columns change).
 //  - Settings' search: Apple's results are a second list in the column, shown while the field has text; our rows whose titles have the text
 //    follow Apple's results in it, made like them (icon, title, "MacStatusBar&Dock" under it), by the same kind of footer of that list's layout.
+//    Nothing found by Apple (1229): then Settings has no such list at all, its "No Results" takes the place (18.5's own code: one view a state of the
+//    search, showResults the list, noResults the text), and with it went our rows. They stand in a view of ours over the column then, by the same
+//    footer, and only once Settings' question to its index has been answered (MSBDSR18StandsAlone): Settings says "No Results" until then.
 //  - Links: Settings' links to our pages stay prefs:root=General&path=<our row>[/...] (common/SettingsRoot.h, SpringBoard, Spotlight unchanged);
 //    General's page hands them here (StatusBarSettingsRow.x's link hooks): our row's page opens as a tap opens it and gets the rest of the link.
 //    No list of ours to open it from: General gets our rows and the link back.
@@ -44,7 +47,8 @@
 // Hold switches: MSBD_SIDEBAR18_SHIPPED and MSBD_SIDEBAR18_IN_PLACE (common/SidebarRows18.h); debug builds: /tmp/msbd-sidebar18-atend = as if
 // the places were not known (all after Apple's last row), /tmp/msbd-nosidebar18 = as if held (our group in General),
 // /tmp/msbd-sidebar18-noonecolumn = as if a narrow window's list were not there, /tmp/msbd-sidebar18-hide = the row with the name in this file goes
-// without room too (a card's first or last row), /tmp/msbd-sidebar18-nocover = no picture over the column between two pages of ours.
+// without room too (a card's first or last row), /tmp/msbd-sidebar18-nocover = no picture over the column between two pages of ours,
+// /tmp/msbd-sidebar18-noalone = none of ours where Apple's search finds nothing.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <notify.h>
@@ -180,6 +184,17 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 @property (nonatomic, strong) MSBDSR18Slot *slot;                     // (what it shows, in the sidebar)
 @property (nonatomic) NSUInteger version;                             // (... and which rows of it)
 @property (nonatomic) BOOL results;                                   // (in Settings' search results, not the sidebar)
+@property (nonatomic) BOOL alone;                                     // (... and Apple has none: in MSBDSR18Alone)
+@end
+// Our rows found where Apple finds nothing: over Settings' "No Results", in its colour, the rows as they follow Apple's results.
+@interface MSBDSR18Alone : UIScrollView
+@property (nonatomic, strong) MSBDSR18Footer *footer;
+@property (nonatomic) CGFloat rowsHeight;
+@property (nonatomic) UIEdgeInsets room;                              // (the list's safe area: under the bar with the field, beside the edges)
+@property (nonatomic, strong) NSArray<PSSpecifier *> *found;
+@property (nonatomic, copy) NSString *text;                           // (what they were found for)
+@property (nonatomic, weak) UIView *under;                            // (the page it lies over, unseen by VoiceOver meanwhile)
+- (void)takeHeight:(CGFloat)height;
 @end
 @interface MSBDSR18Sidebar : NSObject <UICollectionViewDataSource, UICollectionViewDelegate>
 @property (nonatomic, weak) UICollectionView *sidebar;
@@ -202,12 +217,20 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 @property (nonatomic, strong) NSArray<PSSpecifier *> *rows;
 // (Settings' search results: their list, our footer item in it, the text, our rows found)
 @property (nonatomic, weak) UICollectionView *results;
+@property (nonatomic, weak) UICollectionView *wordless;               // (a list that was there before any text: Settings' suggestions, which stay for 0.5 s after the first letter)
 @property (nonatomic, weak) UICollectionViewLayout *resultsLayout;
 @property (nonatomic, strong) NSCollectionLayoutBoundarySupplementaryItem *resultsItem;
 @property (nonatomic) CGFloat resultsHeight, resultRowHeight;
 @property (nonatomic, copy) NSString *search;
 @property (nonatomic, strong) NSArray<PSSpecifier *> *found;
 @property (nonatomic, weak) MSBDSR18Footer *resultsFooter;
+// (nothing found by Apple: ours alone)
+@property (nonatomic, strong) MSBDSR18Alone *alone;                    // (nil: not shown)
+@property (nonatomic, copy) NSString *typed;                          // (the text as last looked at ...
+@property (nonatomic) CFAbsoluteTime typedAt;                         //  ... since when it is that ...
+@property (nonatomic, strong) NSArray<PSSpecifier *> *typedFound;     //  ... and our rows with it; nil: asked again)
+@property (nonatomic) CFAbsoluteTime lookUntil;                       // (looked at again and again until then)
+@property (nonatomic) BOOL looking;
 @property (nonatomic, strong) MSBDSR18Visit *visit;                   // (nil: no page of ours in the column)
 @property (nonatomic, strong) NSIndexPath *lent;                      // (as in the last visit)
 @property (nonatomic, weak) UIViewController *leaving;                // (our page a tap on Apple's row takes off)
@@ -218,7 +241,7 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 @property (nonatomic) CFAbsoluteTime coverAt;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *asked;   // (our switches: what was asked for, when)
 @property (nonatomic, strong) MSBDSR18Host *host;
-@property (nonatomic, strong) UICollectionViewCellRegistration *cellReg, *resultReg;
+@property (nonatomic, strong) UICollectionViewCellRegistration *cellReg, *resultReg, *aloneReg;
 // (Apple's row without room)
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *apple;   // (MSBDSidebar18AppleRow)
 @property (nonatomic, copy) NSString *appleRest;                      // (the rest of the link to Apple's page, to go on with it ...
@@ -233,6 +256,11 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 - (BOOL)takesLinkOf:(UIViewController *)page path:(NSString *)path;
 - (void)applyItem;
 - (void)applyResultsItem;
+- (void)searchLook;
+- (void)searchEvent;
+- (void)answered:(NSUInteger)number;
+- (void)placeAlone;
+- (void)dropAlone:(NSString *)why;
 - (void)syncHighlight;
 - (void)takeStock:(NSString *)when;
 - (void)refreshRows;
@@ -332,7 +360,7 @@ static NSString *SRSearchText(UICollectionView *cv) {
     lc.headerMode = UICollectionLayoutListHeaderModeNone;
     lc.footerMode = UICollectionLayoutListFooterModeNone;
     if (self.results) {
-        __weak UICollectionView *apple = c.results;
+        __weak UICollectionView *apple = self.alone ? nil : c.results;
         lc.itemSeparatorHandler = ^UIListSeparatorConfiguration *(NSIndexPath *ip, UIListSeparatorConfiguration *conf) {
             UIListSeparatorConfiguration *x = [conf copy];
             UICollectionView *a = apple;
@@ -361,6 +389,7 @@ static NSString *SRSearchText(UICollectionView *cv) {
     CGFloat h = self.list.collectionViewLayout.collectionViewContentSize.height;
     MSBDSR18Sidebar *c = gSR;
     BOOL res = self.results;
+    if (self.alone) { UIView *v = self.superview; if (h >= 1 && [v isKindOfClass:[MSBDSR18Alone class]]) [(MSBDSR18Alone *)v takeHeight:h]; return; }
     MSBDSR18Slot *here = self.slot;
     if (!res && here.footer == self && self.version == here.version && h >= 1) { here.laidOut = [c measureOf:here]; here.laidOutHeight = h; }
     CGFloat have = res ? c.resultsHeight : here.height;
@@ -371,6 +400,43 @@ static NSString *SRSearchText(UICollectionView *cv) {
         if (res) { c.resultsHeight = h; [c applyResultsItem]; }
         else { here.height = h; if (here == c.end) [c applyItem]; else [c askPass]; }
     });
+}
+@end
+
+@implementation MSBDSR18Alone
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        self.alwaysBounceVertical = YES;
+        self.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+        self.accessibilityIdentifier = @"MSBD.Sidebar18.alone";
+        _footer = [[MSBDSR18Footer alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 1)];
+        _footer.results = YES; _footer.alone = YES;
+        [self addSubview:_footer];
+    }
+    return self;
+}
+- (void)setRoom:(UIEdgeInsets)room {
+    if (UIEdgeInsetsEqualToEdgeInsets(room, _room)) return;
+    BOOL top = self.contentOffset.y <= -_room.top + 0.5;
+    _room = room;
+    self.contentInset = UIEdgeInsetsMake(room.top, 0, room.bottom, 0);
+    self.verticalScrollIndicatorInsets = self.contentInset;
+    if (top) self.contentOffset = CGPointMake(0, -room.top);
+    [self setNeedsLayout];
+}
+- (void)takeHeight:(CGFloat)height {   // (rows sized by their text: larger text)
+    if (fabs(height - self.rowsHeight) < 0.5) return;
+    self.rowsHeight = height;
+    [self setNeedsLayout];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = MAX(0, self.bounds.size.width - self.room.left - self.room.right);
+    CGRect f = CGRectMake(self.room.left, 0, w, self.rowsHeight);
+    if (!CGRectEqualToRect(self.footer.frame, f)) self.footer.frame = f;
+    CGSize s = CGSizeMake(self.bounds.size.width, self.rowsHeight);
+    if (!CGSizeEqualToSize(self.contentSize, s)) self.contentSize = s;
 }
 @end
 
@@ -397,12 +463,18 @@ static NSArray<NSNumber *> *SRRowsShown(UICollectionView *cv);
             (void)ip;
             [weakSelf configureCell:cell row:sp result:YES];
         }];
+        _aloneReg = [UICollectionViewCellRegistration registrationWithCellClass:[UICollectionViewListCell class] configurationHandler:^(UICollectionViewListCell *cell, NSIndexPath *ip, PSSpecifier *sp) {
+            (void)ip;
+            [weakSelf configureCell:cell row:sp result:YES clear:YES];
+        }];
     }
     return self;
 }
-- (BOOL)isResults:(UICollectionView *)list { return list && list == self.resultsFooter.list; }
+- (BOOL)isAlone:(UICollectionView *)list { return list && list == self.alone.footer.list; }
+- (BOOL)isResults:(UICollectionView *)list { return list && (list == self.resultsFooter.list || [self isAlone:list]); }
+- (NSArray<PSSpecifier *> *)foundIn:(UICollectionView *)list { return [self isAlone:list] ? self.alone.found : self.found; }
 - (PSSpecifier *)rowAt:(NSIndexPath *)ip in:(UICollectionView *)list {
-    if ([self isResults:list]) return ip.section == 0 && ip.item < (NSInteger)self.found.count ? self.found[ip.item] : nil;
+    if ([self isResults:list]) { NSArray<PSSpecifier *> *found = [self foundIn:list]; return ip.section == 0 && ip.item < (NSInteger)found.count ? found[ip.item] : nil; }
     NSArray<NSArray<PSSpecifier *> *> *shown = [self slotOf:list].shown;
     return ip.section < (NSInteger)shown.count && ip.item < (NSInteger)shown[ip.section].count ? shown[ip.section][ip.item] : nil;
 }
@@ -417,7 +489,8 @@ static NSArray<NSNumber *> *SRRowsShown(UICollectionView *cv);
     return nil;
 }
 static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selector(cellType)] && [sp cellType] == 6; }   // (6: PSSwitchCell)
-- (void)configureCell:(UICollectionViewListCell *)cell row:(PSSpecifier *)sp result:(BOOL)result {
+- (void)configureCell:(UICollectionViewListCell *)cell row:(PSSpecifier *)sp result:(BOOL)result { [self configureCell:cell row:sp result:result clear:NO]; }
+- (void)configureCell:(UICollectionViewListCell *)cell row:(PSSpecifier *)sp result:(BOOL)result clear:(BOOL)clear {
     UIListContentConfiguration *c = result ? [UIListContentConfiguration subtitleCellConfiguration]
                                   : self.insetGrouped ? [UIListContentConfiguration cellConfiguration] : [UIListContentConfiguration sidebarCellConfiguration];
     c.text = sp.name;
@@ -442,7 +515,9 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
     cell.contentConfiguration = c;
     UIBackgroundConfiguration *bg = result ? [UIBackgroundConfiguration listPlainCellConfiguration]
                                   : self.insetGrouped ? [UIBackgroundConfiguration listGroupedCellConfiguration] : [UIBackgroundConfiguration listSidebarCellConfiguration];
-    cell.backgroundConfiguration = bg;
+    UIBackgroundConfiguration *rest = bg;
+    if (clear) { rest = [bg copy]; rest.backgroundColor = UIColor.clearColor; }   // (what is behind it is in Apple's colour; pressed as every row)
+    cell.backgroundConfiguration = rest;
     // (the fill is ours in every state: UIKit's own state fill for a selected grouped cell is its grey, which it would put back over ours)
     cell.automaticallyUpdatesBackgroundConfiguration = NO;
     __weak MSBDSR18Sidebar *weakSelf = self;
@@ -462,7 +537,7 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
             if (!told) { told = YES; CGFloat r = 0, g = 0, bl = 0, a = 0; [[b.backgroundColor resolvedColorWithTraitCollection:lc.traitCollection] getRed:&r green:&g blue:&bl alpha:&a];
                 SRLog([NSString stringWithFormat:@"selected fill %.3f %.3f %.3f %.2f (the sidebar's tint)", r, g, bl, a]); }
 #endif
-        } else b = state.isHighlighted ? [bg updatedConfigurationForState:state] : [bg copy];   // (pressed: the list's own grey)
+        } else b = state.isHighlighted ? [bg updatedConfigurationForState:state] : [rest copy];   // (pressed: the list's own grey)
         lc.backgroundConfiguration = b;
         NSMutableArray *acc = [NSMutableArray array];
         for (UICellAccessory *a in lc.accessories) { UICellAccessory *x = [a copy]; if ([x isKindOfClass:[UICellAccessoryLabel class]]) x.tintColor = on ? UIColor.whiteColor : nil; [acc addObject:x]; }
@@ -506,14 +581,14 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
     return show;
 }
 // UICollectionViewDataSource / Delegate (our small list)
-- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)cv { return [self isResults:cv] ? (self.found.count ? 1 : 0) : (NSInteger)[self slotOf:cv].shown.count; }
+- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)cv { return [self isResults:cv] ? ([self foundIn:cv].count ? 1 : 0) : (NSInteger)[self slotOf:cv].shown.count; }
 - (NSInteger)collectionView:(UICollectionView *)cv numberOfItemsInSection:(NSInteger)s {
-    if ([self isResults:cv]) return s == 0 ? (NSInteger)self.found.count : 0;
+    if ([self isResults:cv]) return s == 0 ? (NSInteger)[self foundIn:cv].count : 0;
     NSArray<NSArray<PSSpecifier *> *> *shown = [self slotOf:cv].shown;
     return s < (NSInteger)shown.count ? (NSInteger)shown[s].count : 0;
 }
 - (UICollectionViewCell *)collectionView:(UICollectionView *)cv cellForItemAtIndexPath:(NSIndexPath *)ip {
-    return [cv dequeueConfiguredReusableCellWithRegistration:[self isResults:cv] ? self.resultReg : self.cellReg forIndexPath:ip item:[self rowAt:ip in:cv]];
+    return [cv dequeueConfiguredReusableCellWithRegistration:[self isAlone:cv] ? self.aloneReg : [self isResults:cv] ? self.resultReg : self.cellReg forIndexPath:ip item:[self rowAt:ip in:cv]];
 }
 - (BOOL)collectionView:(UICollectionView *)cv shouldSelectItemAtIndexPath:(NSIndexPath *)ip { PSSpecifier *sp = [self rowAt:ip in:cv]; return sp && !SRIsSwitch(sp); }
 - (BOOL)collectionView:(UICollectionView *)cv shouldHighlightItemAtIndexPath:(NSIndexPath *)ip { PSSpecifier *sp = [self rowAt:ip in:cv]; return sp && !SRIsSwitch(sp); }
@@ -529,6 +604,8 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
     self.rows = SRAllRows();
     [self putGroups];
     if (self.results) [self refreshResults];
+    self.typedFound = nil;
+    if (self.alone) [self searchLook];   // (its rows again)
 }
 // Which groups go where: after Apple's sections as the list on screen has them (MSBDSR18Places), what is left at the end. A place keeps its object
 // (and its footer on screen) while its groups are the same, whatever number Apple's section has by now.
@@ -671,12 +748,16 @@ static NSString *SRTaken(MSBDSR18Slot *o) { return [NSString stringWithFormat:@"
         self.passed = [self.passed stringByAppendingString:SRTaken(o)];
     }
 }
-// Our rows whose titles have the search text, after Apple's results.
-- (void)refreshResults {
+// Our rows whose titles have the search text ...
+- (NSArray<PSSpecifier *> *)rowsWith:(NSString *)text {
     NSMutableArray *found = [NSMutableArray array];
-    if (self.search.length) for (PSSpecifier *sp in self.rows) if (MSBDSR18Shows(sp.name, self.search) || MSBDSR18Shows(TXENGLISH(sp, sp.name), self.search)) [found addObject:sp];   // (its English name finds it in every language)
-    self.found = found;
-    self.resultsHeight = found.count * self.resultRowHeight;
+    if (text.length) for (PSSpecifier *sp in self.rows) if (MSBDSR18Shows(sp.name, text) || MSBDSR18Shows(TXENGLISH(sp, sp.name), text)) [found addObject:sp];   // (its English name finds it in every language)
+    return found;
+}
+// ... after Apple's results.
+- (void)refreshResults {
+    self.found = [self rowsWith:self.search];
+    self.resultsHeight = self.found.count * self.resultRowHeight;
     [self.resultsFooter.list reloadData];
     [self.resultsFooter.list.collectionViewLayout invalidateLayout];
     [self applyResultsItem];
@@ -791,6 +872,7 @@ static NSString *SRTaken(MSBDSR18Slot *o) { return [NSString stringWithFormat:@"
     else if (++self.missed > 8 || !SRLayoutIsOurs(cv.collectionViewLayout)) { SRLog(@"places not taken by the list: all at the end"); self.noPlaces = YES; [self refreshRows]; }
     else if (self.missed % 2 == 0) [self askPass];
     [self applyItem];
+    if (self.alone) [self searchLook];   // (where the list is now; and gone in this pass when the search was left (Cancel))
     if (gSRFlatLayout != cv.collectionViewLayout) [self hideAppleRow];   // (SwiftUI gave the list another layout)
     [self unroom];
     MSBDSR18Visit *v = self.visit;
@@ -800,6 +882,7 @@ static NSString *SRTaken(MSBDSR18Slot *o) { return [NSString stringWithFormat:@"
 // Each layout pass of Settings' search results (a list of their own in the sidebar's column, while the field has text): our rows found, our
 // item in its layout. A new results list is checked as the sidebar was (its data source is another class) before anything is done.
 - (void)resultsLaidOut:(UICollectionView *)cv {
+    if (self.alone) [self searchLook];   // (Apple has found something after all: ours goes in the same pass, and follows its results)
     if (cv != self.results) {
         id ds = cv.dataSource;
         SEL sup = @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:);
@@ -813,13 +896,122 @@ static NSString *SRTaken(MSBDSR18Slot *o) { return [NSString stringWithFormat:@"
         self.results = cv; self.resultsLayout = nil; self.resultsFooter = nil; self.resultsItem = nil; self.search = @"";
         SRLog([NSString stringWithFormat:@"search results %p (%@)", cv, NSStringFromClass(object_getClass(ds))]);
     }
-    if (cv.numberOfSections > 0 && [cv numberOfItemsInSection:0] > 0) {   // (Apple's result row's height: ours alike)
+    if (cv != self.wordless && cv.numberOfSections > 0 && [cv numberOfItemsInSection:0] > 0) {   // (Apple's result row's height: ours alike; a suggestion's can be another)
         UICollectionViewLayoutAttributes *a = [cv.collectionViewLayout layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
         if (a.frame.size.height > 30 && a.frame.size.height < 120) self.resultRowHeight = a.frame.size.height;
     }
     NSString *t = SRSearchText(cv);
     if (![t isEqualToString:self.search ?: @""]) { self.search = t; [self refreshResults]; return; }
     [self applyResultsItem];
+}
+
+// ---- the search where Apple finds nothing (1229) ----
+// The controller of Settings' list as the column's navigation has it, that navigation, and the navigation's own part of the page.
+static UIViewController *SRPageOf(UICollectionView *cv, UINavigationController **nav) {
+    UIViewController *p = cv ? SROwner(cv) : nil;
+    while (p && ![p.parentViewController isKindOfClass:[UINavigationController class]]) p = p.parentViewController;
+    if (nav) *nav = (UINavigationController *)p.parentViewController;
+    return p;
+}
+// A list of Apple's over the sidebar (its results; before any text its suggestions).
+static BOOL SRListOver(UIView *v, UICollectionView *sidebar) {
+    if (v == sidebar || v.hidden || [v isKindOfClass:[MSBDSR18Alone class]]) return NO;
+    if ([v isKindOfClass:[UICollectionView class]]) return CGRectIntersectsRect([v convertRect:v.bounds toView:sidebar], sidebar.bounds);
+    for (UIView *s in v.subviews) if (SRListOver(s, sidebar)) return YES;
+    return NO;
+}
+static NSUInteger gSRQuery, gSRAnswered;   // (Settings' questions to its index so far, the newest one answered; main thread)
+static CFAbsoluteTime gSRAnsweredAt;
+// What the search shows now, and ours with it: the rule is MSBDSR18StandsAlone. Nothing is touched while the field is empty.
+- (void)searchLook {
+    UICollectionView *cv = self.sidebar;
+    NSString *t = SRSearchText(cv);
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (![t isEqualToString:self.typed ?: @""]) { self.typed = t; self.typedAt = now; self.typedFound = nil; }
+    if (!t.length && !self.alone) return;
+    if (!self.typedFound) self.typedFound = [self rowsWith:t];
+    UIViewController *page = self.typedFound.count && gSRLive == 1 && SRHoldsList(cv) ? SRPageOf(cv, NULL) : nil;   // (below a page in one column too: Back shows it as it was)
+#if DEBUG
+    if (page && access("/tmp/msbd-sidebar18-noalone", F_OK) == 0) page = nil;
+#endif
+    BOOL list = page && SRListOver(page.viewIfLoaded, cv);
+    if (!MSBDSR18StandsAlone(page != nil, list, self.alone != nil, now - self.typedAt, gSRQuery > 0, gSRAnswered == gSRQuery ? now - gSRAnsweredAt : -1)) {
+        [self dropAlone:list ? @"Settings has results" : t.length ? @"none of ours" : @"the search is over"];
+        return;
+    }
+    MSBDSR18Alone *a = self.alone;
+    if (!a) {
+        self.alone = a = [[MSBDSR18Alone alloc] initWithFrame:cv.bounds];
+        a.footer.list.dataSource = self;
+        a.footer.list.delegate = self;
+        SRLog([NSString stringWithFormat:@"nothing found by Settings: %lu of ours alone", (unsigned long)self.typedFound.count]);
+    }
+    if (a.found != self.typedFound) {
+        a.found = self.typedFound;
+        a.rowsHeight = a.found.count * self.resultRowHeight;
+        a.footer.list.semanticContentAttribute = cv.semanticContentAttribute;   // (the same writing direction)
+        [a.footer.list reloadData];
+        [a.footer.list.collectionViewLayout invalidateLayout];
+        if (![a.text isEqualToString:t]) { a.text = t; a.contentOffset = CGPointMake(0, -a.room.top); }   // (other words: from the first row on)
+        [a setNeedsLayout];
+    }
+    [self placeAlone];
+}
+// Over the column's page in its colour (18.5: the grouped background, behind Settings' results, on each of them and behind its "No Results"), below the
+// bar with the field: in the navigation's view, which is UIKit's own (SwiftUI's might neither read our rows out nor keep them above its own). While
+// pages move, and below a page in one column, it is on the list's page and goes with it.
+- (void)placeAlone {
+    MSBDSR18Alone *a = self.alone;
+    UICollectionView *cv = self.sidebar;
+    UINavigationController *nav = nil;
+    UIViewController *page = SRPageOf(cv, &nav);
+    UIView *on = page.viewIfLoaded, *all = nav.viewIfLoaded, *part = on;
+    if (!a || !on) return;
+    while (part && part.superview != all) part = part.superview;
+    BOOL still = part && nav.topViewController == page && (a.superview == all || !nav.transitionCoordinator);   // (a turn of the iPad is a transition too)
+    if (still) {
+        NSUInteger at = [all.subviews indexOfObjectIdenticalTo:part];
+        if (a.superview != all || at + 1 >= all.subviews.count || all.subviews[at + 1] != a) [all insertSubview:a aboveSubview:part];
+    } else if (a.superview != on || on.subviews.lastObject != a) [on addSubview:a];
+    if (a.under != (still ? on : nil)) { a.under.accessibilityElementsHidden = NO; a.under = still ? on : nil; a.under.accessibilityElementsHidden = YES; }
+    CGRect f = [a.superview convertRect:cv.frame fromView:cv.superview];
+    if (!CGRectEqualToRect(a.frame, f)) a.frame = f;
+    a.room = cv.safeAreaInsets;
+    UIColor *behind = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:cv.traitCollection];   // (as in the list: a column's own traits can make it another dark)
+    if (![a.backgroundColor isEqual:behind]) a.backgroundColor = behind;
+}
+- (void)dropAlone:(NSString *)why {
+    MSBDSR18Alone *a = self.alone;
+    if (!a) return;
+    self.alone = nil;
+    a.under.accessibilityElementsHidden = NO;
+    [a removeFromSuperview];
+    SRLog([NSString stringWithFormat:@"ours alone: gone (%@)", why]);
+}
+// Something happened to the search (a letter, an answer, the field, a window): looked at now and for a while after it, as Settings' own views follow
+// a moment later. While ours is there, slowly on: a text taken out by code tells nobody.
+- (void)searchEvent {
+    [self searchLook];
+    if (!self.typed.length && !self.alone) return;
+    self.lookUntil = CFAbsoluteTimeGetCurrent() + MSBD_SR18_ALONE_WATCH;
+    [self searchLooks];
+}
+- (void)searchLooks {
+    if (self.looking) return;
+    double wait = CFAbsoluteTimeGetCurrent() < self.lookUntil ? 0.033 : 0.25;
+    self.looking = YES;
+    __weak MSBDSR18Sidebar *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        MSBDSR18Sidebar *me = weakSelf;
+        me.looking = NO;
+        [me searchLook];
+        if (me.alone || (me.typed.length && CFAbsoluteTimeGetCurrent() < me.lookUntil)) [me searchLooks];
+    });
+}
+- (void)answered:(NSUInteger)number {
+    if (number != gSRQuery) return;   // (a newer question is out)
+    gSRAnswered = number; gSRAnsweredAt = CFAbsoluteTimeGetCurrent();
+    [self searchEvent];
 }
 
 // ---- our row's page in the detail column ----
@@ -1218,6 +1410,23 @@ static void SRHookGone(Class c) {
     });
 }
 
+// Settings' questions to its index (Core Spotlight's public call): when the newest one has been answered. The answer goes to Settings first, as it came.
+static void SRHookQuery(void) {
+    Class c = objc_getClass("CSSearchQuery");
+    SEL sel = @selector(setCompletionHandler:);
+    if (!MSBDG18Types(c, sel, "v", @[@"@?"])) return;   // (not as expected: by the time since the last letter)
+    SRHook(c, sel, ^id(IMP *was) {
+        return ^void(id self, void (^done)(NSError *)) {
+            void (^then)(NSError *) = done;
+            if (done && [NSThread isMainThread]) {
+                NSUInteger number = ++gSRQuery;
+                then = ^(NSError *e) { done(e); dispatch_async(dispatch_get_main_queue(), ^{ [gSR answered:number]; }); };
+            }
+            ((void (*)(id, SEL, id))*was)(self, sel, then);
+        };
+    });
+}
+
 static __weak UICollectionView *gSRRefused;   // (a list that is not as expected: said once)
 static void SRAttach(UICollectionView *cv);
 // ---- the sections of Settings' list, as its layout asks for them (0478) ----
@@ -1292,7 +1501,7 @@ static void SRListLaidOut(UICollectionView *cv) {
     // (Settings' search results: another list in the column, while the field has text)
     if (SRSearchText(cv).length) { if (gSRLive == 1 && gSR.sidebar.window == cv.window) [gSR resultsLaidOut:cv]; return; }
     // (SwiftUI made a new sidebar -- one column or two, a size change, a new scene --: ours goes into it, once the one we had is not the one in use)
-    if (!SRIsSidebar(gSR.sidebar)) { SRLog(@"a new sidebar"); SRAttach(cv); }
+    if (!SRIsSidebar(gSR.sidebar)) { SRLog(@"a new sidebar"); SRAttach(cv); } else gSR.wordless = cv;
 }
 
 // The sidebar found: everything checked, then our footer in.
@@ -1312,7 +1521,9 @@ static void SRAttach(UICollectionView *cv) {
     SRHookTap(object_getClass(dl));
     SRHookLayout(object_getClass(cv));
     SRHookGone(pl);
+    if (MSBD_SIDEBAR18_ALONE_SHIPPED) SRHookQuery();
     if (!gSR) gSR = [MSBDSR18Sidebar new];
+    [gSR dropAlone:@"another list"];
     gSR.sidebar = cv; gSR.layout = nil; gSR.refRow = nil;
     for (MSBDSR18Slot *o in [gSR slots]) o.footer = nil;
     gSR.apple = MSBDSidebar18AppleRow();
@@ -1356,6 +1567,7 @@ static void SRLook(NSString *when, BOOL last) {
     BOOL inUse = gSR.sidebar && [gSR isIn] && SRHoldsList(gSR.sidebar);
     int place = MSBDSR18PlaceAfter(gSRLive, inUse, last && gSRSplit);
     [gSR takeStock:when];
+    [gSR searchEvent];
     if (place != gSRLive) SRSetLive(place, NO, [NSString stringWithFormat:@"%@, %@", when, gSRSplit.collapsed ? @"one column" : @"two columns"]);
 }
 // A series of looks (SwiftUI builds its lists a moment later); only the newest series decides at its end.
@@ -1430,6 +1642,12 @@ __attribute__((visibility("hidden"))) void MSBDSidebar18Start(void) {
     // (one column or two: UIKit says so when a split view changed; and the list comes on screen again when the pages above it are gone)
     [nc addObserverForName:UIViewControllerShowDetailTargetDidChangeNotification object:nil queue:q usingBlock:^(NSNotification *n) { SRLookSeries(@"columns changed", @[@0.3, @1.0]); }];
     [nc addObserverForName:@"UINavigationControllerDidShowViewControllerNotification" object:nil queue:q usingBlock:^(NSNotification *n) { SRLook(@"a page shown", NO); }];
+    if (MSBD_SIDEBAR18_ALONE_SHIPPED) {
+        // (the search: a letter typed, the field entered or left; a page about to come over the list or go from it)
+        void (^typed)(NSNotification *) = ^(NSNotification *n) { if (gSR.sidebar && n.object && n.object == SRSearchFor(gSR.sidebar).searchBar.searchTextField) [gSR searchEvent]; };
+        for (NSNotificationName name in @[UITextFieldTextDidBeginEditingNotification, UITextFieldTextDidChangeNotification, UITextFieldTextDidEndEditingNotification]) [nc addObserverForName:name object:nil queue:q usingBlock:typed];
+        [nc addObserverForName:@"UINavigationControllerWillShowViewControllerNotification" object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; if (gSR.alone && [NSThread isMainThread]) [gSR placeAlone]; }];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{ SRLookSeries(@"start", @[@0.3, @1.0, @2.5]); });
 }
 // A link General's page was asked to follow, for one of our rows (StatusBarSettingsRow.x): our row's page opened as a tap opens it, with the rest
@@ -1442,7 +1660,7 @@ static BOOL SRLinkNow(NSString *ident, NSString *rest, NSDictionary *link, UIVie
     if (!row) { SRLog([NSString stringWithFormat:@"link %@: no such row of ours", ident]); return NO; }
     SRLog([NSString stringWithFormat:@"link %@ (rest \"%@\")", ident, rest]);
     UISearchController *sc = SRSearchFor(gSR.sidebar);
-    if (sc.active) { sc.searchBar.text = @""; sc.active = NO; }
+    if (sc.active) { sc.searchBar.text = @""; sc.active = NO; [gSR searchLook]; }
     [gSR ask:row rest:rest link:link under:under else:giveBack];
     return YES;
 }

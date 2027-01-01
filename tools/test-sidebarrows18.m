@@ -69,6 +69,14 @@ int main(void) {
         Check(MSBDSR18Shows(@"Desktop", @" desk "), @"spaces around the text ignored");
         Check(MSBDSR18Shows(@"Écran", @"ecran") && MSBDSR18Shows(@"Dock", @"ＤＯＣＫ"), @"accents and full-width letters ignored");
         Check(!MSBDSR18Shows(@"Status Bar", @"dock") && !MSBDSR18Shows(nil, @"a") && !MSBDSR18Shows(@"", @"a"), @"no match: hidden");
+        Check(MSBDSR18Shows(@"程序坞", @"程序坞") && MSBDSR18Shows(@"网页应用", @"页应") && !MSBDSR18Shows(@"程序坞", @"chengxuwu"), @"Chinese: the word, a part of it; no pinyin");
+        // (1229: ours where Apple finds nothing -- fits, a list of Apple's, there now, since the last letter, a question seen, since its answer)
+        Check(MSBDSR18StandsAlone(YES, NO, NO, 0.8, YES, 0.2), @"alone: answered, and no list of Apple's");
+        Check(!MSBDSR18StandsAlone(YES, YES, NO, 5, YES, 5) && !MSBDSR18StandsAlone(YES, YES, YES, 5, YES, 5), @"alone: never with a list of Apple's, there or not");
+        Check(!MSBDSR18StandsAlone(NO, NO, NO, 5, YES, 5) && !MSBDSR18StandsAlone(NO, NO, YES, 5, YES, 5), @"alone: not without a row of ours");
+        Check(!MSBDSR18StandsAlone(YES, NO, NO, 0.55, YES, 3) && !MSBDSR18StandsAlone(YES, NO, NO, 0.8, YES, 0.05) && !MSBDSR18StandsAlone(YES, NO, NO, 1.5, YES, -1), @"alone: not before the letter's own answer, and a moment after it");
+        Check(MSBDSR18StandsAlone(YES, NO, YES, 0, YES, -1), @"alone: there already, it stays while one types on");
+        Check(MSBDSR18StandsAlone(YES, NO, NO, 2.1, YES, -1) && !MSBDSR18StandsAlone(YES, NO, NO, 1.0, NO, -1) && MSBDSR18StandsAlone(YES, NO, NO, 1.3, NO, -1), @"alone: by the time alone when no answer comes or no question is seen");
         // links General is asked to follow
         Link(@"MSBD_PL_MacStatusBarPrefs", @"MSBD_PL_MacStatusBarPrefs", @"");
         Link(@"MSBD_PL_MacStatusBarPrefs/GO_APPS", @"MSBD_PL_MacStatusBarPrefs", @"GO_APPS");
